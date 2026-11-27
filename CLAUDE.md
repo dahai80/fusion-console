@@ -126,3 +126,9 @@ SQLite store. Real E2E (done at implementation, rerun on protocol changes):
 start server with temp `FUSION_CONSOLE_DIR`, login, stream chat through
 fusion-gateway glm-5, run a real `claude` agent task in a temp workdir,
 verify artifact + cost report, then clean up temp data.
+
+## Design System
+
+Read DESIGN.md before visual or UI work: it defines the fonts, colors, spacing, and
+aesthetic direction. Ask the user before departing from it. When reviewing or QA-ing
+UI, flag code that doesn't match DESIGN.md.
