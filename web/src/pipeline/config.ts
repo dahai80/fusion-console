@@ -29,6 +29,23 @@ export type SetupItem = {
     how?: string[];
     refs?: string[];
     status: "pending" | "done";
+    probe?: { status: "ok" | "fail"; at: string; detail?: string };
+};
+
+export type LeadSource = "email" | "platform" | "upload" | "manual";
+
+export type LeadState = "intake" | "screening" | "quoting" | "rejected" | "lost";
+
+export type PipelineLead = {
+    id: string;
+    title: string;
+    source: LeadSource;
+    state: LeadState;
+    receivedAt: string;
+    dedup?: "new" | "duplicate";
+    attachments?: string[];
+    body?: string;
+    note?: string;
 };
 
 export type DocState = "pending" | "review" | "pass" | "reject";
@@ -50,8 +67,42 @@ export type PipelineTask = {
 export type PipelineConfig = {
     name: string;
     setup: SetupItem[];
+    sources?: SourceConfig[];
     stages: PipelineStage[];
     tasks: PipelineTask[];
+    leads?: PipelineLead[];
+};
+
+export const leadSourceMeta: Record<LeadSource, { label: string; cls: string }> = {
+    email: { label: "邮箱", cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
+    platform: { label: "平台", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
+    upload: { label: "上传", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
+    manual: { label: "录入", cls: "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300" },
+};
+
+export const leadStateMeta: Record<LeadState, { label: string }> = {
+    intake: { label: "待筛选" },
+    screening: { label: "筛选中" },
+    quoting: { label: "评估/报价" },
+    rejected: { label: "已筛掉" },
+    lost: { label: "未中标" },
+};
+
+export type SourceKind = "chat" | "upload" | "email" | "folder";
+
+export type SourceConfig = {
+    id: string;
+    kind: SourceKind;
+    name: string;
+    status: "ok" | "fail" | "pending";
+    detail?: string;
+};
+
+export const sourceKindMeta: Record<SourceKind, { label: string; cls: string }> = {
+    chat: { label: "对话框录入", cls: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300" },
+    upload: { label: "文件上传", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
+    email: { label: "邮箱接入", cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
+    folder: { label: "文件夹同步", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
 };
 
 export const demoConfig: PipelineConfig = {
@@ -59,13 +110,8 @@ export const demoConfig: PipelineConfig = {
     setup: [
         {
             id: "P1", name: "需求源配置", status: "pending",
-            desc: "需求从哪来、怎么过滤。sources: 列表声明启用哪些源（邮箱 / 外部平台 / 客户上传文档 / 手动录入）及各自过滤规则；新源 = 加一条配置 + 一个 adapter。",
-            how: [
-                "编辑 ~/fusion/business/req-policy.md：sources: 逐源启用 + 过滤规则（邮箱白名单 / 外部平台技能标签 / 上传文档优先级）",
-                "邮箱源走 fusion-channel email_imap / gmail_api / graph_mail，凭证进 keychain + AESGCM",
-                "所有源汇入统一队列 POST /api/inbox/lead + source 标记，req 队列不关心来源",
-            ],
-            refs: ["req-policy.md", "channel-bridge 配置"],
+            desc: "五类需求入口全部在 GUI 配置：对话框录入、文件上传、邮箱接入（账号+密码，每个账号一个独立需求源，可加多个）、文件夹异步同步。添加源即注册 adapter 并探针，全部连通后 P1 才算就绪。",
+            probe: { status: "ok", at: "14:20", detail: "4 个需求源已配置 · 邮箱 adapter 健康 · 凭证已解析" },
         },
         {
             id: "P2", name: "工程脚手架", status: "pending",
@@ -76,6 +122,7 @@ export const demoConfig: PipelineConfig = {
                 "确认 gh 对 dahai80-business 的建仓/推送权限（deploy key 或 gh auth）",
             ],
             refs: ["ai-XXXX-template/", "dahai80-business 权限"],
+            probe: { status: "fail", at: "14:20", detail: "模板仓缺 deploy/（docker compose 未找到）— 探针失败，intake 保持关闭" },
         },
         {
             id: "P3", name: "团队绑定", status: "pending",
@@ -97,6 +144,12 @@ export const demoConfig: PipelineConfig = {
             ],
             refs: ["外部平台 API keys", "fusion-channel outbox"],
         },
+    ],
+    sources: [
+        { id: "SRC-1", kind: "chat", name: "对话框录入", status: "ok", detail: "内置通道 · 聊天页直接录入需求，即刻入队" },
+        { id: "SRC-2", kind: "upload", name: "文件上传", status: "ok", detail: "内置 channel-file。控制台上传需求文档 / 附件，content-hash 去重" },
+        { id: "SRC-3", kind: "email", name: "client@example.com", status: "ok", detail: "IMAP 轮询 5m · 凭证已入 keychain" },
+        { id: "SRC-4", kind: "folder", name: "~/leads/inbox/", status: "ok", detail: "目录监听 · 新文件异步扫描入队，轮询 30s" },
     ],
     stages: [
         {
@@ -162,6 +215,12 @@ export const demoConfig: PipelineConfig = {
             detail: "rejected · 预算不足（req-policy.md 下限）",
             docs: { "req-draft.md": "reject" },
         },
+    ],
+    leads: [
+        { id: "LD-104", title: "ERP 二期：对账模块", source: "email", state: "quoting", receivedAt: "14:02", dedup: "new" },
+        { id: "LD-103", title: "小程序需求文档 v2（客户回件）", source: "upload", state: "screening", receivedAt: "13:47", dedup: "duplicate", note: "与 LD-098 内容哈希重复，已合并线索" },
+        { id: "LD-102", title: "品牌官网改版询价", source: "platform", state: "intake", receivedAt: "13:31", dedup: "new" },
+        { id: "LD-101", title: "数据爬虫需求（预算不足）", source: "manual", state: "rejected", receivedAt: "11:20", dedup: "new", note: "预算低于 req-policy 下限，归档 docs/rejected/" },
     ],
 };
 
