@@ -702,18 +702,24 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         {selected.quote.margin && <span className="text-xs text-zinc-500">毛利 {selected.quote.margin}</span>}
                                     </div>
                                     <div className="mt-1 text-xs text-zinc-500">fail-closed：批准后才经对应源回程外发</div>
-                                    {selected.state === "approval" && (
-                                        <div className="mt-2 flex items-center gap-2">
-                                            <input value={quoteInput} onChange={(e) => setQuoteInput(e.target.value)} placeholder="改价"
-                                                className="w-24 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900" />
-                                            <button type="button" onClick={() => act(selected, "approve")}
-                                                className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">批准报价</button>
-                                            <button type="button" onClick={() => act(selected, "reprice")}
-                                                className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">改价</button>
-                                            <button type="button" onClick={() => act(selected, "reject")}
-                                                className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">打回</button>
-                                        </div>
-                                    )}
+                                </div>
+                            )}
+                            {selected.state === "approval" && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <input value={quoteInput} onChange={(e) => setQuoteInput(e.target.value)} placeholder="改价"
+                                        className="w-24 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900" />
+                                    <button type="button" onClick={() => act(selected, "approve")}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">批准报价</button>
+                                    <button type="button" onClick={() => act(selected, "reprice")}
+                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">改价</button>
+                                    <button type="button" onClick={() => act(selected, "reject")}
+                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">打回</button>
+                                </div>
+                            )}
+                            {selected.state === "running" && !stageMap.get(selected.stageId)?.gate && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <button type="button" onClick={() => act(selected, "approve")}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">推进</button>
                                 </div>
                             )}
                             <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
