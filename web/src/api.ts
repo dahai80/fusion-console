@@ -314,7 +314,7 @@ export type PipelineStateRes = {
   config?: Record<string, unknown>;
 };
 
-export type PipelineLeadRes = { id: string; created: string; status: string };
+export type PipelineLeadRes = { id: string; created: boolean; status: string };
 
 export type PipelineLeadOpRes = { id: string; lead_id: string; code: string; status: string };
 

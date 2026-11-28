@@ -249,7 +249,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         setNotice(`${leadId} ${action === "screen" ? "立项处理中…" : "筛掉处理中…"}`);
         api.pipelineLeadOp(leadId, op)
             .then((res) => {
-                setNotice(action === "screen" ? `${leadId} 已立项 · ${res.code}` : `${leadId} 已标记筛掉`);
+                setNotice(`${leadId} 已立项 · ${res.code}`);
                 refresh();
             })
             .catch((err: unknown) => {

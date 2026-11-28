@@ -192,6 +192,8 @@ socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → �
 | `FUSION_CONSOLE_HARNESS_PYTHON` | 能 `import fusion_harness` 的 Python 解释器 |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
 | `FUSION_BIZPLANE_SOCKET` | bizplane 守护进程 UDS socket（默认 `~/.fusion/business/bizplane.sock`） |
+| `FUSION_BUSINESS_CONFIG_ROOT` | bizplane 配置树根目录（默认 `~/fusion/business`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
+| `FUSION_BUSINESS_DIR` | bizplane 数据目录（默认 `~/.fusion/business`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 
 **端口**（全部只绑定 `127.0.0.1`）

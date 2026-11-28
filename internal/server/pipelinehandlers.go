@@ -318,6 +318,14 @@ func stageHasReviewGate(bp *bpConfig, stage bpStage) bool {
 	return false
 }
 
+// stageHasAnyGate reports whether the stage binds any gate at all (human,
+// review, or human+review). Ruling 10: any bound gate makes the open task an
+// approval task (buttons render); the pending-hash match is only a
+// refinement signal.
+func stageHasAnyGate(bp *bpConfig, stage bpStage) bool {
+	return stageHasHumanGate(bp, stage) || stageHasReviewGate(bp, stage)
+}
+
 // bizplaneConfigRoot resolves the pipeline.yaml / project tree root
 // (Ruling 5): FUSION_BUSINESS_CONFIG_ROOT, then ~/fusion/business.
 func bizplaneConfigRoot() string {
@@ -561,8 +569,10 @@ func mergeDeclaredDocs(stage bpStage) []string {
 }
 
 // pipelineApprovalPending reports whether a pending approval is bound to the
-// current hash of the project's gate artifact — the prototype's "approval"
-// task state. Unresolvable artifacts simply keep the running state.
+// current hash of the project's gate artifact. Ruling 10: this is a
+// refinement signal only (surfaced in the task detail) — the "approval"
+// task state itself derives from any gate binding on the open stage.
+// Unresolvable artifacts simply report false.
 func pipelineApprovalPending(stage bpStage, code string, approvals approvalListResult) bool {
 	spec, _, ok := approvalLegForStage(stage)
 	if !ok {
@@ -628,9 +638,14 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 				task.Detail = "gate blocked"
 			default:
 				task.State = "running"
-				if stage, ok := bp.stageByID(open); ok && stageHasHumanGate(bp, stage) {
+				// Ruling 10: an open stage with any gate binding is an
+				// approval task (buttons render); a pending approval bound
+				// to the current artifact hash is a refinement signal that
+				// passes through in the detail field.
+				if stage, ok := bp.stageByID(open); ok && stageHasAnyGate(bp, stage) {
+					task.State = "approval"
 					if pipelineApprovalPending(stage, proj.Code, approvals) {
-						task.State = "approval"
+						task.Detail = "pending approval bound to current artifact hash"
 					}
 				}
 			}
@@ -813,12 +828,32 @@ func (s *Server) handlePipelineLeadOp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ensureOpenStage implements Ruling 9: project.create opens no stage run, so
+// an active project with no open run is first transitioned to the first
+// declared stage (bizplane accepts a first-stage to_state as the first
+// transition on a fresh project) before any gate leg runs. ok=false means
+// the project still has no open stage (terminal status or an empty stage
+// list) and the caller fails visible; a transition error is returned as-is.
+func (s *Server) ensureOpenStage(bp *bpConfig, proj *projectRow, code string) (string, bpStage, bool, error) {
+	if proj.Status != "active" || len(bp.Stages) == 0 {
+		return "", bpStage{}, false, nil
+	}
+	first := bp.Stages[0].ID
+	if _, err := s.bizplane.projectTransition(proj.ID, first, "auto-start first stage via console"); err != nil {
+		return "", bpStage{}, false, err
+	}
+	log.Printf("server: pipeline project auto-started code=%s -> %s", code, first)
+	stage, ok := bp.stageByID(first)
+	return first, stage, ok, nil
+}
+
 // handlePipelineGate runs the gate card actions (Ruling 3/4): approve =
 // review leg (auto reviewer) + approval.request -> approval.decide(approve)
 // -> project.transition(next), strictly sequential; a transition failure
 // after a successful approval surfaces as 502 (the run is blocked and
-// recoverable, never swallowed). reject = terminal project.transition.
-// review = review.submit only.
+// recoverable, never swallowed). approve/review auto-start a runless active
+// project at the first declared stage first (Ruling 9). reject = terminal
+// project.transition. review = review.submit only.
 func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 	if !s.bizplaneEnabled() {
 		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
@@ -856,7 +891,7 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found in bizplane", code)})
 		return
 	}
-	eventsRes, err := s.bizplane.auditQuery("project", proj.ID, 0, 0)
+	eventsRes, err := s.bizplane.auditQuery("project", proj.ID, 0, 1000)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -866,6 +901,13 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 
 	switch req.Action {
 	case "approve":
+		if !hasStage {
+			var err error
+			if openStage, stage, hasStage, err = s.ensureOpenStage(bp, proj, code); err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+		}
 		if !hasStage {
 			pipelineMutationError(w, fmt.Errorf("project %s has no open stage run to approve", code))
 			return
@@ -921,11 +963,20 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("server: pipeline project rejected code=%s", code)
+		// Terminal rejection is irreversible in bizplane M0 (no requote
+		// transition) — the notice must say so (review-wave Important fix).
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
-			"notice": fmt.Sprintf("project %s rejected", code),
+			"notice": "已打回（项目终止 rejected，不可恢复）",
 		})
 	case "review":
+		if !hasStage {
+			var err error
+			if openStage, stage, hasStage, err = s.ensureOpenStage(bp, proj, code); err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+		}
 		if !hasStage {
 			pipelineMutationError(w, fmt.Errorf("project %s has no open stage run to review", code))
 			return

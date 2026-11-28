@@ -295,6 +295,8 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 | `FUSION_CONSOLE_HARNESS_PYTHON` | Python interpreter that can `import fusion_harness` |
 | `FUSION_STUDIO_SOCKET` | agent-studio daemon socket (default `/tmp/fusion-studio.sock`) |
 | `FUSION_BIZPLANE_SOCKET` | bizplane daemon UDS socket (default `~/.fusion/business/bizplane.sock`) |
+| `FUSION_BUSINESS_CONFIG_ROOT` | bizplane config tree root (default `~/fusion/business`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
+| `FUSION_BUSINESS_DIR` | bizplane data dir (default `~/.fusion/business`) — must match the daemon's `--dir` flag (owns the leads tree and the socket) |
 | `FUSION_CODE_DOWNLOAD_URL` | Alternate download source for the fusion-code installer |
 
 **Ports** (all bound to `127.0.0.1`)

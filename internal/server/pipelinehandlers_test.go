@@ -218,8 +218,8 @@ func TestPipelineStateAggregates(t *testing.T) {
 		task := raw.(map[string]any)
 		states[task["id"].(string)] = task
 	}
-	if task := states["ai-1001"]; task["state"] != "running" || task["stageId"] != "S1" || task["worker"] != "req" {
-		t.Errorf("ai-1001 = %#v, want running at S1 by req (open stage.started)", task)
+	if task := states["ai-1001"]; task["state"] != "approval" || task["stageId"] != "S1" || task["worker"] != "req" {
+		t.Errorf("ai-1001 = %#v, want approval at S1 by req (open stage with a G1 gate binding, Ruling 10)", task)
 	}
 	if task := states["ai-1002"]; task["state"] != "done" || task["stageId"] != "S0" {
 		t.Errorf("ai-1002 = %#v, want done at S0 (archived)", task)
@@ -778,5 +778,112 @@ func TestParseBPConfigSourceKinds(t *testing.T) {
 	}
 	if !reflect.DeepEqual(kinds, want) {
 		t.Fatalf("source kinds = %#v, want %#v (frontend SourceKind union)", kinds, want)
+	}
+}
+
+// Fix wave (C1, Ruling 9): project.create opens no stage run, so a fresh
+// active project has no open stage — gate approve must first transition to
+// the first declared stage, then run the normal approval legs.
+const testBPFreshConfigGet = `{"Team":{"Workers":[` +
+	`{"Name":"req","CLI":"claude","ProviderPolicy":"local-only","ModelFamily":"glm","WorkDir":"/w/req"},` +
+	`{"Name":"valid","CLI":"codex","ProviderPolicy":"cloud-allowed-with-approval","ModelFamily":"kimi","WorkDir":"/w/valid"}]},` +
+	`"Pipeline":{"Gates":[{"ID":"G1","Type":"human"}],"Stages":[` +
+	`{"ID":"S0","Role":"req","Gates":["G1"],"Inputs":[],"Outputs":["quote.md"],"Reviews":["quote"]},` +
+	`{"ID":"S1","Role":"valid","Gates":[],"Inputs":[],"Outputs":["done.md"],"Reviews":[]}]}}`
+
+func TestPipelineGateAutoStartFreshProject(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", root)
+	docsDir := filepath.Join(root, "ai-1001", "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(docsDir, "quote-ai-1001.md"), []byte("quote body v1\n"), 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPFreshConfigGet)
+		case "project.list":
+			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
+		case "audit.query":
+			return rpcResult(`{"events":[],"count":0,"next_after_seq":0}`)
+		case "approval.request":
+			return rpcResult(`{"id":42}`)
+		case "approval.decide":
+			return rpcResult(`{"id":42,"decision":"approve"}`)
+		case "project.transition":
+			return rpcResult(`{"project_id":"proj-1","to_state":"S1","current_stage":"S1","status":"active"}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve"}`))
+	gateReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, gateReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// The auto-start leg (to the first declared stage S0) must fire before
+	// the approval legs, and the gate advance (S0 -> S1) after them.
+	methods := fakeRequestMethods(t, fb)
+	wantTail := []string{"project.transition", "approval.request", "approval.decide", "project.transition"}
+	tail := methods[len(methods)-4:]
+	if !reflect.DeepEqual(tail, wantTail) {
+		t.Fatalf("request tail = %v, want %v (all methods: %v)", tail, wantTail, methods)
+	}
+	trParams := fakeRequestParams(t, fb.requests()[len(fb.requests())-4])
+	wantFirst := map[string]any{"project_id": "proj-1", "to_state": "S0", "reason": "auto-start first stage via console"}
+	if !reflect.DeepEqual(trParams, wantFirst) {
+		t.Fatalf("auto-start transition params = %#v, want %#v (first declared stage)", trParams, wantFirst)
+	}
+	advParams := fakeRequestParams(t, fb.requests()[len(fb.requests())-1])
+	wantAdv := map[string]any{"project_id": "proj-1", "to_state": "S1", "reason": "gate approved via console"}
+	if !reflect.DeepEqual(advParams, wantAdv) {
+		t.Fatalf("advance transition params = %#v, want %#v", advParams, wantAdv)
+	}
+}
+
+// Fix wave (C2, Ruling 10): an open stage with any gate binding is an
+// approval task even with NO approval rows — the pending-hash match is only
+// a refinement signal.
+func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
+	dir := t.TempDir() // no docs tree: the hash refinement cannot resolve, state must still be approval
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "readiness.status":
+			return rpcResult(testBPReadiness)
+		case "lead.list":
+			return rpcResult(`[]`)
+		case "project.list":
+			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
+		case "audit.query":
+			return rpcResult(`{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`)
+		case "approval.list":
+			return rpcResult(`{"approvals":[],"count":0}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	tasks := decodeBody(t, rec)["config"].(map[string]any)["tasks"].([]any)
+	if len(tasks) != 1 {
+		t.Fatalf("tasks = %#v", tasks)
+	}
+	task := tasks[0].(map[string]any)
+	if task["state"] != "approval" {
+		t.Fatalf("state = %v, want approval (open stage S1 binds G1, no approval rows needed — Ruling 10)", task["state"])
 	}
 }
