@@ -46,6 +46,7 @@ type Server struct {
 	dispatchTok   string                   // loopback secret for MCP background-dispatch handoff
 	mcpMode       bool                     // true when serving the MCP stdio sidecar (ephemeral process)
 	team          teamDialer               // agent-studio team observer (poller + snapshot cache)
+	bizplane      *bizplaneClient          // bizplane pipeline daemon UDS proxy (Task 2 handlers consume it)
 	verMu         sync.Mutex               // guards verLast + verCache (CLI version fingerprint)
 	verLast       map[string]string        // agent name -> last-seen CLI version
 	verCache      map[string]verCacheEntry // command -> --version result (TTL)
@@ -85,6 +86,10 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 		autoDepth:     map[int64]int{},
 		brainSessions: map[int64]string{},
 		dispatchTok:   dispatchToken(cfgDir),
+	}
+	s.bizplane = &bizplaneClient{cfg: cfg}
+	if cfg.Bizplane.Enabled {
+		log.Printf("server: bizplane client enabled (socket=%s)", bizplaneSocketPath(cfg))
 	}
 	// Protocol-driven agent registry: one adapter per enabled agent settings
 	// entry, resolved by protocol family (legacy entries fall back to a
