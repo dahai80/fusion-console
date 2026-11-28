@@ -5,10 +5,11 @@ import {
     Trash2, Upload, UserRound, XCircle,
 } from "lucide-react";
 import { Card } from "../components/ui";
+import { api } from "../api";
 import {
     leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
-    type LeadSource, type PipelineConfig, type PipelineTask, type PipelineTaskState,
-    type SetupItem, type SourceConfig, type SourceKind,
+    type LeadSource, type PipelineConfig, type PipelineSource, type PipelineTask,
+    type PipelineTaskState, type SetupItem, type SourceConfig, type SourceKind,
 } from "./config";
 
 const stateMeta: Record<PipelineTaskState, { label: string; icon: typeof Clock; cls: string }> = {
@@ -25,6 +26,20 @@ const docMeta: Record<DocState, { icon: typeof Clock; cls: string; label: string
     pass: { icon: CheckCircle2, cls: "text-emerald-500", label: "pass" },
     reject: { icon: XCircle, cls: "text-red-500", label: "打回" },
 };
+
+// Display-only stage labels: bizplane M0 sends name = stage ID; the demo
+// config carries real names, so a non-ID name always wins over the map.
+const stageNameLabels: Record<string, string> = {
+    S0: "需求筛选",
+    S1: "评估报价",
+    S2: "立项PRD",
+    S3: "开发",
+    S4: "验收",
+    S5: "交付归档",
+};
+
+const stageLabelOf = (id: string, name?: string): string =>
+    name && name !== id ? name : stageNameLabels[id] ?? id;
 
 type SourceManagerProps = {
     sources: SourceConfig[];
@@ -44,18 +59,12 @@ function SourceManagerPanel({ sources, onChange }: SourceManagerProps) {
 
     const submit = () => {
         if (!valid) return;
-        const id = `SRC-${sources.length + 1}-${Date.now().toString(36).slice(-4)}`;
-        const next: SourceConfig = kind === "email"
-            ? { id, kind, name: account.trim(), status: "ok", detail: "[原型] IMAP 轮询 5m · 凭证仅入 keychain，本页不存储" }
-            : kind === "folder"
-                ? { id, kind, name: path.trim(), status: "ok", detail: "[原型] 目录监听已注册 · 新文件异步扫描入队" }
-                : { id, kind, name: sourceKindMeta[kind].label, status: "ok", detail: "内置通道已开启 · 即刻入队" };
-        onChange([...sources, next], `[原型] 需求源 ${next.name} 已添加（${sourceKindMeta[kind].label}）— 后端接线走 sources 注册 + adapter 探针`);
+        onChange(sources, `需求源为只读 — M2 开放运行时注册（需 adapter 探针），${sourceKindMeta[kind].label} 暂不可添加`);
         setAccount(""); setSecret(""); setPath(""); setOpen(false);
     };
 
     const remove = (src: SourceConfig) => {
-        onChange(sources.filter((s) => s.id !== src.id), `[原型] 需求源 ${src.name} 已移除 — 后端接线走 adapter 注销`);
+        onChange(sources, `需求源为只读 — M2 开放运行时注销（需 adapter 探针），${src.name} 暂不可移除`);
     };
 
     return (
@@ -132,7 +141,7 @@ function SourceManagerPanel({ sources, onChange }: SourceManagerProps) {
 }
 
 export default function PipelinePage() {    const [config, setConfig] = useState<PipelineConfig | null>(null);
-    const [source, setSource] = useState<"file" | "demo">("demo");
+    const [source, setSource] = useState<PipelineSource>("offline");
     const [mode, setMode] = useState<"prepare" | "run">("prepare");
     const [setupId, setSetupId] = useState<string | null>(null);
     const [col2Tab, setCol2Tab] = useState<"queue" | "tasks">("queue");
@@ -154,6 +163,16 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         });
     }, []);
 
+    const refresh = () => {
+        void loadPipelineConfig().then(({ config: cfg, source: src }) => {
+            setConfig(cfg);
+            setSource(src);
+            setSelectedId((cur) => (cur && cfg.tasks.some((t) => t.id === cur)
+                ? cur
+                : cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null));
+        });
+    };
+
     const stageMap = useMemo(() => new Map((config?.stages ?? []).map((s) => [s.id, s])), [config]);
     const openGates = useMemo(
         () => (config?.tasks ?? []).filter((t) => t.state === "gated" || t.state === "approval").length,
@@ -172,17 +191,19 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     }
 
     const act = (task: PipelineTask, action: "approve" | "reject" | "reprice") => {
-        setNotice(`[原型] ${task.id} ${action} — 后端接线前为本地 mock`);
-        if (action === "approve") {
-            task.state = "done";
-            if (task.docs) task.docs["quote-ai-XXXX.md"] = "pass";
-        } else if (action === "reject") {
-            task.state = "gated";
-            task.detail = "报价被打回，回退上一阶段";
-        } else if (action === "reprice" && quoteInput) {
-            if (task.quote) task.quote.amount = quoteInput;
+        if (action === "reprice") {
+            setNotice(`${task.id} 改价未开放 — bizplane M0 无报价修改接口，请打回后重新报价`);
+            return;
         }
-        setConfig({ ...config, tasks: [...config.tasks] });
+        setNotice(`${task.id} 闸门${action === "approve" ? "批准" : "打回"}处理中…`);
+        api.pipelineGate(task.id, { action })
+            .then((res) => {
+                setNotice(`${task.id} 闸门${action === "approve" ? "批准" : "打回"}成功 · ${res.notice}`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 闸门操作失败：${err instanceof Error ? err.message : String(err)}`);
+            });
     };
 
     const openTask = (id: string) => {
@@ -208,37 +229,37 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     };
 
     const submitLead = () => {
-        if (!config || !leadTitle.trim()) return;
-        const id = `LD-${110 + (config.leads?.length ?? 0)}`;
-        const lead = {
-            id, title: leadTitle.trim(), source: leadSource, state: "intake" as const,
-            receivedAt: new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }),
-            dedup: "new" as const, body: leadBody.trim() || undefined,
-        };
-        setConfig({ ...config, leads: [lead, ...(config.leads ?? [])] });
-        setNotice(`[原型] ${id} 已入队（source=${leadSource}）— 后端接线走 POST /api/lead，幂等键 (source, external_ref)`);
-        setLeadTitle(""); setLeadBody(""); setLeadForm(false);
-        setCol2Tab("queue");
-        setSelectedLeadId(id);
+        if (!leadTitle.trim()) return;
+        setNotice("需求提交中…");
+        api.pipelineLeadSubmit({ source: leadSource, title: leadTitle.trim(), raw: leadBody.trim() || undefined })
+            .then((res) => {
+                setNotice(`${res.id} 已入队（source=${leadSource}）— bizplane lead.create 幂等键 (source, external_ref)`);
+                setLeadTitle(""); setLeadBody(""); setLeadForm(false);
+                setCol2Tab("queue");
+                setSelectedLeadId(res.id);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`需求提交失败：${err instanceof Error ? err.message : String(err)}`);
+            });
     };
 
     const advanceLead = (leadId: string, action: "screen" | "reject") => {
-        if (!config) return;
-        const leads = (config.leads ?? []).map((l) => l.id === leadId
-            ? { ...l, state: action === "screen" ? ("screening" as const) : ("rejected" as const) }
-            : l);
-        setConfig({ ...config, leads });
-        setNotice(`[原型] ${leadId} ${action === "screen" ? "进入筛选（S0）" : "筛掉归档（docs/rejected/）"} — 后端走 project.transition 事件`);
+        const op = action === "screen" ? "project" : action;
+        setNotice(`${leadId} ${action === "screen" ? "立项处理中…" : "筛掉处理中…"}`);
+        api.pipelineLeadOp(leadId, op)
+            .then((res) => {
+                setNotice(action === "screen" ? `${leadId} 已立项 · ${res.code}` : `${leadId} 已标记筛掉`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${leadId} 操作失败：${err instanceof Error ? err.message : String(err)}`);
+            });
     };
 
     const toggleSetup = (item: SetupItem) => {
-        if (!config) return;
-        item.status = item.status === "done" ? "pending" : "done";
-        if (item.status === "done") {
-            item.probe = { status: "ok", at: new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }), detail: "[原型] 修复后重探通过 — 后端为真实探针" };
-        }
-        setNotice(`[原型] ${item.id} ${item.name} 标记为 ${item.status === "done" ? "已就绪（重探通过）" : "未就绪"} — 后端接线前为本地 mock`);
-        setConfig({ ...config, setup: [...config.setup] });
+        setNotice(`${item.id} ${item.name} — 就绪状态与探针由 bizplane 服务端计算，已重新拉取最新状态`);
+        refresh();
     };
 
     return (
@@ -246,7 +267,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline · {config.name}</h1>
                 <span className="rounded-full border border-zinc-200/80 bg-white px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-                    原型 · 配置驱动 · {source === "file" ? "pipeline.config.json" : "内置 demo 配置"}
+                    {source === "api" ? "API · bizplane 控制面" : "离线 · 内置 demo 配置"}
                 </span>
                 <div className="flex overflow-hidden rounded-xl border border-zinc-200/80 text-xs dark:border-zinc-800">
                     <button type="button" onClick={() => { setMode("prepare"); setStageId(null); setLeadForm(false); setSelectedLeadId(null); setCol2Tab("queue"); }}
@@ -317,7 +338,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         : selected?.stageId === s.id ? "bg-indigo-50 dark:bg-indigo-950/40" : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60"}`}>
                                     <div className="flex items-center gap-2">
                                         <span className="w-7 text-xs font-mono text-zinc-400">{s.id}</span>
-                                        <span className="flex-1 text-zinc-800 dark:text-zinc-200">{s.name}</span>
+                                        <span className="flex-1 text-zinc-800 dark:text-zinc-200">{stageLabelOf(s.id, s.name)}</span>
                                         <span className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"><UserRound size={11} />{s.role}</span>
                                     </div>
                                 </button>
@@ -554,12 +575,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                             {selectedSetup.id === "P1" && (
                                 <SourceManagerPanel
                                     sources={config.sources ?? []}
-                                    onChange={(next, note) => {
-                                        const now = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-                                        const setup = config.setup.map((p) => p.id === "P1"
-                                            ? { ...p, probe: { status: "ok" as const, at: now, detail: `${next.length} 个需求源已配置` } }
-                                            : p);
-                                        setConfig({ ...config, setup, sources: next });
+                                    onChange={(_next, note) => {
                                         setNotice(note);
                                     }}
                                 />
@@ -597,7 +613,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                     ) : selectedStage ? (
                         <div className="space-y-3">
                             <div>
-                                <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selectedStage.id} · {selectedStage.name}</div>
+                                <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selectedStage.id} · {stageLabelOf(selectedStage.id, selectedStage.name)}</div>
                                 <div className="mt-0.5 inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"><UserRound size={11} />{selectedStage.role}</div>
                             </div>
                             {selectedStage.desc && <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{selectedStage.desc}</p>}
@@ -663,7 +679,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                         <div className="space-y-3">
                             <div>
                                 <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selected.id} · {selected.title}</div>
-                                <div className="mt-0.5 text-xs text-zinc-500">stage: {stageMap.get(selected.stageId)?.name ?? selected.stageId} · worker: {selected.worker}</div>
+                                <div className="mt-0.5 text-xs text-zinc-500">stage: {stageLabelOf(selected.stageId, stageMap.get(selected.stageId)?.name)} · worker: {selected.worker}</div>
                             </div>
                             <div className="space-y-1">
                                 {Object.entries(selected.docs).map(([doc, st]) => {

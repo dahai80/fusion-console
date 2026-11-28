@@ -294,6 +294,36 @@ export const api = {
     req<{ enabled: boolean }>("/api/code/enabled", { method: "POST", body: JSON.stringify({ enabled }) }),
   codeSetKey: (providerId: string) =>
     req<{ ok: boolean; env_vars: string[] }>("/api/code/key", { method: "POST", body: JSON.stringify({ provider_id: providerId }) }),
+  pipelineState: () =>
+    req<PipelineStateRes>("/api/pipeline/state"),
+  pipelineLeadSubmit: (body: { source: string; external_ref?: string; title: string; raw?: string; attachments?: Record<string, string> }) =>
+    req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
+  pipelineLeadOp: (id: string, op: string) =>
+    req<PipelineLeadOpRes>(`/api/pipeline/lead/${encodeURIComponent(id)}/op`, { method: "POST", body: JSON.stringify({ op }) }),
+  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string }) =>
+    req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
+  pipelineProjectAudit: (id: string) =>
+    req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),
+};
+
+// Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
+// adapted PipelineConfig; "offline" (HTTP 200, no config) means the frontend
+// falls back to the embedded demo config.
+export type PipelineStateRes = {
+  source: "api" | "offline";
+  config?: Record<string, unknown>;
+};
+
+export type PipelineLeadRes = { id: string; created: string; status: string };
+
+export type PipelineLeadOpRes = { id: string; lead_id: string; code: string; status: string };
+
+export type PipelineGateRes = { ok: boolean; notice: string };
+
+export type PipelineAuditRes = {
+  events: Record<string, unknown>[];
+  count: number;
+  next_after_seq: number;
 };
 
 export type TeamSnapshot = {

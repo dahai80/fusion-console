@@ -1,7 +1,10 @@
 // Pipeline prototype — config-driven stage machine. A pipeline (roles,
 // stages, gate artifacts, task board, setup checklist) is fully described by
-// a PipelineConfig: drop a pipeline.config.json next to the SPA to override
-// the embedded demo.
+// a PipelineConfig: live data comes from the bizplane control plane via
+// GET /api/pipeline/state; when bizplane is unreachable the embedded demo
+// config keeps the GUI working (source "offline", Ruling 2).
+
+import { api } from "../api";
 
 export type GateVerdict = "pass" | "reject";
 
@@ -224,17 +227,17 @@ export const demoConfig: PipelineConfig = {
     ],
 };
 
-export async function loadPipelineConfig(): Promise<{ config: PipelineConfig; source: "file" | "demo" }> {
+export type PipelineSource = "api" | "offline";
+
+export async function loadPipelineConfig(): Promise<{ config: PipelineConfig; source: PipelineSource }> {
     try {
-        const res = await fetch("/pipeline.config.json", { headers: { Accept: "application/json" } });
-        if (res.ok) {
-            const cfg = await res.json();
-            if (cfg && Array.isArray(cfg.stages) && Array.isArray(cfg.tasks)) {
-                return { config: cfg as PipelineConfig, source: "file" };
-            }
+        const res = await api.pipelineState();
+        const cfg = res.config as Partial<PipelineConfig> | undefined;
+        if (res.source === "api" && cfg && Array.isArray(cfg.stages) && Array.isArray(cfg.tasks)) {
+            return { config: cfg as PipelineConfig, source: "api" };
         }
     } catch {
-        // fall through to the embedded demo config
+        // bizplane unreachable / transport failure — fall through to the embedded demo config
     }
-    return { config: demoConfig, source: "demo" };
+    return { config: demoConfig, source: "offline" };
 }
