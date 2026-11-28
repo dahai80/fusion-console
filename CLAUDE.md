@@ -108,8 +108,9 @@ Lifecycle:
 
 ## Pipeline (bizplane integration)
 
-The Pipeline page is a thin proxy to the local bizplane M0 control plane
-(business delivery pipeline daemon); the console stores no pipeline state.
+The Pipeline page is a thin proxy to the local bizplane control plane
+(business delivery pipeline daemon, M0 baseline + M1 delivery loop); the
+console stores no pipeline state.
 `internal/server/pipelineclient.go` dials the daemon's UDS socket
 (newline-delimited JSON-RPC 2.0, no auth; bizplane error codes are JSON
 NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
@@ -123,13 +124,26 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
 - Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
   `GET /api/pipeline/state`, `POST /api/pipeline/lead`,
   `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
-  `GET /api/pipeline/project/{id}/audit`.
+  `POST /api/pipeline/task/{id}/run` (body `{stage}`, async `run.dispatch`),
+  `POST /api/pipeline/project/{id}/outbound` (body `{artifact}`,
+  `outbound.send`), `POST /api/pipeline/project/{id}/accept`
+  (`outbound.accept`), `GET /api/pipeline/project/{id}/audit`.
+- Route-id conventions follow the prefixes: `task/{id}/...` takes the
+  project **code** (resolved to the bizplane project id server-side);
+  `project/{id}/...` take the bizplane project id (emitted per task as
+  `project_id` in the state payload).
 - Degraded mode: daemon unreachable → `{"source":"offline"}` (HTTP 200) and
   the frontend falls back to demo data with an offline badge; never show
-  demo data as API.
-- M0 boundaries: sources read-only until M2; `run.dispatch`/`outbound.send`
-  not implemented until M1 (never called by the console); task docs are
-  declared-only (from pipeline.yaml, no artifact-list RPC in M0).
+  demo data as API. Mutations (gate/run/outbound/accept) never degrade —
+  daemon RPC error → 502 with the daemon message, fail visible.
+- M1 state shape: snapshot includes
+  `runs: {<stage>: {status, tokens_spent, error, summary}}` (newest run per
+  stage, aggregated globally via `run.list` without project filter). This
+  requires an M1-level daemon (`5d93915`+): `run.list` is mandatory in the
+  state aggregation, so an older daemon 502s the state route.
+- Boundaries (M1): sources read-only until M2; outbound is draft-only
+  (`.eml` under the daemon data root, no SMTP — real send is M2); review
+  runs stay record-only; task docs remain declared-only from pipeline.yaml.
 - bizplane decodes params with `DisallowUnknownFields` — send only the
   documented fields; `approval.decide` takes the int64 rowid from
   `approval.request`'s result, never a string ref.

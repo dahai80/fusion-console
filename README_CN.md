@@ -156,15 +156,28 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 
 ## Pipeline 页（bizplane 集成）
 
-**Pipeline** 标签页是本地 bizplane M0 控制面（业务交付流水线守护进程）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+**Pipeline** 标签页是本地 bizplane 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
 
 | Console 路由 | bizplane RPC | 用途 |
 |---|---|---|
-| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` | 看板聚合快照 |
+| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | 看板聚合快照 |
 | `POST /api/pipeline/lead` | `lead.create` | 线索登记（含文本附件） |
 | `POST /api/pipeline/lead/{id}/op` | `project.create` | 立项 |
 | `POST /api/pipeline/task/{id}/gate` | `approval.request` → `approval.decide` → `project.transition` | 闸门批准 / 打回 |
+| `POST /api/pipeline/task/{id}/run` | `run.dispatch` | 异步派发一个阶段运行（派工） |
+| `POST /api/pipeline/project/{id}/outbound` | `outbound.send` | 为阶段产物渲染邮件草稿 |
+| `POST /api/pipeline/project/{id}/accept` | `outbound.accept` | 记录客户验收（G5b） |
 | `GET /api/pipeline/project/{id}/audit` | `audit.query` | 项目事件轨迹（任务详情栏） |
+
+**派工、外发与验收（M1）。** 每个阶段行在「推进」旁新增「派工」按钮（点击
+先确认）—— 运行在守护进程内无头执行（异步 `run.dispatch`，console 只轮询
+状态），阶段下方展示最近一次运行的状态行（status + token 消耗）。S5 上，
+「出库草稿」依据 `delivery-package.md` 渲染邮件草稿（仅草稿 —— 不发送
+任何内容，M1 不接 SMTP），「确认验收」记录客户验收。状态快照现在包含
+`runs: {<stage>: {status, tokens_spent, error, summary}}`（每阶段最新一次
+运行）。这要求 bizplane 守护进程达到 M1 水平（`feat/bizplane-m1` 分支
+`5d93915` 及之后）：`run.list` 已是状态聚合的必选 RPC，旧守护进程会让
+state 路由直接失败（502），而不是降级。
 
 **配置。** 按需开启：在 `config.json` 里加 `bizplane` 段；没有该段时集成保持关闭。
 
@@ -176,7 +189,10 @@ socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → �
 
 **降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。
 
-**M0 边界。** 来源面板只读，M2 才开放运行时注册；`run.dispatch` 和 `outbound.send` 要到 M1 才实现，console 不会调用；任务文档仅按 `pipeline.yaml` 声明的产物展示（M0 没有产物列表 RPC）。
+**边界（M1）。** 来源面板只读，M2 才开放运行时注册；外发仅草稿 —— 守护
+进程只渲染 `.eml` 文件 + delivery 行，不发送任何内容（真实发送在 M2 通道
+桥）；评审运行仍为仅记录（门禁消费评审结论）；任务文档仍按 `pipeline.yaml`
+声明的产物展示（派发回写落在项目 `docs/` 树中，没有产物列表 RPC）。
 
 ## 配置参考
 

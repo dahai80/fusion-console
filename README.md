@@ -244,19 +244,35 @@ JSONL from Dashboard → Failures.
 
 ## Pipeline page (bizplane integration)
 
-The **Pipeline** tab is a thin console proxy to the local bizplane M0 control
-plane (the business delivery pipeline daemon). The console stores no pipeline
+The **Pipeline** tab is a thin console proxy to the local bizplane control
+plane (the business delivery pipeline daemon, M0 baseline + M1 delivery
+loop). The console stores no pipeline
 state: every request is forwarded as JSON-RPC 2.0 over the daemon's Unix
 domain socket and adapted into the page's `PipelineConfig` shape, so the
 board shows real leads, gates and projects.
 
 | Console route | bizplane RPC | Purpose |
 |---|---|---|
-| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` | Aggregated snapshot for the board |
+| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | Aggregated snapshot for the board |
 | `POST /api/pipeline/lead` | `lead.create` | Lead intake, including text attachments |
 | `POST /api/pipeline/lead/{id}/op` | `project.create` | 立项 (create a project from a lead) |
 | `POST /api/pipeline/task/{id}/gate` | `approval.request` → `approval.decide` → `project.transition` | Gate approve / reject |
+| `POST /api/pipeline/task/{id}/run` | `run.dispatch` | Async dispatch of one stage run (派工) |
+| `POST /api/pipeline/project/{id}/outbound` | `outbound.send` | Render an email draft for a stage artifact |
+| `POST /api/pipeline/project/{id}/accept` | `outbound.accept` | Record customer acceptance (G5b) |
 | `GET /api/pipeline/project/{id}/audit` | `audit.query` | Project event trail (task detail pane) |
+
+**Dispatch, outbound, acceptance (M1).** Each stage row has a 派工 button
+(with confirm) beside 推进 — the run executes headlessly in the daemon
+(async `run.dispatch`; the console just polls state) and the stage shows its
+latest run status line (status + tokens spent). On S5, 出库草稿 renders an
+email draft from `delivery-package.md` (draft-only — nothing is ever sent,
+no SMTP in M1) and 确认验收 records customer acceptance. The state snapshot
+now includes `runs: {<stage>: {status, tokens_spent, error, summary}}`
+(newest run per stage). This requires a bizplane daemon at M1 level
+(commit `5d93915` or later on `feat/bizplane-m1`): `run.list` is part of the
+mandatory state aggregation, so an older daemon fails the state route (502)
+instead of degrading.
 
 **Configuration.** Opt-in: add a `bizplane` section to `config.json` — a
 config without one keeps the integration disabled.
@@ -273,11 +289,12 @@ variable, then `socket_path` from the config, then the default
 returns `{"source":"offline"}` and the page falls back to the built-in demo
 data with an offline (离线) badge — the GUI never breaks.
 
-**M0 boundaries.** The sources panel is read-only until M2 (no runtime
-source registration yet); `run.dispatch` and `outbound.send` are not
-implemented until M1 and are never called by the console; task documents
-render as declared outputs from `pipeline.yaml` only (no artifact-list RPC
-exists in M0).
+**Boundaries (M1).** The sources panel is read-only until M2 (no runtime
+source registration yet); outbound is draft-only — the daemon renders `.eml`
+files + delivery rows, never sends (real send is the M2 channel-bridge);
+review runs stay record-only (gates consume review verdicts); task documents
+render as declared outputs from `pipeline.yaml` (dispatch write-back lands
+in the project `docs/` tree, not in an artifact-list RPC).
 
 ## Configuration reference
 
