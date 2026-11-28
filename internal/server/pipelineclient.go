@@ -251,6 +251,83 @@ type auditQueryResult struct {
 	NextAfterSeq int64        `json:"next_after_seq"`
 }
 
+// M1 dispatch/outbound wire shapes. runRow mirrors bizplane run.list rows
+// (newest first on the wire); outbound.accept returns a free-form acceptance
+// record, so it passes through as a generic map.
+type runDispatchParams struct {
+	ProjectID string `json:"project_id"`
+	Stage     string `json:"stage"`
+}
+
+type runDispatchResult struct {
+	RunID  string `json:"run_id"`
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+type runListParams struct {
+	ProjectID string `json:"project_id,omitempty"`
+}
+
+type runRow struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	Stage       string `json:"stage"`
+	Role        string `json:"role"`
+	TaskID      string `json:"task_id"`
+	Status      string `json:"status"`
+	SubagentID  string `json:"subagent_id"`
+	Summary     string `json:"summary"`
+	ArtifactRef string `json:"artifact_ref"`
+	TokensSpent int64  `json:"tokens_spent"`
+	Error       string `json:"error"`
+	CreatedAt   string `json:"created_at"`
+	FinishedAt  string `json:"finished_at"`
+}
+
+type runListResult struct {
+	Runs  []runRow `json:"runs"`
+	Count int      `json:"count"`
+}
+
+type outboundSendParams struct {
+	ProjectID  string `json:"project_id"`
+	Channel    string `json:"channel"`
+	PayloadRef string `json:"payload_ref"`
+}
+
+type outboundSendResult struct {
+	DraftPath   string `json:"draft_path"`
+	PackageHash string `json:"package_hash"`
+	Sent        bool   `json:"sent"`
+}
+
+func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
+	var res runDispatchResult
+	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) runList(projectID string) (runListResult, error) {
+	var res runListResult
+	err := c.call("run.list", runListParams{ProjectID: projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundSend(projectID, channel, payloadRef string) (outboundSendResult, error) {
+	var res outboundSendResult
+	err := c.call("outbound.send", outboundSendParams{
+		ProjectID: projectID, Channel: channel, PayloadRef: payloadRef,
+	}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundAccept(projectID string) (map[string]any, error) {
+	res := map[string]any{}
+	err := c.call("outbound.accept", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
 // configGet returns the daemon's whole config (PascalCase keys — the
 // bizplane config struct has no json tags on the wire).
 func (c *bizplaneClient) configGet() (map[string]any, error) {

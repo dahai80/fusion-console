@@ -54,12 +54,13 @@ type pipelineStateOut struct {
 }
 
 type pipelineConfigOut struct {
-	Name    string              `json:"name"`
-	Setup   []pipelineSetupOut  `json:"setup"`
-	Sources []pipelineSourceOut `json:"sources,omitempty"`
-	Stages  []pipelineStageOut  `json:"stages"`
-	Tasks   []pipelineTaskOut   `json:"tasks"`
-	Leads   []pipelineLeadOut   `json:"leads,omitempty"`
+	Name    string                    `json:"name"`
+	Setup   []pipelineSetupOut        `json:"setup"`
+	Sources []pipelineSourceOut       `json:"sources,omitempty"`
+	Stages  []pipelineStageOut        `json:"stages"`
+	Tasks   []pipelineTaskOut         `json:"tasks"`
+	Leads   []pipelineLeadOut         `json:"leads,omitempty"`
+	Runs    map[string]pipelineRunOut `json:"runs,omitempty"`
 }
 
 type pipelineSetupProbe struct {
@@ -99,13 +100,23 @@ type pipelineStageOut struct {
 }
 
 type pipelineTaskOut struct {
-	ID      string            `json:"id"`
-	Title   string            `json:"title"`
-	StageID string            `json:"stageId"`
-	Worker  string            `json:"worker"`
-	State   string            `json:"state"`
-	Detail  string            `json:"detail,omitempty"`
-	Docs    map[string]string `json:"docs"`
+	ID        string            `json:"id"`
+	Title     string            `json:"title"`
+	StageID   string            `json:"stageId"`
+	Worker    string            `json:"worker"`
+	State     string            `json:"state"`
+	Detail    string            `json:"detail,omitempty"`
+	Docs      map[string]string `json:"docs"`
+	ProjectID string            `json:"project_id,omitempty"`
+}
+
+// pipelineRunOut is the latest-per-stage run summary surfaced in the state
+// snapshot (from run.list, M1).
+type pipelineRunOut struct {
+	Status      string `json:"status"`
+	TokensSpent int64  `json:"tokens_spent"`
+	Error       string `json:"error,omitempty"`
+	Summary     string `json:"summary,omitempty"`
 }
 
 type pipelineLeadOut struct {
@@ -620,7 +631,7 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 	tasks := make([]pipelineTaskOut, 0, len(projects))
 	for _, proj := range projects {
 		evs := eventsByProject[proj.ID]
-		task := pipelineTaskOut{ID: proj.Code, Title: proj.Code, Docs: map[string]string{}}
+		task := pipelineTaskOut{ID: proj.Code, Title: proj.Code, Docs: map[string]string{}, ProjectID: proj.ID}
 		switch proj.Status {
 		case "archived":
 			task.State = "done"
@@ -671,6 +682,25 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		Name: "biz-delivery", Setup: setup, Sources: bp.Sources,
 		Stages: stages, Tasks: tasks, Leads: leadOuts,
 	}
+}
+
+// latestRunPerStage collapses run.list rows (newest first on the wire) into
+// one summary per stage — the first row seen for a stage wins.
+func latestRunPerStage(rows []runRow) map[string]pipelineRunOut {
+	runs := map[string]pipelineRunOut{}
+	for _, row := range rows {
+		if row.Stage == "" {
+			continue
+		}
+		if _, seen := runs[row.Stage]; seen {
+			continue
+		}
+		runs[row.Stage] = pipelineRunOut{
+			Status: row.Status, TokensSpent: row.TokensSpent,
+			Error: row.Error, Summary: row.Summary,
+		}
+	}
+	return runs
 }
 
 // ERROR SHAPES
@@ -757,11 +787,19 @@ func (s *Server) handlePipelineState(w http.ResponseWriter, r *http.Request) {
 		pipelineStateFailure(w, err)
 		return
 	}
+	runsRes, err := s.bizplane.runList("")
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
 	eventsByProject := map[string][]auditEvent{}
 	for _, ev := range eventsRes.Events {
 		eventsByProject[ev.EntityID] = append(eventsByProject[ev.EntityID], ev)
 	}
 	cfg := buildPipelineConfig(parseBPConfig(cfgRaw), readiness, leads, projects, eventsByProject, approvals)
+	if runs := latestRunPerStage(runsRes.Runs); len(runs) > 0 {
+		cfg.Runs = runs
+	}
 	writeJSON(w, http.StatusOK, pipelineStateOut{Source: "api", Config: cfg})
 }
 
@@ -1044,5 +1082,114 @@ func (s *Server) handlePipelineProjectAudit(w http.ResponseWriter, r *http.Reque
 		pipelineMutationError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// M1 DISPATCH / OUTBOUND HANDLERS
+
+// resolveProjectByCode maps a project code (ai-XXXX, the console-side task
+// id) onto its bizplane project row; 404 when unknown.
+func (s *Server) resolveProjectByCode(code string) (*projectRow, error) {
+	projects, err := s.bizplane.projectList()
+	if err != nil {
+		return nil, err
+	}
+	for i := range projects {
+		if projects[i].Code == code {
+			return &projects[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// handlePipelineTaskRun proxies run.dispatch (M1): body {stage}, the route id
+// is the project code resolved to the bizplane project id. The role is
+// derived server-side by bizplane — never sent by the console. Async on the
+// daemon: the result is a running run row, completion shows up in run.list.
+func (s *Server) handlePipelineTaskRun(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Stage string `json:"stage"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if strings.TrimSpace(req.Stage) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "stage is required"})
+		return
+	}
+	code := r.PathValue("id")
+	proj, err := s.resolveProjectByCode(code)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	if proj == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found in bizplane", code)})
+		return
+	}
+	res, err := s.bizplane.runDispatch(proj.ID, req.Stage)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline run dispatched project=%s stage=%s run=%s", code, req.Stage, res.RunID)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineProjectOutbound proxies outbound.send (M1): body {artifact},
+// route id is the bizplane project id (same convention as the audit route).
+// Channel defaults to email — the only transport bizplane M1 renders drafts
+// for. Nothing is ever sent: the daemon writes an .eml draft (sent=false).
+func (s *Server) handlePipelineProjectOutbound(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Artifact string `json:"artifact"`
+		Channel  string `json:"channel"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if strings.TrimSpace(req.Artifact) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "artifact is required"})
+		return
+	}
+	channel := req.Channel
+	if channel == "" {
+		channel = "email"
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.outboundSend(id, channel, req.Artifact)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline outbound drafted project=%s channel=%s artifact=%s", id, channel, req.Artifact)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineProjectAccept proxies outbound.accept (M1): records customer
+// acceptance on the project's latest delivery row. Route id is the bizplane
+// project id; the acceptance record passes through verbatim.
+func (s *Server) handlePipelineProjectAccept(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.outboundAccept(id)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline delivery accepted project=%s", id)
 	writeJSON(w, http.StatusOK, res)
 }

@@ -125,6 +125,8 @@ func TestPipelineStateAggregates(t *testing.T) {
 			return rpcResult(testBPAuditAll)
 		case "approval.list":
 			return emptyApproval
+		case "run.list":
+			return rpcResult(`{"runs":[],"count":0}`)
 		default:
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -269,6 +271,8 @@ func TestPipelineStateApprovalPending(t *testing.T) {
 			return rpcResult(auditOpenS1)
 		case "approval.list":
 			return pending
+		case "run.list":
+			return rpcResult(`{"runs":[],"count":0}`)
 		default:
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -848,6 +852,208 @@ func TestPipelineGateAutoStartFreshProject(t *testing.T) {
 	}
 }
 
+// M1 Task 6: run.dispatch proxy. The route id is the project code (same
+// convention as task/{id}/gate); the handler resolves it to the bizplane
+// project id before dispatching — the daemon never sees the code.
+func TestPipelineTaskRunDispatch(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "project.list":
+			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
+		case "run.dispatch":
+			return rpcResult(`{"run_id":"run-9","task_id":"T1","status":"running"}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":"S0"}`))
+	req.SetPathValue("id", "ai-1001")
+	s.handlePipelineTaskRun(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"run_id": "run-9", "task_id": "T1", "status": "running"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	}
+	if len(fb.requests()) != 2 {
+		t.Fatalf("got %d daemon calls, want 2 (project.list + run.dispatch)", len(fb.requests()))
+	}
+	params := fakeRequestParams(t, fb.requests()[1])
+	wantParams := map[string]any{"project_id": "proj-1", "stage": "S0"}
+	if !reflect.DeepEqual(params, wantParams) {
+		t.Fatalf("run.dispatch params = %#v, want %#v", params, wantParams)
+	}
+}
+
+func TestPipelineTaskRunValidation(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method == "project.list" {
+			return rpcResult(`[]`)
+		}
+		return rpcResult(`{}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+
+	t.Run("empty stage", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":""}`))
+		req.SetPathValue("id", "ai-1001")
+		s.handlePipelineTaskRun(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", rec.Code)
+		}
+	})
+	t.Run("unknown task", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-9999/run", strings.NewReader(`{"stage":"S0"}`))
+		req.SetPathValue("id", "ai-9999")
+		s.handlePipelineTaskRun(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", rec.Code)
+		}
+	})
+	for _, line := range fb.requests() {
+		if strings.Contains(line, "run.dispatch") {
+			t.Fatalf("invalid run request must not reach the daemon: %s", line)
+		}
+	}
+	t.Run("socket dead fails visible", func(t *testing.T) {
+		dead := newPipelineTestServer(t, filepath.Join(t.TempDir(), "missing.sock"))
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":"S0"}`))
+		req.SetPathValue("id", "ai-1001")
+		dead.handlePipelineTaskRun(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502 (mutations never degrade to offline)", rec.Code)
+		}
+	})
+}
+
+// M1 Task 6: outbound.send proxy. The route id is the bizplane project id
+// (same convention as project/{id}/audit); channel defaults to email — the
+// only transport bizplane M1 renders drafts for.
+func TestPipelineOutboundSend(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "outbound.send" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"draft_path":"/d/proj-1-delivery-package.md.eml","package_hash":"abc123","sent":false}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/outbound", strings.NewReader(`{"artifact":"delivery-package.md"}`))
+	req.SetPathValue("id", "proj-1")
+	s.handlePipelineProjectOutbound(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"draft_path": "/d/proj-1-delivery-package.md.eml", "package_hash": "abc123", "sent": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	wantParams := map[string]any{"project_id": "proj-1", "channel": "email", "payload_ref": "delivery-package.md"}
+	if !reflect.DeepEqual(params, wantParams) {
+		t.Fatalf("outbound.send params = %#v, want %#v", params, wantParams)
+	}
+
+	missing := httptest.NewRecorder()
+	reqMissing := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/outbound", strings.NewReader(`{}`))
+	reqMissing.SetPathValue("id", "proj-1")
+	s.handlePipelineProjectOutbound(missing, reqMissing)
+	if missing.Code != http.StatusBadRequest {
+		t.Fatalf("missing artifact: status = %d, want 400", missing.Code)
+	}
+	if len(fb.requests()) != 1 {
+		t.Fatalf("missing artifact must not reach the daemon, got %d calls", len(fb.requests()))
+	}
+}
+
+func TestPipelineOutboundAccept(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "outbound.accept" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"delivery_id":"dlv-1","accepted_at":"2026-11-28T12:00:00Z"}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/accept", nil)
+	req.SetPathValue("id", "proj-1")
+	s.handlePipelineProjectAccept(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"delivery_id": "dlv-1", "accepted_at": "2026-11-28T12:00:00Z"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if !reflect.DeepEqual(params, map[string]any{"project_id": "proj-1"}) {
+		t.Fatalf("outbound.accept params = %#v", params)
+	}
+}
+
+// M1 Task 6: the state adapter gains runs{} latest-per-stage from run.list
+// (rows arrive newest first — the first row seen per stage wins).
+func TestPipelineStateIncludesRuns(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
+	emptyApproval := rpcResult(`{"approvals":[],"count":0}`)
+	runList := rpcResult(`{"runs":[` +
+		`{"id":"run-2","project_id":"proj-1","stage":"S0","role":"req","task_id":"T2","status":"ok","subagent_id":"sub-2","summary":"done","artifact_ref":"","tokens_spent":900,"error":"","created_at":"t9","finished_at":"t10"},` +
+		`{"id":"run-1","project_id":"proj-1","stage":"S0","role":"req","task_id":"T1","status":"capped","subagent_id":"sub-1","summary":"partial","artifact_ref":"","tokens_spent":5000,"error":"budget cap","created_at":"t1","finished_at":"t2"},` +
+		`{"id":"run-3","project_id":"proj-1","stage":"S1","role":"req","task_id":"T3","status":"error","subagent_id":"","summary":"","artifact_ref":"","tokens_spent":120,"error":"agent crashed","created_at":"t3","finished_at":"t4"}` +
+		`],"count":3}`)
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "readiness.status":
+			return rpcResult(testBPReadiness)
+		case "lead.list":
+			return rpcResult(`[]`)
+		case "project.list":
+			return rpcResult(`[]`)
+		case "audit.query":
+			return rpcResult(`{"events":[],"count":0,"next_after_seq":0}`)
+		case "approval.list":
+			return emptyApproval
+		case "run.list":
+			return runList
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	runs, ok := decodeBody(t, rec)["config"].(map[string]any)["runs"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing runs map in state config")
+	}
+	if len(runs) != 2 {
+		t.Fatalf("runs = %#v, want 2 stages (latest per stage)", runs)
+	}
+	s0 := runs["S0"].(map[string]any)
+	if s0["status"] != "ok" || s0["tokens_spent"] != float64(900) || s0["summary"] != "done" {
+		t.Errorf("runs[S0] = %#v, want the newest row (status ok, 900 tokens)", s0)
+	}
+	s1 := runs["S1"].(map[string]any)
+	if s1["status"] != "error" || s1["error"] != "agent crashed" {
+		t.Errorf("runs[S1] = %#v, want the error surfaced", s1)
+	}
+}
+
 // Fix wave (C2, Ruling 10): an open stage with any gate binding is an
 // approval task even with NO approval rows — the pending-hash match is only
 // a refinement signal.
@@ -868,6 +1074,8 @@ func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
 			return rpcResult(`{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`)
 		case "approval.list":
 			return rpcResult(`{"approvals":[],"count":0}`)
+		case "run.list":
+			return rpcResult(`{"runs":[],"count":0}`)
 		default:
 			return rpcErr(-32601, "method not found: "+method)
 		}

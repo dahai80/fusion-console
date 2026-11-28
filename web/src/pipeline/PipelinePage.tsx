@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
     CheckCircle2, CircleDashed, Clock, Eye, FileText, FlaskConical, FolderSync, GitBranch,
-    Hourglass, Inbox, Loader2, ListChecks, Mail, MessageSquare, PauseCircle, Play, Plus, Rocket,
-    Trash2, Upload, UserRound, XCircle,
+    Hourglass, Inbox, Loader2, ListChecks, Mail, MessageSquare, PackageCheck, PauseCircle, Play,
+    Plus, Rocket, Send, Trash2, Upload, UserRound, XCircle,
 } from "lucide-react";
 import { Card } from "../components/ui";
 import { api } from "../api";
@@ -154,6 +154,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [stageId, setStageId] = useState<string | null>(null);
     const [quoteInput, setQuoteInput] = useState("");
     const [notice, setNotice] = useState<string | null>(null);
+    const [busy, setBusy] = useState<string | null>(null);
 
     useEffect(() => {
         void loadPipelineConfig().then(({ config: cfg, source: src }) => {
@@ -204,6 +205,56 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             .catch((err: unknown) => {
                 setNotice(`${task.id} 闸门操作失败：${err instanceof Error ? err.message : String(err)}`);
             });
+    };
+
+    const failMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+    // M1: dispatch one agent run on the task's current stage (run.dispatch is
+    // async — the notice reports the queued run, completion shows up on refresh).
+    const dispatchRun = (task: PipelineTask) => {
+        if (!window.confirm(`确认派工：${task.id} 在 ${task.stageId} 阶段启动一次 agent 运行？`)) return;
+        setBusy(`run:${task.id}`);
+        setNotice(`${task.id} 派工中…`);
+        api.pipelineRun(task.id, task.stageId)
+            .then((res) => {
+                setNotice(`${task.id} 已派工 · run ${res.run_id}（${res.status}）— 完成状态随刷新更新`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 派工失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
+    // M1: outbound draft (outbound.send — the daemon only writes an .eml
+    // draft, nothing is sent) and customer acceptance (outbound.accept).
+    const outboundDraft = (task: PipelineTask) => {
+        setBusy(`out:${task.id}`);
+        setNotice(`${task.id} 出库草稿生成中…`);
+        api.pipelineOutbound(task.project_id ?? task.id, "delivery-package.md")
+            .then((res) => {
+                setNotice(`${task.id} 出库草稿已生成：${res.draft_path}（未发送 · sha256 ${res.package_hash.slice(0, 12)}…）`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 出库草稿失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
+    const acceptDelivery = (task: PipelineTask) => {
+        if (!window.confirm(`确认验收：记录 ${task.id} 的客户收货确认？该操作不可撤销。`)) return;
+        setBusy(`acc:${task.id}`);
+        setNotice(`${task.id} 验收确认中…`);
+        api.pipelineAccept(task.project_id ?? task.id)
+            .then((res) => {
+                setNotice(`${task.id} 验收已记录 · ${res.delivery_id ?? "delivery"}${res.accepted_at ? ` · ${res.accepted_at}` : ""}`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 验收失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
     };
 
     const openTask = (id: string) => {
@@ -330,7 +381,9 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                         <>
                             <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">阶段流水线</div>
                     <ol className="space-y-1.5">
-                        {config.stages.map((s, i) => (
+                        {config.stages.map((s, i) => {
+                            const run = config.runs?.[s.id];
+                            return (
                             <li key={s.id}>
                                 <button type="button" onClick={() => setStageId(s.id)}
                                     className={`w-full rounded-xl px-2.5 py-2 text-left text-sm transition ${stageId === s.id
@@ -348,9 +401,17 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         闸门 {s.gate.artifact}{s.gate.human ? " · 人工确认" : ""}
                                     </div>
                                 )}
+                                {run && (
+                                    <div className="ml-9 mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                                        <span className={run.status === "ok" ? "text-emerald-500" : run.status === "running" ? "text-indigo-500" : "text-amber-500"}>{run.status}</span>
+                                        <span className="text-zinc-400">{run.tokens_spent} tok</span>
+                                        {run.error && <span className="text-red-500">{run.error}</span>}
+                                    </div>
+                                )}
                                 {i < config.stages.length - 1 && <div className="ml-3.5 h-1 w-px bg-zinc-200 dark:bg-zinc-800" />}
                             </li>
-                        ))}
+                            );
+                        })}
                     </ol>
                         </>
                     )}
@@ -720,6 +781,22 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 <div className="mt-2 flex items-center gap-2">
                                     <button type="button" onClick={() => act(selected, "approve")}
                                         className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">推进</button>
+                                    <button type="button" onClick={() => dispatchRun(selected)} disabled={busy !== null}
+                                        className="rounded-lg border border-indigo-300 px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950/40">
+                                        <Play size={11} className="mr-1 inline" />派工
+                                    </button>
+                                </div>
+                            )}
+                            {selected.stageId === "S5" && selected.docs["delivery-package.md"] && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <button type="button" onClick={() => outboundDraft(selected)} disabled={busy !== null}
+                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">
+                                        <Send size={11} className="mr-1 inline text-indigo-500" />出库草稿
+                                    </button>
+                                    <button type="button" onClick={() => acceptDelivery(selected)} disabled={busy !== null}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                        <PackageCheck size={11} className="mr-1 inline" />确认验收
+                                    </button>
                                 </div>
                             )}
                             <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">

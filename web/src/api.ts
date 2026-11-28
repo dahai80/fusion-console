@@ -304,6 +304,12 @@ export const api = {
     req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
   pipelineProjectAudit: (id: string) =>
     req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),
+  pipelineRun: (projectId: string, stage: string) =>
+    req<PipelineRunRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/run`, { method: "POST", body: JSON.stringify({ stage }) }),
+  pipelineOutbound: (projectId: string, artifact: string) =>
+    req<PipelineOutboundRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/outbound`, { method: "POST", body: JSON.stringify({ artifact }) }),
+  pipelineAccept: (projectId: string) =>
+    req<PipelineAcceptRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/accept`, { method: "POST" }),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -325,6 +331,15 @@ export type PipelineAuditRes = {
   count: number;
   next_after_seq: number;
 };
+
+// M1 dispatch/outbound proxies: run.dispatch is async (status "running" on
+// the wire; completion shows up in the next state refresh), outbound.send
+// always reports sent:false — the daemon only writes an .eml draft.
+export type PipelineRunRes = { run_id: string; task_id: string; status: string };
+
+export type PipelineOutboundRes = { draft_path: string; package_hash: string; sent: boolean };
+
+export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [key: string]: unknown };
 
 export type TeamSnapshot = {
   fetched_at: string;

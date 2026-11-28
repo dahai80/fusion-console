@@ -65,6 +65,15 @@ export type PipelineTask = {
     elapsed?: string;
     docs: Record<string, DocState>;
     quote?: { amount: string; margin?: string };
+    project_id?: string;
+};
+
+// M1 run.list latest-per-stage summary (GET /api/pipeline/state).
+export type PipelineRunStatus = {
+    status: string;
+    tokens_spent: number;
+    error?: string;
+    summary?: string;
 };
 
 export type PipelineConfig = {
@@ -74,6 +83,7 @@ export type PipelineConfig = {
     stages: PipelineStage[];
     tasks: PipelineTask[];
     leads?: PipelineLead[];
+    runs?: Record<string, PipelineRunStatus>;
 };
 
 export const leadSourceMeta: Record<LeadSource, { label: string; cls: string }> = {
