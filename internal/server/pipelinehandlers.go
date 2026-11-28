@@ -209,13 +209,31 @@ func parseBPConfig(raw map[string]any) *bpConfig {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		kind := strings.ToLower(bpStr(bpMap(sources[name]), "Kind"))
+		kind := bizplaneSourceKind(bpStr(bpMap(sources[name]), "Kind"))
 		bp.Sources = append(bp.Sources, pipelineSourceOut{
 			ID: name, Kind: kind, Name: name, Status: "ok",
 			Detail: "registered in bizplane config (read-only until M2 runtime registration)",
 		})
 	}
 	return bp
+}
+
+// bizplaneSourceKind maps a bizplane source kind (email|platform|upload|
+// manual, rpc-sheet §4) onto the prototype SourceKind union in
+// web/src/pipeline/config.ts (chat|upload|email|folder) so the adapter never
+// emits a kind outside the frontend vocabulary. Controller ruling: platform
+// -> chat, manual -> upload; unknown kinds fall back to upload.
+func bizplaneSourceKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "email":
+		return "email"
+	case "platform":
+		return "chat"
+	case "upload", "manual":
+		return "upload"
+	default:
+		return "upload"
+	}
 }
 
 func (bp *bpConfig) gateType(id string) string {
@@ -328,8 +346,10 @@ func bizplaneDataDir() string {
 
 // resolveGateArtifact locates the artifact file backing a gate decision.
 // Project-scope gates read <config-root>/<code>/docs; the screen-accept leg
-// reads the lead tree <data-dir>/leads/<lead-id> (Ruling 5). Globs must
-// resolve to exactly one file; explicit names are sanitized.
+// reads the lead tree <data-dir>/leads/<lead-id> (Ruling 5). A user-supplied
+// explicit name is validated before any join and is always treated as a
+// literal filename inside dir — never a glob pattern. Only the hardcoded
+// spec.pattern may be globbed, and globs must resolve to exactly one file.
 func resolveGateArtifact(spec gateSpec, code, leadID, explicit string) (string, error) {
 	var dir string
 	switch spec.action {
@@ -344,31 +364,35 @@ func resolveGateArtifact(spec gateSpec, code, leadID, explicit string) (string, 
 		}
 		dir = filepath.Join(bizplaneConfigRoot(), code, "docs")
 	}
-	name := explicit
-	if name == "" {
-		name = spec.pattern
+	if explicit != "" {
+		if strings.ContainsAny(explicit, "/\\*") || explicit == ".." || strings.HasPrefix(explicit, ".") {
+			return "", &pipelineBadInputError{fmt.Errorf("unsafe artifact name %q", explicit)}
+		}
+		path := filepath.Join(dir, explicit)
+		if _, err := os.Stat(path); err != nil {
+			return "", fmt.Errorf("gate artifact %s missing in %s", explicit, dir)
+		}
+		return path, nil
 	}
+	name := spec.pattern
 	if name == "" {
 		return "", fmt.Errorf("gate has no artifact binding and none was provided")
 	}
-	if strings.Contains(name, "*") {
-		matches, err := filepath.Glob(filepath.Join(dir, name))
-		if err != nil {
-			return "", fmt.Errorf("glob %s: %w", name, err)
+	if !strings.Contains(name, "*") {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err != nil {
+			return "", fmt.Errorf("gate artifact %s missing in %s", name, dir)
 		}
-		if len(matches) != 1 {
-			return "", fmt.Errorf("gate artifact %s: %d matches in %s, want exactly 1", name, len(matches), dir)
-		}
-		return matches[0], nil
+		return path, nil
 	}
-	if strings.ContainsAny(name, "/\\") || name == ".." || strings.HasPrefix(name, ".") {
-		return "", fmt.Errorf("unsafe artifact name %q", name)
+	matches, err := filepath.Glob(filepath.Join(dir, name))
+	if err != nil {
+		return "", fmt.Errorf("glob %s: %w", name, err)
 	}
-	path := filepath.Join(dir, name)
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("gate artifact %s missing in %s", name, dir)
+	if len(matches) != 1 {
+		return "", fmt.Errorf("gate artifact %s: %d matches in %s, want exactly 1", name, len(matches), dir)
 	}
-	return path, nil
+	return matches[0], nil
 }
 
 // fileSHA256 returns the lowercase hex sha256 of a file's bytes — the
@@ -650,9 +674,22 @@ func pipelineStateFailure(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 }
 
+// pipelineBadInputError marks a request-supplied value rejected locally
+// (e.g. an unsafe artifact name) — a client error, surfaced as 400.
+type pipelineBadInputError struct {
+	err error
+}
+
+func (e *pipelineBadInputError) Error() string { return e.err.Error() }
+
 // pipelineMutationError: mutations never get an offline fallback — 502 with
-// the bizplane message (fail visible).
+// the bizplane message (fail visible); locally rejected input is 400.
 func pipelineMutationError(w http.ResponseWriter, err error) {
+	var badInput *pipelineBadInputError
+	if errors.As(err, &badInput) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	var rpcErr *pipelineRPCError
 	if errors.As(err, &rpcErr) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})

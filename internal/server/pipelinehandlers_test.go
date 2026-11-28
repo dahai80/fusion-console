@@ -667,3 +667,116 @@ func TestPipelineProjectAuditPassthrough(t *testing.T) {
 		t.Fatalf("params = %#v, want %#v", params, want)
 	}
 }
+
+// Fix round 1 (Important 1): a user-supplied artifact name is validated
+// before any join/glob and is always a literal filename — traversal strings
+// must be rejected with 400 and must never reach the gate legs.
+func TestPipelineGateArtifactTraversalRejected(t *testing.T) {
+	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
+	s := newPipelineTestServer(t, fb.sock)
+	for _, name := range []string{
+		"../../../../etc/passwd", "..\\..\\evil.md", "../outside.md", "..", ".hidden", "quote-*.md",
+	} {
+		rec := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"action":"approve","artifact":%q}`, name)
+		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(body))
+		req.SetPathValue("id", "ai-1001")
+		s.handlePipelineGate(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("artifact %q: status = %d body %s, want 400", name, rec.Code, rec.Body.String())
+		}
+	}
+	for _, m := range fakeRequestMethods(t, fb) {
+		if m == "approval.request" || m == "approval.decide" || m == "project.transition" {
+			t.Fatalf("traversal artifact must not reach gate legs, saw %s", m)
+		}
+	}
+}
+
+// Fix round 1 (Important 1): valid explicit names resolve to a literal file
+// strictly inside the project docs tree (or the leads tree for screen-accept);
+// only the hardcoded spec.pattern is ever globbed.
+func TestResolveGateArtifactPathContainment(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", root)
+	docsDir := filepath.Join(root, "ai-1001", "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(docsDir, "quote-ai-1001.md"), []byte("quote body\n"), 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	spec := gateSpec{action: "quote-approve", pattern: "quote-*.md"}
+
+	path, err := resolveGateArtifact(spec, "ai-1001", "", "quote-ai-1001.md")
+	if err != nil {
+		t.Fatalf("valid explicit name: %v", err)
+	}
+	if filepath.Dir(path) != docsDir {
+		t.Errorf("resolved %q, want inside %q", path, docsDir)
+	}
+	if strings.Contains(path, "..") {
+		t.Errorf("resolved path %q must never contain ..", path)
+	}
+
+	for _, bad := range []string{"../../etc/passwd", "..\\evil.md", "../outside.md", "..", ".secret"} {
+		if _, err := resolveGateArtifact(spec, "ai-1001", "", bad); err == nil {
+			t.Errorf("artifact %q must be rejected", bad)
+		}
+	}
+
+	// internal glob still resolves, and only inside the docs tree
+	globPath, err := resolveGateArtifact(spec, "ai-1001", "", "")
+	if err != nil {
+		t.Fatalf("internal pattern glob: %v", err)
+	}
+	if filepath.Dir(globPath) != docsDir {
+		t.Errorf("glob resolved %q, want inside %q", globPath, docsDir)
+	}
+
+	// screen-accept scope: valid explicit name stays under the leads root
+	dataDir := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_DIR", dataDir)
+	leadDir := filepath.Join(dataDir, "leads", "lead-abc123def456")
+	if err := os.MkdirAll(leadDir, 0o755); err != nil {
+		t.Fatalf("mkdir leads: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(leadDir, "intake-form.md"), []byte("lead doc\n"), 0o644); err != nil {
+		t.Fatalf("write lead artifact: %v", err)
+	}
+	leadPath, err := resolveGateArtifact(gateSpec{action: "screen-accept"}, "", "lead-abc123def456", "intake-form.md")
+	if err != nil {
+		t.Fatalf("screen-accept explicit name: %v", err)
+	}
+	if filepath.Dir(leadPath) != leadDir || strings.Contains(leadPath, "..") {
+		t.Errorf("screen-accept resolved %q, want inside %q with no .. escape", leadPath, leadDir)
+	}
+}
+
+// Fix round 1 (Important 2): bizplane source kinds map onto the prototype
+// SourceKind union (chat|upload|email|folder) — platform->chat, manual->upload.
+func TestParseBPConfigSourceKinds(t *testing.T) {
+	raw := `{"Sources":{` +
+		`"inbox@example.com":{"Kind":"email"},` +
+		`"douyin":{"Kind":"platform"},` +
+		`"dropzone":{"Kind":"upload"},` +
+		`"clipboard":{"Kind":"manual"}}}`
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("decode fixture: %v", err)
+	}
+	bp := parseBPConfig(decoded)
+	kinds := map[string]string{}
+	for _, s := range bp.Sources {
+		kinds[s.ID] = s.Kind
+	}
+	want := map[string]string{
+		"inbox@example.com": "email",
+		"douyin":            "chat",
+		"dropzone":          "upload",
+		"clipboard":         "upload",
+	}
+	if !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("source kinds = %#v, want %#v (frontend SourceKind union)", kinds, want)
+	}
+}
