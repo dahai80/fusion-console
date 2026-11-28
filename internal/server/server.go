@@ -250,6 +250,14 @@ func (s *Server) routes() {
 		m.Handle(method+" /shell/fusion-code/", codeProxyHandler)
 	}
 
+	// bizplane pipeline proxy (opt-in; see pipelinehandlers.go). All routes
+	// auth-gated, registered before the SPA fallback.
+	m.HandleFunc("GET /api/pipeline/state", s.auth.Require(s.handlePipelineState))
+	m.HandleFunc("POST /api/pipeline/lead", s.auth.Require(s.handlePipelineLeadSubmit))
+	m.HandleFunc("POST /api/pipeline/lead/{id}/op", s.auth.Require(s.handlePipelineLeadOp))
+	m.HandleFunc("POST /api/pipeline/task/{id}/gate", s.auth.Require(s.handlePipelineGate))
+	m.HandleFunc("GET /api/pipeline/project/{id}/audit", s.auth.Require(s.handlePipelineProjectAudit))
+
 	m.HandleFunc("GET /", s.handleStatic)
 }
 

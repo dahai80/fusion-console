@@ -1,0 +1,960 @@
+// Bizplane pipeline proxy handlers: thin HTTP adapters over the bizplane UDS
+// daemon (pipelineclient.go) that reshape RPC results into the prototype
+// PipelineConfig JSON (web/src/pipeline/config.ts) so PipelinePage renders
+// unchanged. Offline rule (plan Ruling 2): a transport failure on the state
+// endpoint degrades to {"source":"offline"} HTTP 200; every mutation fails
+// visible with 502. Wire notes: config.get keys are PascalCase Go field
+// names (no json tags on the daemon side), approval.decide takes the int64
+// rowid returned by approval.request, and a project.transition failure after
+// a successful approval must surface (the run is blocked, recoverable).
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// GATE VOCABULARY
+
+// gateSpec maps a bizplane gate id to the console-side approval leg: the
+// approval action plus the artifact name/glob backing subject_hash (Ruling 5).
+// Vocabulary from bizplane internal/gates/eval.go; stages whose gates are not
+// listed here simply run without a console approval leg (bizplane still
+// evaluates them and fails the transition with its own reason).
+type gateSpec struct {
+	action  string
+	pattern string
+}
+
+var pipelineGateSpecs = map[string]gateSpec{
+	"G0":  {action: "screen-accept"},
+	"G1":  {action: "quote-approve", pattern: "quote-*.md"},
+	"G1b": {action: "award", pattern: "quote-*.md"},
+	"G2":  {},
+	"G3":  {},
+	"G4":  {},
+	"G5a": {action: "delivery-approve", pattern: "delivery-package.md"},
+	"G5b": {},
+}
+
+// OUTPUT SHAPES (json tags match web/src/pipeline/config.ts)
+
+type pipelineStateOut struct {
+	Source string             `json:"source"`
+	Config *pipelineConfigOut `json:"config,omitempty"`
+}
+
+type pipelineConfigOut struct {
+	Name    string              `json:"name"`
+	Setup   []pipelineSetupOut  `json:"setup"`
+	Sources []pipelineSourceOut `json:"sources,omitempty"`
+	Stages  []pipelineStageOut  `json:"stages"`
+	Tasks   []pipelineTaskOut   `json:"tasks"`
+	Leads   []pipelineLeadOut   `json:"leads,omitempty"`
+}
+
+type pipelineSetupProbe struct {
+	Status string `json:"status"`
+	At     string `json:"at"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type pipelineSetupOut struct {
+	ID     string              `json:"id"`
+	Name   string              `json:"name"`
+	Status string              `json:"status"`
+	Probe  *pipelineSetupProbe `json:"probe,omitempty"`
+}
+
+type pipelineSourceOut struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type pipelineGateOut struct {
+	Artifact string `json:"artifact"`
+	Verdict  string `json:"verdict"`
+	Human    bool   `json:"human,omitempty"`
+}
+
+type pipelineStageOut struct {
+	ID   string           `json:"id"`
+	Name string           `json:"name"`
+	Role string           `json:"role"`
+	Docs []string         `json:"docs"`
+	Gate *pipelineGateOut `json:"gate,omitempty"`
+	Desc string           `json:"desc,omitempty"`
+}
+
+type pipelineTaskOut struct {
+	ID      string            `json:"id"`
+	Title   string            `json:"title"`
+	StageID string            `json:"stageId"`
+	Worker  string            `json:"worker"`
+	State   string            `json:"state"`
+	Detail  string            `json:"detail,omitempty"`
+	Docs    map[string]string `json:"docs"`
+}
+
+type pipelineLeadOut struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Source      string `json:"source"`
+	State       string `json:"state"`
+	ReceivedAt  string `json:"receivedAt"`
+	ExternalRef string `json:"external_ref,omitempty"`
+	CreatedAt   string `json:"created_at,omitempty"`
+}
+
+// CONFIG.GET DECODE (PascalCase wire keys)
+
+type bpWorker struct {
+	Name        string
+	CLI         string
+	ModelFamily string
+}
+
+type bpGate struct {
+	ID   string
+	Type string
+}
+
+type bpStage struct {
+	ID      string
+	Role    string
+	Gates   []string
+	Inputs  []string
+	Outputs []string
+	Reviews []string
+}
+
+type bpConfig struct {
+	Workers []bpWorker
+	Gates   []bpGate
+	Stages  []bpStage
+	Sources []pipelineSourceOut
+}
+
+func bpMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func bpSlice(v any) []any {
+	s, _ := v.([]any)
+	return s
+}
+
+func bpStr(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	s, _ := m[key].(string)
+	return s
+}
+
+func bpStrSlice(m map[string]any, key string) []string {
+	var out []string
+	for _, item := range bpSlice(m[key]) {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// parseBPConfig decodes the config.get payload. The daemon marshals its Go
+// config struct without json tags, so keys are PascalCase Go field names
+// (ModelFamily, CLI, Gates[].ID) — never the yaml snake_case names.
+func parseBPConfig(raw map[string]any) *bpConfig {
+	bp := &bpConfig{}
+	team := bpMap(raw["Team"])
+	for _, w := range bpSlice(team["Workers"]) {
+		m := bpMap(w)
+		bp.Workers = append(bp.Workers, bpWorker{
+			Name: bpStr(m, "Name"), CLI: bpStr(m, "CLI"), ModelFamily: bpStr(m, "ModelFamily"),
+		})
+	}
+	pipeline := bpMap(raw["Pipeline"])
+	for _, g := range bpSlice(pipeline["Gates"]) {
+		m := bpMap(g)
+		bp.Gates = append(bp.Gates, bpGate{ID: bpStr(m, "ID"), Type: bpStr(m, "Type")})
+	}
+	for _, st := range bpSlice(pipeline["Stages"]) {
+		m := bpMap(st)
+		bp.Stages = append(bp.Stages, bpStage{
+			ID: bpStr(m, "ID"), Role: bpStr(m, "Role"),
+			Gates:   bpStrSlice(m, "Gates"),
+			Inputs:  bpStrSlice(m, "Inputs"),
+			Outputs: bpStrSlice(m, "Outputs"),
+			Reviews: bpStrSlice(m, "Reviews"),
+		})
+	}
+	sources := bpMap(raw["Sources"])
+	names := make([]string, 0, len(sources))
+	for name := range sources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		kind := strings.ToLower(bpStr(bpMap(sources[name]), "Kind"))
+		bp.Sources = append(bp.Sources, pipelineSourceOut{
+			ID: name, Kind: kind, Name: name, Status: "ok",
+			Detail: "registered in bizplane config (read-only until M2 runtime registration)",
+		})
+	}
+	return bp
+}
+
+func (bp *bpConfig) gateType(id string) string {
+	for _, g := range bp.Gates {
+		if g.ID == id {
+			return g.Type
+		}
+	}
+	return ""
+}
+
+func (bp *bpConfig) stageByID(id string) (bpStage, bool) {
+	for _, st := range bp.Stages {
+		if st.ID == id {
+			return st, true
+		}
+	}
+	return bpStage{}, false
+}
+
+// GATE / ARTIFACT HELPERS
+
+// stageGate builds the prototype gate object from the stage's gate bindings:
+// human when any binding carries a human leg; artifact from the first
+// hash-bound approval pattern or the stage's review/output artifact.
+func stageGate(bp *bpConfig, stage bpStage) *pipelineGateOut {
+	human, review := false, false
+	for _, id := range stage.Gates {
+		t := bp.gateType(id)
+		if strings.Contains(t, "human") {
+			human = true
+		}
+		if strings.Contains(t, "review") {
+			review = true
+		}
+	}
+	if !human && !review {
+		return nil
+	}
+	artifact := ""
+	for _, id := range stage.Gates {
+		if spec := pipelineGateSpecs[id]; spec.pattern != "" {
+			artifact = spec.pattern
+			break
+		}
+	}
+	if artifact == "" && len(stage.Reviews) > 0 {
+		artifact = stage.Reviews[0]
+	}
+	if artifact == "" && len(stage.Outputs) > 0 {
+		artifact = stage.Outputs[0]
+	}
+	return &pipelineGateOut{Artifact: artifact, Verdict: "pass", Human: human}
+}
+
+// approvalLegForStage returns the first hash-bound approval leg declared by
+// the stage (G0/G1/G1b/G5a bindings).
+func approvalLegForStage(stage bpStage) (gateSpec, string, bool) {
+	for _, id := range stage.Gates {
+		if spec := pipelineGateSpecs[id]; spec.action != "" {
+			return spec, id, true
+		}
+	}
+	return gateSpec{}, "", false
+}
+
+func stageHasHumanGate(bp *bpConfig, stage bpStage) bool {
+	for _, id := range stage.Gates {
+		if strings.Contains(bp.gateType(id), "human") {
+			return true
+		}
+	}
+	return false
+}
+
+func stageHasReviewGate(bp *bpConfig, stage bpStage) bool {
+	for _, id := range stage.Gates {
+		if strings.Contains(bp.gateType(id), "review") {
+			return true
+		}
+	}
+	return false
+}
+
+// bizplaneConfigRoot resolves the pipeline.yaml / project tree root
+// (Ruling 5): FUSION_BUSINESS_CONFIG_ROOT, then ~/fusion/business.
+func bizplaneConfigRoot() string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_BUSINESS_CONFIG_ROOT")); p != "" {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "~/fusion/business"
+	}
+	return filepath.Join(home, "fusion", "business")
+}
+
+// bizplaneDataDir resolves the lead tree root (Ruling 5):
+// FUSION_BUSINESS_DIR, then ~/.fusion/business.
+func bizplaneDataDir() string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_BUSINESS_DIR")); p != "" {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "~/.fusion/business"
+	}
+	return filepath.Join(home, ".fusion", "business")
+}
+
+// resolveGateArtifact locates the artifact file backing a gate decision.
+// Project-scope gates read <config-root>/<code>/docs; the screen-accept leg
+// reads the lead tree <data-dir>/leads/<lead-id> (Ruling 5). Globs must
+// resolve to exactly one file; explicit names are sanitized.
+func resolveGateArtifact(spec gateSpec, code, leadID, explicit string) (string, error) {
+	var dir string
+	switch spec.action {
+	case "screen-accept":
+		if leadID == "" {
+			return "", fmt.Errorf("screen-accept requires the lead id (from the project.created event)")
+		}
+		dir = filepath.Join(bizplaneDataDir(), "leads", leadID)
+	default:
+		if code == "" {
+			return "", fmt.Errorf("project code unknown")
+		}
+		dir = filepath.Join(bizplaneConfigRoot(), code, "docs")
+	}
+	name := explicit
+	if name == "" {
+		name = spec.pattern
+	}
+	if name == "" {
+		return "", fmt.Errorf("gate has no artifact binding and none was provided")
+	}
+	if strings.Contains(name, "*") {
+		matches, err := filepath.Glob(filepath.Join(dir, name))
+		if err != nil {
+			return "", fmt.Errorf("glob %s: %w", name, err)
+		}
+		if len(matches) != 1 {
+			return "", fmt.Errorf("gate artifact %s: %d matches in %s, want exactly 1", name, len(matches), dir)
+		}
+		return matches[0], nil
+	}
+	if strings.ContainsAny(name, "/\\") || name == ".." || strings.HasPrefix(name, ".") {
+		return "", fmt.Errorf("unsafe artifact name %q", name)
+	}
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("gate artifact %s missing in %s", name, dir)
+	}
+	return path, nil
+}
+
+// fileSHA256 returns the lowercase hex sha256 of a file's bytes — the
+// subject_hash bound into hash-bound approvals (Ruling 5).
+func fileSHA256(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// reviewArtifactName picks the artifact named in review.submit: explicit
+// request field first, then a concrete match of the stage's gate pattern,
+// then the declared review/output artifact.
+func reviewArtifactName(bp *bpConfig, stage bpStage, code, explicit string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	for _, id := range stage.Gates {
+		spec, ok := pipelineGateSpecs[id]
+		if !ok || spec.pattern == "" {
+			continue
+		}
+		if path, err := resolveGateArtifact(spec, code, "", ""); err == nil {
+			return filepath.Base(path), nil
+		}
+		if !strings.Contains(spec.pattern, "*") {
+			return spec.pattern, nil
+		}
+	}
+	if len(stage.Reviews) > 0 {
+		return stage.Reviews[0], nil
+	}
+	if len(stage.Outputs) > 0 {
+		return stage.Outputs[0], nil
+	}
+	return "", fmt.Errorf("stage %s declares no review artifact and none was provided", stage.ID)
+}
+
+// pickReviewer implements Ruling 3: the first team worker whose model family
+// differs from the stage role's worker family (review independence). No
+// differing family -> error, fail visible.
+func pickReviewer(workers []bpWorker, role string) (string, error) {
+	producerFamily := ""
+	bound := false
+	for _, w := range workers {
+		if w.Name == role {
+			producerFamily = w.ModelFamily
+			bound = true
+			break
+		}
+	}
+	if !bound {
+		return "", fmt.Errorf("no worker bound to role %q in team config (review independence unresolved)", role)
+	}
+	for _, w := range workers {
+		if w.ModelFamily != producerFamily {
+			return w.Name, nil
+		}
+	}
+	return "", fmt.Errorf("no worker with a model family different from %q (%s) — add an independent worker to team.yaml", role, producerFamily)
+}
+
+// EVENT TRAIL DERIVATION
+
+// openStageFromEvents derives the open stage run from the project event
+// trail: the last stage.started whose stage has no matching stage.completed,
+// plus whether a gate.failed was recorded on it.
+func openStageFromEvents(events []auditEvent) (stage string, gateFailed bool) {
+	for _, ev := range events {
+		sid := bpStr(ev.Payload, "stage_id")
+		switch ev.Type {
+		case "stage.started":
+			stage = sid
+			gateFailed = false
+		case "stage.completed":
+			if sid == stage {
+				stage = ""
+				gateFailed = false
+			}
+		case "gate.failed":
+			if sid == stage || stage == "" {
+				gateFailed = true
+			}
+		}
+	}
+	return stage, gateFailed
+}
+
+// lastEventStage is the most recent stage id mentioned in the trail (used
+// for archived/terminal projects whose runs are closed).
+func lastEventStage(events []auditEvent) string {
+	stage := ""
+	for _, ev := range events {
+		if sid := bpStr(ev.Payload, "stage_id"); sid != "" {
+			stage = sid
+		}
+	}
+	return stage
+}
+
+func terminalDetail(events []auditEvent, status string) string {
+	for i := len(events) - 1; i >= 0; i-- {
+		ev := events[i]
+		if ev.Type == "project.rejected" || ev.Type == "project.lost_bid" {
+			if reason := bpStr(ev.Payload, "reason"); reason != "" {
+				return status + " · " + reason
+			}
+		}
+	}
+	return status
+}
+
+func projectLeadID(events []auditEvent) string {
+	for _, ev := range events {
+		if ev.Type == "project.created" {
+			if id := bpStr(ev.Payload, "lead_id"); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// APPROVAL.LIST (only consumer lives here)
+
+type approvalRow struct {
+	ID          int64  `json:"id"`
+	Ref         string `json:"ref"`
+	SubjectType string `json:"subject_type"`
+	SubjectHash string `json:"subject_hash"`
+	Action      string `json:"action"`
+	Status      string `json:"status"`
+	RequestedAt string `json:"requested_at"`
+	DecidedAt   string `json:"decided_at"`
+}
+
+type approvalListResult struct {
+	Approvals []approvalRow `json:"approvals"`
+	Count     int           `json:"count"`
+}
+
+func (c *bizplaneClient) approvalList() (approvalListResult, error) {
+	var res approvalListResult
+	err := c.call("approval.list", nil, &res)
+	return res, err
+}
+
+// STATE ADAPTER
+
+// mergeDeclaredDocs merges a stage's declared inputs and outputs (Ruling 6:
+// declared-only docs, no artifact listing exists in M0).
+func mergeDeclaredDocs(stage bpStage) []string {
+	seen := map[string]bool{}
+	docs := []string{}
+	for _, name := range append(append([]string{}, stage.Inputs...), stage.Outputs...) {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		docs = append(docs, name)
+	}
+	return docs
+}
+
+// pipelineApprovalPending reports whether a pending approval is bound to the
+// current hash of the project's gate artifact — the prototype's "approval"
+// task state. Unresolvable artifacts simply keep the running state.
+func pipelineApprovalPending(stage bpStage, code string, approvals approvalListResult) bool {
+	spec, _, ok := approvalLegForStage(stage)
+	if !ok {
+		return false
+	}
+	path, err := resolveGateArtifact(spec, code, "", "")
+	if err != nil {
+		return false
+	}
+	hash, err := fileSHA256(path)
+	if err != nil {
+		return false
+	}
+	for _, a := range approvals.Approvals {
+		if a.Status == "pending" && a.SubjectHash == hash && (a.Action == spec.action || a.Action == "") {
+			return true
+		}
+	}
+	return false
+}
+
+func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []leadRow, projects []projectRow, eventsByProject map[string][]auditEvent, approvals approvalListResult) *pipelineConfigOut {
+	setup := make([]pipelineSetupOut, 0, len(readiness.Items))
+	for _, item := range readiness.Items {
+		out := pipelineSetupOut{ID: item.ID, Name: item.Name, Status: "pending"}
+		probe := &pipelineSetupProbe{At: item.CheckedAt, Detail: item.Detail}
+		if item.Status == "pass" {
+			out.Status = "done"
+			probe.Status = "ok"
+		} else {
+			probe.Status = "fail"
+		}
+		out.Probe = probe
+		setup = append(setup, out)
+	}
+
+	stages := make([]pipelineStageOut, 0, len(bp.Stages))
+	for _, st := range bp.Stages {
+		stages = append(stages, pipelineStageOut{
+			ID: st.ID, Name: st.ID, Role: st.Role,
+			Docs: mergeDeclaredDocs(st), Gate: stageGate(bp, st),
+		})
+	}
+
+	tasks := make([]pipelineTaskOut, 0, len(projects))
+	for _, proj := range projects {
+		evs := eventsByProject[proj.ID]
+		task := pipelineTaskOut{ID: proj.Code, Title: proj.Code, Docs: map[string]string{}}
+		switch proj.Status {
+		case "archived":
+			task.State = "done"
+			task.StageID = lastEventStage(evs)
+		case "rejected", "lost_bid":
+			task.State = "rejected"
+			task.StageID = lastEventStage(evs)
+			task.Detail = terminalDetail(evs, proj.Status)
+		default:
+			open, gateFailed := openStageFromEvents(evs)
+			task.StageID = open
+			switch {
+			case gateFailed:
+				task.State = "gated"
+				task.Detail = "gate blocked"
+			default:
+				task.State = "running"
+				if stage, ok := bp.stageByID(open); ok && stageHasHumanGate(bp, stage) {
+					if pipelineApprovalPending(stage, proj.Code, approvals) {
+						task.State = "approval"
+					}
+				}
+			}
+		}
+		if stage, ok := bp.stageByID(task.StageID); ok {
+			task.Worker = stage.Role
+			for _, out := range stage.Outputs {
+				task.Docs[out] = "pending"
+			}
+		}
+		tasks = append(tasks, task)
+	}
+
+	leadOuts := make([]pipelineLeadOut, 0, len(leads))
+	for _, l := range leads {
+		leadOuts = append(leadOuts, pipelineLeadOut{
+			ID: l.ID, Title: l.Title, Source: l.Source, State: l.Status,
+			ReceivedAt: l.CreatedAt, ExternalRef: l.ExternalRef, CreatedAt: l.CreatedAt,
+		})
+	}
+
+	return &pipelineConfigOut{
+		Name: "biz-delivery", Setup: setup, Sources: bp.Sources,
+		Stages: stages, Tasks: tasks, Leads: leadOuts,
+	}
+}
+
+// ERROR SHAPES
+
+// pipelineStateFailure: the daemon answered with an RPC error -> fail visible
+// 502; a transport failure means the daemon is down -> offline envelope 200
+// (Ruling 2, the badge must never show API data for demo data).
+func pipelineStateFailure(w http.ResponseWriter, err error) {
+	var rpcErr *pipelineRPCError
+	if errors.As(err, &rpcErr) {
+		log.Printf("server: bizplane state rpc failed: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
+		return
+	}
+	log.Printf("server: bizplane unreachable, serving offline pipeline state: %v", err)
+	writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+}
+
+// pipelineMutationError: mutations never get an offline fallback — 502 with
+// the bizplane message (fail visible).
+func pipelineMutationError(w http.ResponseWriter, err error) {
+	var rpcErr *pipelineRPCError
+	if errors.As(err, &rpcErr) {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
+		return
+	}
+	serverError(w, err, http.StatusBadGateway)
+}
+
+func (s *Server) bizplaneEnabled() bool {
+	return s.bizplane != nil && s.cfg != nil && s.cfg.Bizplane.Enabled
+}
+
+// HANDLERS
+
+// handlePipelineState aggregates config.get + readiness.status + lead.list +
+// project.list + audit.query + approval.list into one PipelineConfig-shaped
+// snapshot.
+func (s *Server) handlePipelineState(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	cfgRaw, err := s.bizplane.configGet()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	readiness, err := s.bizplane.readinessStatus()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	leads, err := s.bizplane.leadList()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	projects, err := s.bizplane.projectList()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	eventsRes, err := s.bizplane.auditQuery("project", "", 0, 1000)
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	approvals, err := s.bizplane.approvalList()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	eventsByProject := map[string][]auditEvent{}
+	for _, ev := range eventsRes.Events {
+		eventsByProject[ev.EntityID] = append(eventsByProject[ev.EntityID], ev)
+	}
+	cfg := buildPipelineConfig(parseBPConfig(cfgRaw), readiness, leads, projects, eventsByProject, approvals)
+	writeJSON(w, http.StatusOK, pipelineStateOut{Source: "api", Config: cfg})
+}
+
+// handlePipelineLeadSubmit proxies lead.create (idempotent on
+// source+external_ref) and returns the bizplane result verbatim.
+func (s *Server) handlePipelineLeadSubmit(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Source      string            `json:"source"`
+		ExternalRef string            `json:"external_ref"`
+		Title       string            `json:"title"`
+		Raw         string            `json:"raw"`
+		Attachments map[string]string `json:"attachments"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if strings.TrimSpace(req.Source) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source is required"})
+		return
+	}
+	res, err := s.bizplane.leadCreate(req.Source, req.ExternalRef, req.Title, req.Raw, req.Attachments)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline lead created id=%s source=%s", res.ID, req.Source)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineLeadOp proxies the lead card actions. Bare leads support
+// project creation only (Ruling 7): reject/lose on a lead without a project
+// is an honest 400 pointing at project ops.
+func (s *Server) handlePipelineLeadOp(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Op string `json:"op"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	id := r.PathValue("id")
+	switch req.Op {
+	case "project":
+		res, err := s.bizplane.projectCreate(id)
+		if err != nil {
+			pipelineMutationError(w, err)
+			return
+		}
+		log.Printf("server: pipeline project created lead=%s code=%s", id, res.Code)
+		writeJSON(w, http.StatusOK, res)
+	case "reject", "lose":
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("op %q is not available on a bare lead: bizplane M0 leads stay in intake — create the project first, then transition the project (reject/lose)", req.Op)})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown op %q (supported: project)", req.Op)})
+	}
+}
+
+// handlePipelineGate runs the gate card actions (Ruling 3/4): approve =
+// review leg (auto reviewer) + approval.request -> approval.decide(approve)
+// -> project.transition(next), strictly sequential; a transition failure
+// after a successful approval surfaces as 502 (the run is blocked and
+// recoverable, never swallowed). reject = terminal project.transition.
+// review = review.submit only.
+func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Action   string `json:"action"`
+		Artifact string `json:"artifact"`
+		Verdict  string `json:"verdict"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	code := r.PathValue("id")
+	cfgRaw, err := s.bizplane.configGet()
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	bp := parseBPConfig(cfgRaw)
+	projects, err := s.bizplane.projectList()
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	var proj *projectRow
+	for i := range projects {
+		if projects[i].Code == code {
+			proj = &projects[i]
+			break
+		}
+	}
+	if proj == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found in bizplane", code)})
+		return
+	}
+	eventsRes, err := s.bizplane.auditQuery("project", proj.ID, 0, 0)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	openStage, _ := openStageFromEvents(eventsRes.Events)
+	stage, hasStage := bp.stageByID(openStage)
+
+	switch req.Action {
+	case "approve":
+		if !hasStage {
+			pipelineMutationError(w, fmt.Errorf("project %s has no open stage run to approve", code))
+			return
+		}
+		// Review leg first (human+review / review bindings): the review
+		// verdict must exist before the approval and transition legs.
+		if stageHasReviewGate(bp, stage) {
+			if err := s.submitGateReview(bp, stage, proj, req.Artifact, req.Verdict); err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+		}
+		// Approval leg: hash-bound approval requested and immediately
+		// approved (one atomic handler call, Ruling 4).
+		if spec, _, ok := approvalLegForStage(stage); ok {
+			leadID := projectLeadID(eventsRes.Events)
+			path, err := resolveGateArtifact(spec, proj.Code, leadID, req.Artifact)
+			if err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+			hash, err := fileSHA256(path)
+			if err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+			approvalID, err := s.bizplane.approvalRequest(spec.action, hash, spec.action)
+			if err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+			if _, err := s.bizplane.approvalDecide(approvalID, "approve"); err != nil {
+				pipelineMutationError(w, err)
+				return
+			}
+		}
+		next := nextStageID(bp.Stages, openStage)
+		tr, err := s.bizplane.projectTransition(proj.ID, next, "gate approved via console")
+		if err != nil {
+			// The approval is already committed; the run is now blocked and
+			// recoverable by re-approval. Surface, never swallow.
+			pipelineMutationError(w, err)
+			return
+		}
+		log.Printf("server: pipeline gate approved project=%s stage=%s -> %s", code, openStage, tr.CurrentStage)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"notice": fmt.Sprintf("gate approved: %s -> %s", openStage, tr.CurrentStage),
+		})
+	case "reject":
+		if _, err := s.bizplane.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
+			pipelineMutationError(w, err)
+			return
+		}
+		log.Printf("server: pipeline project rejected code=%s", code)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"notice": fmt.Sprintf("project %s rejected", code),
+		})
+	case "review":
+		if !hasStage {
+			pipelineMutationError(w, fmt.Errorf("project %s has no open stage run to review", code))
+			return
+		}
+		if err := s.submitGateReview(bp, stage, proj, req.Artifact, req.Verdict); err != nil {
+			pipelineMutationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"notice": fmt.Sprintf("review submitted for %s stage %s", code, openStage),
+		})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown action %q (supported: approve, reject, review)", req.Action)})
+	}
+}
+
+// submitGateReview files the review leg with an auto-picked independent
+// reviewer (Ruling 3).
+func (s *Server) submitGateReview(bp *bpConfig, stage bpStage, proj *projectRow, artifact, verdict string) error {
+	reviewer, err := pickReviewer(bp.Workers, stage.Role)
+	if err != nil {
+		return err
+	}
+	name, err := reviewArtifactName(bp, stage, proj.Code, artifact)
+	if err != nil {
+		return err
+	}
+	if verdict == "" {
+		verdict = "pass"
+	}
+	res, err := s.bizplane.reviewSubmit(proj.ID, stage.ID, name, verdict, reviewer)
+	if err != nil {
+		return err
+	}
+	log.Printf("server: pipeline review submitted project=%s stage=%s reviewer=%s family=%s", proj.Code, stage.ID, reviewer, res.ReviewerModelFamily)
+	return nil
+}
+
+// nextStageID returns the stage after current in declared order, or
+// "archived" when the open run is the last declared stage (bizplane's
+// archive transition).
+func nextStageID(stages []bpStage, current string) string {
+	for i, st := range stages {
+		if st.ID == current {
+			if i+1 < len(stages) {
+				return stages[i+1].ID
+			}
+			return "archived"
+		}
+	}
+	return "archived"
+}
+
+// handlePipelineProjectAudit passes the project event trail through for the
+// task detail pane.
+func (s *Server) handlePipelineProjectAudit(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.auditQuery("project", id, 0, 0)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

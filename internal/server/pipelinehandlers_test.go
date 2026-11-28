@@ -1,0 +1,669 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/dahai80/fusion-console/internal/config"
+)
+
+// PascalCase config.get result as bizplane emits it (no json tags on its
+// config struct) — the adapter must not assume yaml snake_case keys.
+const testBPConfigGet = `{"Team":{"Workers":[` +
+	`{"Name":"req","CLI":"claude","ProviderPolicy":"local-only","ModelFamily":"glm","WorkDir":"/w/req"},` +
+	`{"Name":"prd","CLI":"claude","ProviderPolicy":"local-only","ModelFamily":"glm","WorkDir":"/w/prd"},` +
+	`{"Name":"valid","CLI":"codex","ProviderPolicy":"cloud-allowed-with-approval","ModelFamily":"kimi","WorkDir":"/w/valid"}]},` +
+	`"Pipeline":{"Gates":[{"ID":"G1","Type":"human"},{"ID":"G2","Type":"review"}],"Stages":[` +
+	`{"ID":"S0","Role":"req","Gates":[],"Inputs":[],"Outputs":["requirements-brief"],"Reviews":[]},` +
+	`{"ID":"S1","Role":"req","Gates":["G1"],"Inputs":["requirements-brief"],"Outputs":["quote.md"],"Reviews":["quote"]},` +
+	`{"ID":"S2","Role":"prd","Gates":[],"Inputs":["award-plan"],"Outputs":["prd.md"],"Reviews":[]},` +
+	`{"ID":"S4","Role":"valid","Gates":["G2"],"Inputs":["acceptance-pack"],"Outputs":["acceptance-report.md"],"Reviews":["acceptance-report"]}]},` +
+	`"Sources":{"client@example.com":{"Kind":"email"}}}`
+
+const testBPReadiness = `{"open":false,"items":[` +
+	`{"id":"P1","name":"config integrity","status":"pass","detail":"ok","checked_at":"2026-11-28T10:00:00Z"},` +
+	`{"id":"P2","name":"project template","status":"fail","detail":"template missing deploy/","checked_at":"2026-11-28T10:00:00Z"}]}`
+
+const testBPLeads = `[{"id":"lead-1","source":"email","external_ref":"ref-1","title":"ERP lead","status":"intake","raw_hash":"","created_at":"2026-11-28T09:00:00Z","updated_at":"2026-11-28T09:00:00Z"}]`
+
+const testBPProjects = `[` +
+	`{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"},` +
+	`{"id":"proj-2","lead_id":"lead-2","code":"ai-1002","repo_url":"","status":"archived","created_at":"t2"},` +
+	`{"id":"proj-3","lead_id":"lead-3","code":"ai-1003","repo_url":"","status":"rejected","created_at":"t3"},` +
+	`{"id":"proj-4","lead_id":"lead-4","code":"ai-1004","repo_url":"","status":"active","created_at":"t4"}]`
+
+const testBPAuditAll = `{"events":[` +
+	`{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1","to_state":"running"}},` +
+	`{"seq":2,"id":"e2","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-2","payload":{"stage_id":"S0","to_state":"running"}},` +
+	`{"seq":3,"id":"e3","ts":"t","type":"stage.completed","entity":"project","entity_id":"proj-2","payload":{"stage_id":"S0","from_state":"running"}},` +
+	`{"seq":4,"id":"e4","ts":"t","type":"project.archived","entity":"project","entity_id":"proj-2","payload":{"stage_id":"S0"}},` +
+	`{"seq":5,"id":"e5","ts":"t","type":"project.rejected","entity":"project","entity_id":"proj-3","payload":{"reason":"below policy floor","stage_id":"S1"}},` +
+	`{"seq":6,"id":"e6","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-4","payload":{"stage_id":"S1","to_state":"running"}},` +
+	`{"seq":7,"id":"e7","ts":"t","type":"gate.failed","entity":"project","entity_id":"proj-4","payload":{"stage_id":"S1","from_state":"running","to_state":"blocked"}}` +
+	`],"count":7,"next_after_seq":7}`
+
+func rpcResult(result string) string {
+	return `{"jsonrpc":"2.0","id":1,"result":` + result + `}`
+}
+
+func rpcErr(code int, msg string) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":%q}}`, code, msg)
+}
+
+// newPipelineTestServer builds a Server wired to a fake bizplane socket with
+// the integration enabled and ambient socket env neutralized. Business tree
+// roots (FUSION_BUSINESS_CONFIG_ROOT / FUSION_BUSINESS_DIR) stay caller-owned
+// — several tests point them at fixture trees.
+func newPipelineTestServer(t *testing.T, sock string) *Server {
+	t.Helper()
+	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
+	return &Server{
+		cfg:      &config.Config{Bizplane: config.BizplaneConfig{Enabled: true, SocketPath: sock}},
+		bizplane: testBizplaneClient(sock),
+	}
+}
+
+func fakeRequestMethods(t *testing.T, fb *fakeBizplane) []string {
+	t.Helper()
+	var out []string
+	for _, line := range fb.requests() {
+		var req struct {
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			t.Fatalf("decode recorded request %q: %v", line, err)
+		}
+		out = append(out, req.Method)
+	}
+	return out
+}
+
+func fakeRequestParams(t *testing.T, line string) map[string]any {
+	t.Helper()
+	var req struct {
+		Params map[string]any `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(line), &req); err != nil {
+		t.Fatalf("decode request %q: %v", line, err)
+	}
+	return req.Params
+}
+
+func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response body %q: %v", rec.Body.String(), err)
+	}
+	return body
+}
+
+func TestPipelineStateAggregates(t *testing.T) {
+	dir := t.TempDir() // config root with no docs tree: hash lookups miss, that is fine here
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
+	emptyApproval := rpcResult(`{"approvals":[],"count":0}`)
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "readiness.status":
+			return rpcResult(testBPReadiness)
+		case "lead.list":
+			return rpcResult(testBPLeads)
+		case "project.list":
+			return rpcResult(testBPProjects)
+		case "audit.query":
+			return rpcResult(testBPAuditAll)
+		case "approval.list":
+			return emptyApproval
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["source"] != "api" {
+		t.Fatalf("source = %v, want api", body["source"])
+	}
+	cfgMap, ok := body["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing config object: %v", body)
+	}
+
+	// setup: readiness pass -> done + probe ok; fail -> pending + probe fail
+	setup, ok := cfgMap["setup"].([]any)
+	if !ok || len(setup) != 2 {
+		t.Fatalf("setup = %#v", cfgMap["setup"])
+	}
+	p1 := setup[0].(map[string]any)
+	if p1["id"] != "P1" || p1["status"] != "done" {
+		t.Errorf("P1 = %#v, want id P1 status done", p1)
+	}
+	probe1 := p1["probe"].(map[string]any)
+	if probe1["status"] != "ok" {
+		t.Errorf("P1 probe = %#v, want ok", probe1)
+	}
+	p2 := setup[1].(map[string]any)
+	if p2["status"] != "pending" {
+		t.Errorf("P2 status = %v, want pending (TS SetupItem has no fail status)", p2["status"])
+	}
+	probe2 := p2["probe"].(map[string]any)
+	if probe2["status"] != "fail" || probe2["detail"] != "template missing deploy/" {
+		t.Errorf("P2 probe = %#v", probe2)
+	}
+
+	// sources: PascalCase Sources{} -> snake sources[]
+	sources, ok := cfgMap["sources"].([]any)
+	if !ok || len(sources) != 1 {
+		t.Fatalf("sources = %#v", cfgMap["sources"])
+	}
+	src := sources[0].(map[string]any)
+	if src["id"] != "client@example.com" || src["kind"] != "email" {
+		t.Errorf("source = %#v", src)
+	}
+
+	// stages: PascalCase Stages[] -> snake stages[] with merged docs and gate
+	stages, ok := cfgMap["stages"].([]any)
+	if !ok || len(stages) != 4 {
+		t.Fatalf("stages = %#v", cfgMap["stages"])
+	}
+	s1 := stages[1].(map[string]any)
+	if s1["id"] != "S1" || s1["role"] != "req" {
+		t.Errorf("S1 = %#v", s1)
+	}
+	wantDocs := []any{"requirements-brief", "quote.md"}
+	if !reflect.DeepEqual(s1["docs"], wantDocs) {
+		t.Errorf("S1 docs = %#v, want %#v (inputs+outputs merged)", s1["docs"], wantDocs)
+	}
+	gate := s1["gate"].(map[string]any)
+	if gate["human"] != true || gate["artifact"] != "quote-*.md" {
+		t.Errorf("S1 gate = %#v, want human gate on quote-*.md (G1 binding)", gate)
+	}
+	s0 := stages[0].(map[string]any)
+	if _, hasGate := s0["gate"]; hasGate {
+		t.Errorf("S0 must have no gate (no binding): %#v", s0)
+	}
+
+	// leads: created_at surfaces as receivedAt for the TS type
+	leads, ok := cfgMap["leads"].([]any)
+	if !ok || len(leads) != 1 {
+		t.Fatalf("leads = %#v", cfgMap["leads"])
+	}
+	lead := leads[0].(map[string]any)
+	if lead["id"] != "lead-1" || lead["state"] != "intake" || lead["receivedAt"] != "2026-11-28T09:00:00Z" {
+		t.Errorf("lead = %#v", lead)
+	}
+
+	// tasks: state derived from project.status + event trail
+	tasks, ok := cfgMap["tasks"].([]any)
+	if !ok || len(tasks) != 4 {
+		t.Fatalf("tasks = %#v", cfgMap["tasks"])
+	}
+	states := map[string]map[string]any{}
+	for _, raw := range tasks {
+		task := raw.(map[string]any)
+		states[task["id"].(string)] = task
+	}
+	if task := states["ai-1001"]; task["state"] != "running" || task["stageId"] != "S1" || task["worker"] != "req" {
+		t.Errorf("ai-1001 = %#v, want running at S1 by req (open stage.started)", task)
+	}
+	if task := states["ai-1002"]; task["state"] != "done" || task["stageId"] != "S0" {
+		t.Errorf("ai-1002 = %#v, want done at S0 (archived)", task)
+	}
+	if task := states["ai-1003"]; task["state"] != "rejected" {
+		t.Errorf("ai-1003 = %#v, want rejected (terminal status)", task)
+	}
+	if detail, _ := states["ai-1003"]["detail"].(string); !strings.Contains(detail, "below policy floor") {
+		t.Errorf("ai-1003 detail = %v, want the reject reason", detail)
+	}
+	if task := states["ai-1004"]; task["state"] != "gated" || task["stageId"] != "S1" {
+		t.Errorf("ai-1004 = %#v, want gated at S1 (gate.failed after start)", task)
+	}
+	docs := states["ai-1001"]["docs"].(map[string]any)
+	if !reflect.DeepEqual(docs, map[string]any{"quote.md": "pending"}) {
+		t.Errorf("ai-1001 docs = %#v, want declared outputs pending (Ruling 6)", docs)
+	}
+}
+
+func TestPipelineStateApprovalPending(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", root)
+	docsDir := filepath.Join(root, "ai-1001", "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	quote := []byte("quote body v1\n")
+	if err := os.WriteFile(filepath.Join(docsDir, "quote-ai-1001.md"), quote, 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	sum := sha256.Sum256(quote)
+	hash := hex.EncodeToString(sum[:])
+	activeProject := `[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`
+	auditOpenS1 := `{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`
+	pending := rpcResult(fmt.Sprintf(`{"approvals":[{"id":7,"ref":"apr-1","subject_type":"quote-approve","subject_hash":%q,"action":"quote-approve","status":"pending","requested_at":"t"}],"count":1}`, hash))
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "readiness.status":
+			return rpcResult(testBPReadiness)
+		case "lead.list":
+			return rpcResult(`[]`)
+		case "project.list":
+			return rpcResult(activeProject)
+		case "audit.query":
+			return rpcResult(auditOpenS1)
+		case "approval.list":
+			return pending
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	tasks := body["config"].(map[string]any)["tasks"].([]any)
+	if len(tasks) != 1 {
+		t.Fatalf("tasks = %#v", tasks)
+	}
+	task := tasks[0].(map[string]any)
+	if task["state"] != "approval" {
+		t.Fatalf("state = %v, want approval (pending approval bound to current artifact hash)", task["state"])
+	}
+}
+
+func TestPipelineStateOffline(t *testing.T) {
+	t.Run("dial failure", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "missing.sock")
+		s := newPipelineTestServer(t, sock)
+		rec := httptest.NewRecorder()
+		s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 offline envelope", rec.Code)
+		}
+		if body := decodeBody(t, rec); body["source"] != "offline" {
+			t.Fatalf("body = %s, want {\"source\":\"offline\"}", rec.Body.String())
+		}
+	})
+	t.Run("integration disabled", func(t *testing.T) {
+		s := &Server{cfg: &config.Config{}}
+		rec := httptest.NewRecorder()
+		s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if body := decodeBody(t, rec); body["source"] != "offline" {
+			t.Fatalf("body = %s, want offline", rec.Body.String())
+		}
+	})
+}
+
+func TestPipelineStateRPCErrorFailsVisible(t *testing.T) {
+	fb := startFakeBizplane(t, func(string) string {
+		return rpcErr(-32000, "readiness not initialized")
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (daemon answered with an error — not offline)", rec.Code)
+	}
+	if body := decodeBody(t, rec); body["error"] != "readiness not initialized" {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestPipelineLeadSubmit(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "lead.create" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"id":"lead-abc","created":true,"status":"intake"}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	body := `{"source":"email","external_ref":"ref-9","title":"ERP","raw":"need","attachments":{"a.txt":"x"}}`
+	rec := httptest.NewRecorder()
+	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"id": "lead-abc", "created": true, "status": "intake"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	wantParams := map[string]any{
+		"source": "email", "external_ref": "ref-9", "title": "ERP", "raw": "need",
+		"attachments": map[string]any{"a.txt": "x"},
+	}
+	if !reflect.DeepEqual(params, wantParams) {
+		t.Fatalf("params = %#v, want %#v", params, wantParams)
+	}
+}
+
+func TestPipelineLeadSubmitEmptySource(t *testing.T) {
+	fb := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(`{"source":""}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if len(fb.requests()) != 0 {
+		t.Fatalf("empty source must not reach the daemon, got %d calls", len(fb.requests()))
+	}
+}
+
+func TestPipelineLeadSubmitBizplaneError(t *testing.T) {
+	fb := startFakeBizplane(t, func(string) string {
+		return rpcErr(-32000, "lead: unsafe external_ref name")
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(`{"source":"email","external_ref":"../evil"}`)))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	if body := decodeBody(t, rec); body["error"] != "lead: unsafe external_ref name" {
+		t.Fatalf("error = %v, want the raw bizplane message", body["error"])
+	}
+}
+
+func TestPipelineLeadOpProject(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "project.create" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"id":"proj-9","lead_id":"lead-1","code":"ai-0042","status":"active"}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/pipeline/lead/lead-1/op", strings.NewReader(`{"op":"project"}`))
+	req.SetPathValue("id", "lead-1")
+	s.handlePipelineLeadOp(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"id": "proj-9", "lead_id": "lead-1", "code": "ai-0042", "status": "active"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v", got, want)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if !reflect.DeepEqual(params, map[string]any{"lead_id": "lead-1"}) {
+		t.Fatalf("params = %#v", params)
+	}
+}
+
+func TestPipelineLeadOpBareLeadReject(t *testing.T) {
+	fb := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	s := newPipelineTestServer(t, fb.sock)
+	for _, op := range []string{"reject", "lose"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/pipeline/lead/lead-1/op", strings.NewReader(`{"op":"`+op+`"}`))
+		req.SetPathValue("id", "lead-1")
+		s.handlePipelineLeadOp(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("op %s: status = %d, want 400 (Ruling 7)", op, rec.Code)
+		}
+		if body := decodeBody(t, rec); !strings.Contains(body["error"].(string), "project") {
+			t.Errorf("op %s: error = %v, want an honest pointer to project ops", op, body["error"])
+		}
+	}
+	if len(fb.requests()) != 0 {
+		t.Fatalf("bare-lead reject/lose must not reach the daemon (Ruling 7)")
+	}
+	rec := httptest.NewRecorder()
+	reqUnknown := httptest.NewRequest("POST", "/api/pipeline/lead/lead-1/op", strings.NewReader(`{"op":"nonsense"}`))
+	reqUnknown.SetPathValue("id", "lead-1")
+	s.handlePipelineLeadOp(rec, reqUnknown)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown op: status = %d, want 400", rec.Code)
+	}
+}
+
+// gateTestDaemon wires a fake daemon for gate-handler tests: active project
+// ai-1001 sitting in S1 (G1 human gate, quote artifact on disk).
+func gateTestDaemon(t *testing.T, transitionResp string) (*fakeBizplane, string) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", root)
+	docsDir := filepath.Join(root, "ai-1001", "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	quote := []byte("quote body v1\n")
+	quotePath := filepath.Join(docsDir, "quote-ai-1001.md")
+	if err := os.WriteFile(quotePath, quote, 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	sum := sha256.Sum256(quote)
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "project.list":
+			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
+		case "audit.query":
+			return rpcResult(`{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`)
+		case "approval.request":
+			return rpcResult(`{"id":42}`)
+		case "approval.decide":
+			return rpcResult(`{"id":42,"decision":"approve"}`)
+		case "project.transition":
+			return transitionResp
+		case "review.submit":
+			return rpcResult(`{"id":"rev-1","project_id":"proj-1","reviewer_model_family":"kimi"}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	return fb, hex.EncodeToString(sum[:])
+}
+
+func TestPipelineGateApproveSequence(t *testing.T) {
+	fb, hash := gateTestDaemon(t, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve"}`))
+	gateReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, gateReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if body := decodeBody(t, rec); body["ok"] != true {
+		t.Fatalf("body = %s, want ok:true", rec.Body.String())
+	}
+
+	// Ruling 4: the human-gate approve legs must run in order, back to back:
+	// approval.request -> approval.decide -> project.transition.
+	methods := fakeRequestMethods(t, fb)
+	wantTail := []string{"approval.request", "approval.decide", "project.transition"}
+	tail := methods[len(methods)-3:]
+	if !reflect.DeepEqual(tail, wantTail) {
+		t.Fatalf("request tail = %v, want %v (all methods: %v)", tail, wantTail, methods)
+	}
+	byMethod := map[string]string{}
+	for _, line := range fb.requests() {
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal([]byte(line), &req)
+		byMethod[req.Method] = line
+	}
+	reqParams := fakeRequestParams(t, byMethod["approval.request"])
+	wantReq := map[string]any{"subject_type": "quote-approve", "subject_hash": hash, "action": "quote-approve"}
+	if !reflect.DeepEqual(reqParams, wantReq) {
+		t.Fatalf("approval.request params = %#v, want %#v", reqParams, wantReq)
+	}
+	decideParams := fakeRequestParams(t, byMethod["approval.decide"])
+	wantDecide := map[string]any{"id": float64(42), "decision": "approve"}
+	if !reflect.DeepEqual(decideParams, wantDecide) {
+		t.Fatalf("approval.decide params = %#v, want %#v (int64 rowid from request)", decideParams, wantDecide)
+	}
+	trParams := fakeRequestParams(t, byMethod["project.transition"])
+	wantTr := map[string]any{"project_id": "proj-1", "to_state": "S2", "reason": "gate approved via console"}
+	if !reflect.DeepEqual(trParams, wantTr) {
+		t.Fatalf("project.transition params = %#v, want %#v (next declared stage)", trParams, wantTr)
+	}
+}
+
+func TestPipelineGateTransitionFailureSurfaces(t *testing.T) {
+	fb, _ := gateTestDaemon(t, rpcErr(-32000, "rpc: transition S1->S2 blocked: gate G1: artifact quote-*.md missing"))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve"}`))
+	gateReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, gateReq)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (transition failure after approval must surface)", rec.Code)
+	}
+	if body := decodeBody(t, rec); !strings.Contains(body["error"].(string), "blocked: gate G1") {
+		t.Fatalf("error = %v, want the bizplane gate reason", body["error"])
+	}
+	methods := fakeRequestMethods(t, fb)
+	if len(methods) < 3 || methods[len(methods)-3] != "approval.request" || methods[len(methods)-2] != "approval.decide" {
+		t.Fatalf("approval legs must still have run before the failed transition: %v", methods)
+	}
+	if methods[len(methods)-1] != "project.transition" {
+		t.Fatalf("last call = %s, want project.transition", methods[len(methods)-1])
+	}
+}
+
+func TestPipelineGateUnknownTask(t *testing.T) {
+	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	missReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-9999/gate", strings.NewReader(`{"action":"approve"}`))
+	missReq.SetPathValue("id", "ai-9999")
+	s.handlePipelineGate(rec, missReq)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	for _, m := range fakeRequestMethods(t, fb) {
+		if m == "approval.request" || m == "project.transition" {
+			t.Fatalf("unknown task must not reach gate legs, saw %s", m)
+		}
+	}
+}
+
+func TestPipelineGateReviewAction(t *testing.T) {
+	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	revReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"review","verdict":"pass"}`))
+	revReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, revReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	methods := fakeRequestMethods(t, fb)
+	if len(methods) != 4 {
+		t.Fatalf("methods = %v, want config.get+project.list+audit.query+review.submit only", methods)
+	}
+	var reviewLine string
+	for _, line := range fb.requests() {
+		if strings.Contains(line, "review.submit") {
+			reviewLine = line
+		}
+	}
+	if reviewLine == "" {
+		t.Fatal("review.submit not called")
+	}
+	params := fakeRequestParams(t, reviewLine)
+	// Ruling 3: auto reviewer = first worker whose family differs from the
+	// stage role's family (S1 role req=glm -> valid=kimi).
+	want := map[string]any{
+		"project_id": "proj-1", "stage": "S1", "artifact": "quote-ai-1001.md",
+		"verdict": "pass", "reviewer": "valid",
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Fatalf("review.submit params = %#v, want %#v", params, want)
+	}
+}
+
+func TestPipelineGateReviewerIndependenceFailVisible(t *testing.T) {
+	// Every worker shares the glm family: no independent reviewer exists, the
+	// handler must fail visibly instead of guessing.
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", "")
+	fb2 := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(strings.Replace(testBPConfigGet, `"ModelFamily":"kimi"`, `"ModelFamily":"glm"`, 1))
+		case "project.list":
+			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
+		case "audit.query":
+			return rpcResult(`{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s2 := newPipelineTestServer(t, fb2.sock)
+	rec := httptest.NewRecorder()
+	indepReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"review"}`))
+	indepReq.SetPathValue("id", "ai-1001")
+	s2.handlePipelineGate(rec, indepReq)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (no independent reviewer)", rec.Code)
+	}
+	if body := decodeBody(t, rec); !strings.Contains(body["error"].(string), "model family") {
+		t.Fatalf("error = %v, want a model-family independence message", body["error"])
+	}
+}
+
+func TestPipelineGateInvalidAction(t *testing.T) {
+	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	badReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"reprice"}`))
+	badReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, badReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestPipelineProjectAuditPassthrough(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "audit.query" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"events":[{"seq":3,"id":"evt-1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":3}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	auditReq := httptest.NewRequest("GET", "/api/pipeline/project/proj-1/audit", nil)
+	auditReq.SetPathValue("id", "proj-1")
+	s.handlePipelineProjectAudit(rec, auditReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["count"] != float64(1) || body["next_after_seq"] != float64(3) {
+		t.Fatalf("body = %#v, want verbatim audit result", body)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	want := map[string]any{"entity": "project", "entity_id": "proj-1"}
+	if !reflect.DeepEqual(params, want) {
+		t.Fatalf("params = %#v, want %#v", params, want)
+	}
+}
