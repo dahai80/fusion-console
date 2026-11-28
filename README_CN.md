@@ -18,6 +18,7 @@
 - [日常使用](#日常使用)
 - [用手机远程访问](#用手机远程访问)
 - [编排详解](#编排详解)
+- [Pipeline 页（bizplane 集成）](#pipeline-页bizplane-集成)
 - [配置参考](#配置参考)
 - [手动给 fusion-gateway 加模型](#手动给-fusion-gateway-加模型)
 - [构建与开发](#构建与开发)
@@ -105,6 +106,7 @@ make web && make build           # 前端构建到 internal/server/webdist，二
 - **Gateway**：网关状态、key、云端后端；**Models** 标签管理模型来源，也可以添加不经网关的 OpenAI / Anthropic 兼容地址。
 - **Knowledge Base**：一键安装 fusion-rag，之后对话里多出 `kb_search` / `kb_ask` 工具。
 - **Team**：fusion-agent-studio 团队的实时看板，团队可以在 Team 页或对话里创建。
+- **Pipeline**：由本地 bizplane 守护进程支撑的交付流水线看板，见 [Pipeline 页（bizplane 集成）](#pipeline-页bizplane-集成)。
 - **更新（macOS）**：主题切换旁的更新按钮安装新版本，见 [deploy/README.md](deploy/README.md#macos-user-installation-with-updates)。
 
 ## 用手机远程访问
@@ -152,6 +154,30 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 
 **记账。** 规划轮次记为 `chat:<来源>`（或 `brain:claude`），派出的任务记为 `agent:<名字>`。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
 
+## Pipeline 页（bizplane 集成）
+
+**Pipeline** 标签页是本地 bizplane M0 控制面（业务交付流水线守护进程）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+
+| Console 路由 | bizplane RPC | 用途 |
+|---|---|---|
+| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` | 看板聚合快照 |
+| `POST /api/pipeline/lead` | `lead.create` | 线索登记（含文本附件） |
+| `POST /api/pipeline/lead/{id}/op` | `project.create` | 立项 |
+| `POST /api/pipeline/task/{id}/gate` | `approval.request` → `approval.decide` → `project.transition` | 闸门批准 / 打回 |
+| `GET /api/pipeline/project/{id}/audit` | `audit.query` | 项目事件轨迹（任务详情栏） |
+
+**配置。** 按需开启：在 `config.json` 里加 `bizplane` 段；没有该段时集成保持关闭。
+
+```json
+"bizplane": { "enabled": true, "socket_path": "~/.fusion/business/bizplane.sock" }
+```
+
+socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/business/bizplane.sock`。
+
+**降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。
+
+**M0 边界。** 来源面板只读，M2 才开放运行时注册；`run.dispatch` 和 `outbound.send` 要到 M1 才实现，console 不会调用；任务文档仅按 `pipeline.yaml` 声明的产物展示（M0 没有产物列表 RPC）。
+
 ## 配置参考
 
 **文件。** 数据目录 `~/.fusion/fusion-console/`（用 `FUSION_CONSOLE_DIR` 改）：`config.json`（用户、模型来源、Agent、编排设置，不含任何 key）、`console.db`（SQLite）、`log/`。
@@ -165,6 +191,7 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | 某个钥匙串 id 对应的 key（大写，非字母数字换成 `_`，如 `..._GATEWAY_KEY`），给没有钥匙串的无界面主机用 |
 | `FUSION_CONSOLE_HARNESS_PYTHON` | 能 `import fusion_harness` 的 Python 解释器 |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
+| `FUSION_BIZPLANE_SOCKET` | bizplane 守护进程 UDS socket（默认 `~/.fusion/business/bizplane.sock`） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 
 **端口**（全部只绑定 `127.0.0.1`）

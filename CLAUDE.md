@@ -106,6 +106,34 @@ Lifecycle:
   paused teams keep their state across daemon restarts. The console never
   garbage-collects teams.
 
+## Pipeline (bizplane integration)
+
+The Pipeline page is a thin proxy to the local bizplane M0 control plane
+(business delivery pipeline daemon); the console stores no pipeline state.
+`internal/server/pipelineclient.go` dials the daemon's UDS socket
+(newline-delimited JSON-RPC 2.0, no auth; bizplane error codes are JSON
+NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
+harness `rpcError` string codes), and `pipelinehandlers.go` adapts RPC
+results into the PipelineConfig shape for `web/src/pipeline/`.
+
+- Opt-in via a `bizplane` section in `config.json`
+  (`{"enabled": true, "socket_path": "..."}`); absent section = disabled.
+  Socket resolution: `FUSION_BIZPLANE_SOCKET` env → `socket_path` →
+  default `~/.fusion/business/bizplane.sock`.
+- Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
+  `GET /api/pipeline/state`, `POST /api/pipeline/lead`,
+  `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
+  `GET /api/pipeline/project/{id}/audit`.
+- Degraded mode: daemon unreachable → `{"source":"offline"}` (HTTP 200) and
+  the frontend falls back to demo data with an offline badge; never show
+  demo data as API.
+- M0 boundaries: sources read-only until M2; `run.dispatch`/`outbound.send`
+  not implemented until M1 (never called by the console); task docs are
+  declared-only (from pipeline.yaml, no artifact-list RPC in M0).
+- bizplane decodes params with `DisallowUnknownFields` — send only the
+  documented fields; `approval.decide` takes the int64 rowid from
+  `approval.request`'s result, never a string ref.
+
 ## Conventions
 
 

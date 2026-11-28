@@ -717,7 +717,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 </div>
                             )}
                             <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
-                                <Play size={11} className="mr-1 inline text-indigo-500" />原型说明：数据来自 pipeline 配置；审批动作在 mock 层改本地状态，后端接线走 approvals + task 闸门。
+                                <Play size={11} className="mr-1 inline text-indigo-500" />原型说明：数据来自 pipeline 配置；审批动作经控制面 approval.request/decide + project.transition 真实执行，后端接线走 approvals + task 闸门。
                             </div>
                         </div>
                     )}

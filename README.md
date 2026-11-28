@@ -31,6 +31,7 @@ OpenCode, fusion-code.
 - [Everyday use](#everyday-use)
 - [Remote access from your phone](#remote-access-from-your-phone)
 - [Orchestration in depth](#orchestration-in-depth)
+- [Pipeline page (bizplane integration)](#pipeline-page-bizplane-integration)
 - [Configuration reference](#configuration-reference)
 - [Adding models to fusion-gateway by hand](#adding-models-to-fusion-gateway-by-hand)
 - [Build and develop](#build-and-develop)
@@ -153,6 +154,8 @@ After that: **Start chatting**.
   `kb_search` / `kb_ask` tools.
 - **Team** — live boards for fusion-agent-studio teams created from the Team
   page or from chat.
+- **Pipeline** — delivery-pipeline board backed by the local bizplane daemon;
+  see [Pipeline page (bizplane integration)](#pipeline-page-bizplane-integration).
 - **Updates (macOS)** — the update button beside the theme switch installs new
   builds; see [deploy/README.md](deploy/README.md#macos-user-installation-with-updates).
 
@@ -239,6 +242,43 @@ pip install -e fusion-harness   # or point FUSION_CONSOLE_HARNESS_PYTHON at a ve
 the MAST taxonomy (`fc1_brief`, `fc2_handoff`, `fc3_tool`) and exportable as
 JSONL from Dashboard → Failures.
 
+## Pipeline page (bizplane integration)
+
+The **Pipeline** tab is a thin console proxy to the local bizplane M0 control
+plane (the business delivery pipeline daemon). The console stores no pipeline
+state: every request is forwarded as JSON-RPC 2.0 over the daemon's Unix
+domain socket and adapted into the page's `PipelineConfig` shape, so the
+board shows real leads, gates and projects.
+
+| Console route | bizplane RPC | Purpose |
+|---|---|---|
+| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` | Aggregated snapshot for the board |
+| `POST /api/pipeline/lead` | `lead.create` | Lead intake, including text attachments |
+| `POST /api/pipeline/lead/{id}/op` | `project.create` | 立项 (create a project from a lead) |
+| `POST /api/pipeline/task/{id}/gate` | `approval.request` → `approval.decide` → `project.transition` | Gate approve / reject |
+| `GET /api/pipeline/project/{id}/audit` | `audit.query` | Project event trail (task detail pane) |
+
+**Configuration.** Opt-in: add a `bizplane` section to `config.json` — a
+config without one keeps the integration disabled.
+
+```json
+"bizplane": { "enabled": true, "socket_path": "~/.fusion/business/bizplane.sock" }
+```
+
+The socket path resolves in this order: `FUSION_BIZPLANE_SOCKET` environment
+variable, then `socket_path` from the config, then the default
+`~/.fusion/business/bizplane.sock`.
+
+**Degraded mode.** When the daemon is unreachable, `GET /api/pipeline/state`
+returns `{"source":"offline"}` and the page falls back to the built-in demo
+data with an offline (离线) badge — the GUI never breaks.
+
+**M0 boundaries.** The sources panel is read-only until M2 (no runtime
+source registration yet); `run.dispatch` and `outbound.send` are not
+implemented until M1 and are never called by the console; task documents
+render as declared outputs from `pipeline.yaml` only (no artifact-list RPC
+exists in M0).
+
 ## Configuration reference
 
 **Files.** Data directory `~/.fusion/fusion-console/` (override with
@@ -254,6 +294,7 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | API key for a keychain id (uppercase; e.g. `..._GATEWAY_KEY`) — for headless hosts without a keychain |
 | `FUSION_CONSOLE_HARNESS_PYTHON` | Python interpreter that can `import fusion_harness` |
 | `FUSION_STUDIO_SOCKET` | agent-studio daemon socket (default `/tmp/fusion-studio.sock`) |
+| `FUSION_BIZPLANE_SOCKET` | bizplane daemon UDS socket (default `~/.fusion/business/bizplane.sock`) |
 | `FUSION_CODE_DOWNLOAD_URL` | Alternate download source for the fusion-code installer |
 
 **Ports** (all bound to `127.0.0.1`)
