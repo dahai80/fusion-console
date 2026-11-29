@@ -126,8 +126,12 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
   `POST /api/pipeline/task/{id}/run` (body `{stage}`, async `run.dispatch`),
   `POST /api/pipeline/project/{id}/outbound` (body `{artifact}`,
-  `outbound.send`), `POST /api/pipeline/project/{id}/accept`
-  (`outbound.accept`), `GET /api/pipeline/project/{id}/audit`.
+  `outbound.send`), `POST /api/pipeline/project/{id}/transmit`
+  (`outbound.transmit` — real send or draft-mode fallback, fail visible),
+  `POST /api/pipeline/project/{id}/accept`
+  (`outbound.accept`), `GET /api/pipeline/project/{id}/audit`,
+  `GET /api/pipeline/reports`, `GET /api/pipeline/report/{id}` (read leg
+  offline-degradable, get leg fail visible).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
   project **code** (resolved to the bizplane project id server-side);
   `project/{id}/...` take the bizplane project id (emitted per task as
@@ -138,11 +142,15 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   daemon RPC error → 502 with the daemon message, fail visible.
 - M1 state shape: snapshot includes
   `runs: {<stage>: {status, tokens_spent, error, summary}}` (newest run per
-  stage, aggregated globally via `run.list` without project filter). This
+  stage, aggregated globally via `run.list` without project filter; since M2
+  the adapter attributes the newest run per (project, stage) onto each task's
+  `runs` map — first seen wins on the newest-first wire order). This
   requires an M1-level daemon (`5d93915`+): `run.list` is mandatory in the
   state aggregation, so an older daemon 502s the state route.
 - Boundaries (M1): sources read-only until M2; outbound is draft-only
-  (`.eml` under the daemon data root, no SMTP — real send is M2); review
+  (`.eml` under the daemon data root) unless the daemon's `outbound.yaml`
+  enables `transmit` — the transmit button surfaces the daemon's
+  `{sent, draft_mode}` verdict either way; review
   runs stay record-only; task docs remain declared-only from pipeline.yaml.
 - bizplane decodes params with `DisallowUnknownFields` — send only the
   documented fields; `approval.decide` takes the int64 rowid from
