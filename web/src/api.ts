@@ -353,9 +353,13 @@ export type PipelineTransmitRes = { delivery_id: string; message_id?: string; se
 
 // M2 weekly report proxies: sent_at is "" until the daemon's self-send to
 // the operator address actually completed (sidecar down = artifact-only).
+// The offline envelope ({"source": "offline"}, HTTP 200) carries no reports
+// field — the reports tab must render it as a distinct degraded state, never
+// as an empty-but-healthy ledger.
 export type PipelineReportsRes = {
-  reports: { id: string; generated_at: string; sent_at: string }[];
-  count: number;
+  source?: "api" | "offline";
+  reports?: { id: string; generated_at: string; sent_at: string }[];
+  count?: number;
 };
 
 export type PipelineReportRes = {

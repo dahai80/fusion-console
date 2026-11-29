@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-    CheckCircle2, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical, FolderSync, GitBranch,
+    AlertTriangle, CheckCircle2, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical, FolderSync, GitBranch,
     Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck, PauseCircle, Play,
-    Plus, Rocket, Send, Trash2, Upload, UserRound, XCircle,
+    Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
 } from "lucide-react";
 import { Card } from "../components/ui";
 import { api } from "../api";
@@ -147,6 +147,11 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [col2Tab, setCol2Tab] = useState<"queue" | "tasks" | "reports">("queue");
     // M2 task 10: weekly report ledger + the opened report's markdown.
     const [reports, setReports] = useState<PipelineReport[]>([]);
+    // Reports fetch health: "offline" = bizplane integration disabled
+    // (offline envelope), "error" = daemon RPC failed (502). Both render a
+    // distinct degraded note on the reports tab — a 502 must never look like
+    // an empty ledger.
+    const [reportsState, setReportsState] = useState<"ok" | "offline" | "error">("ok");
     const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
     const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
@@ -170,12 +175,25 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     }, []);
 
     // M2 task 10: refresh the report ledger (sent_at flips once the daemon's
-    // self-send completes). Failures degrade to an empty list — the reports
-    // tab shows the offline/demo story, never a crash.
+    // self-send completes). Degraded legs are tracked and rendered: the
+    // offline envelope (integration disabled) and a failed fetch (daemon RPC
+    // error / transport down) each show their own degraded note — never an
+    // indistinguishable "no reports" empty state.
     const refreshReports = () => {
         api.pipelineReports()
-            .then((res) => setReports(res.reports ?? []))
-            .catch(() => setReports([]));
+            .then((res) => {
+                if (res.reports == null) {
+                    setReportsState("offline");
+                    setReports([]);
+                    return;
+                }
+                setReportsState("ok");
+                setReports(res.reports);
+            })
+            .catch(() => {
+                setReportsState("error");
+                setReports([]);
+            });
     };
 
     const refresh = () => {
@@ -607,7 +625,16 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                     </ul>}
                             {col2Tab === "reports" && (
                                 <ul className="space-y-2">
-                                    {reports.length === 0 && (
+                                    {reportsState !== "ok" && reports.length === 0 && (
+                                        <li className={`flex items-start gap-2 rounded-xl border px-3 py-3 text-xs ${reportsState === "offline"
+                                            ? "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+                                            : "border-red-300 bg-red-50 font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"}`}>
+                                            {reportsState === "offline"
+                                                ? <><WifiOff size={13} className="mt-0.5 shrink-0" /><span>周报离线 — bizplane 集成未启用（离线 demo 配置），无真实周报数据。</span></>
+                                                : <><AlertTriangle size={13} className="mt-0.5 shrink-0" /><span>周报读取失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span></>}
+                                        </li>
+                                    )}
+                                    {reportsState === "ok" && reports.length === 0 && (
                                         <li className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
                                             暂无周报 — bizplane 按 outbound.yaml 的 report.interval（默认每周）自动构建；构建被红线拒绝或 sidecar 不可用时会显著记日志。
                                         </li>
