@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
     CheckCircle2, CircleDashed, Clock, Eye, FileText, FlaskConical, FolderSync, GitBranch,
-    Hourglass, Inbox, Loader2, ListChecks, Mail, MessageSquare, PackageCheck, PauseCircle, Play,
+    Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck, PauseCircle, Play,
     Plus, Rocket, Send, Trash2, Upload, UserRound, XCircle,
 } from "lucide-react";
 import { Card } from "../components/ui";
@@ -238,6 +238,26 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             })
             .catch((err: unknown) => {
                 setNotice(`${task.id} 出库草稿失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
+    // M2: outbound.transmit — real send for the latest pending delivery.
+    // sent=false + draft_mode=true is the normal sidecar-unavailable fallback
+    // (nothing sent, no receipt): the notice must say so instead of failing.
+    const transmitDelivery = (task: PipelineTask) => {
+        if (!window.confirm(`确认外发：${task.id} 的交付包将经 sidecar 真实发送？`)) return;
+        setBusy(`tx:${task.id}`);
+        setNotice(`${task.id} 外发中…`);
+        api.pipelineTransmit(task.project_id ?? task.id)
+            .then((res) => {
+                setNotice(res.sent
+                    ? `${task.id} 已外发 · delivery ${res.delivery_id}${res.message_id ? ` · ${res.message_id}` : ""}`
+                    : `${task.id} 外发通道不可用，保持草稿模式（未发送 · delivery ${res.delivery_id}）`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 外发失败：${failMsg(err)}`);
             })
             .finally(() => setBusy(null));
     };
@@ -793,6 +813,12 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">
                                         <Send size={11} className="mr-1 inline text-indigo-500" />出库草稿
                                     </button>
+                                    {selected.delivery_id && selected.delivery_approved && (
+                                        <button type="button" onClick={() => transmitDelivery(selected)} disabled={busy !== null}
+                                            className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                            <MailCheck size={11} className="mr-1 inline" />外发交付
+                                        </button>
+                                    )}
                                     <button type="button" onClick={() => acceptDelivery(selected)} disabled={busy !== null}
                                         className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
                                         <PackageCheck size={11} className="mr-1 inline" />确认验收

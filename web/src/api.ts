@@ -310,6 +310,8 @@ export const api = {
     req<PipelineOutboundRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/outbound`, { method: "POST", body: JSON.stringify({ artifact }) }),
   pipelineAccept: (projectId: string) =>
     req<PipelineAcceptRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/accept`, { method: "POST" }),
+  pipelineTransmit: (projectId: string) =>
+    req<PipelineTransmitRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/transmit`, { method: "POST", body: "{}" }),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -340,6 +342,10 @@ export type PipelineRunRes = { run_id: string; task_id: string; status: string }
 export type PipelineOutboundRes = { draft_path: string; package_hash: string; sent: boolean };
 
 export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [key: string]: unknown };
+
+// M2 outbound.transmit: sent=false + draft_mode=true is the normal
+// sidecar-unavailable fallback (nothing sent, no receipt) — not an error.
+export type PipelineTransmitRes = { delivery_id: string; message_id?: string; sent: boolean; draft_mode: boolean };
 
 export type TeamSnapshot = {
   fetched_at: string;

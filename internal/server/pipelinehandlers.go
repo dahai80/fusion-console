@@ -108,6 +108,12 @@ type pipelineTaskOut struct {
 	Detail    string            `json:"detail,omitempty"`
 	Docs      map[string]string `json:"docs"`
 	ProjectID string            `json:"project_id,omitempty"`
+	// M2 task 4: the actionable delivery row for the transmit button —
+	// delivery_id is set only while the latest delivery is still pending
+	// (not accepted, no transmit receipt yet); delivery_approved reports the
+	// G5a binding against the current on-disk artifact hash.
+	DeliveryID       string `json:"delivery_id,omitempty"`
+	DeliveryApproved bool   `json:"delivery_approved,omitempty"`
 }
 
 // pipelineRunOut is the latest-per-stage run summary surfaced in the state
@@ -605,7 +611,7 @@ func pipelineApprovalPending(stage bpStage, code string, approvals approvalListR
 	return false
 }
 
-func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []leadRow, projects []projectRow, eventsByProject map[string][]auditEvent, approvals approvalListResult) *pipelineConfigOut {
+func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []leadRow, projects []projectRow, eventsByProject map[string][]auditEvent, approvals approvalListResult, deliveries []outboundListRow) *pipelineConfigOut {
 	setup := make([]pipelineSetupOut, 0, len(readiness.Items))
 	for _, item := range readiness.Items {
 		out := pipelineSetupOut{ID: item.ID, Name: item.Name, Status: "pending"}
@@ -628,10 +634,26 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		})
 	}
 
+	// Latest delivery per project (outbound.list rows are newest first on
+	// the wire): the transmit button wires only to a pending delivery.
+	pendingDelivery := map[string]outboundListRow{}
+	for _, d := range deliveries {
+		if _, seen := pendingDelivery[d.ProjectID]; seen {
+			continue
+		}
+		if !d.Accepted && !d.Sent {
+			pendingDelivery[d.ProjectID] = d
+		}
+	}
+
 	tasks := make([]pipelineTaskOut, 0, len(projects))
 	for _, proj := range projects {
 		evs := eventsByProject[proj.ID]
 		task := pipelineTaskOut{ID: proj.Code, Title: proj.Code, Docs: map[string]string{}, ProjectID: proj.ID}
+		if d, ok := pendingDelivery[proj.ID]; ok {
+			task.DeliveryID = d.DeliveryID
+			task.DeliveryApproved = d.Approved
+		}
 		switch proj.Status {
 		case "archived":
 			task.State = "done"
@@ -792,11 +814,16 @@ func (s *Server) handlePipelineState(w http.ResponseWriter, r *http.Request) {
 		pipelineStateFailure(w, err)
 		return
 	}
+	deliveries, err := s.bizplane.outboundList("")
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
 	eventsByProject := map[string][]auditEvent{}
 	for _, ev := range eventsRes.Events {
 		eventsByProject[ev.EntityID] = append(eventsByProject[ev.EntityID], ev)
 	}
-	cfg := buildPipelineConfig(parseBPConfig(cfgRaw), readiness, leads, projects, eventsByProject, approvals)
+	cfg := buildPipelineConfig(parseBPConfig(cfgRaw), readiness, leads, projects, eventsByProject, approvals, deliveries.Deliveries)
 	if runs := latestRunPerStage(runsRes.Runs); len(runs) > 0 {
 		cfg.Runs = runs
 	}
@@ -1191,5 +1218,26 @@ func (s *Server) handlePipelineProjectAccept(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	log.Printf("server: pipeline delivery accepted project=%s", id)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineProjectTransmit proxies outbound.transmit (M2): performs the
+// real send for the project's latest pending delivery. Route id is the
+// bizplane project id; body is empty. A sent=false/draft_mode=true result is
+// the normal sidecar-unavailable fallback and passes through as 200 — the
+// browser notice says so; refusal (approval missing, hash drift, duplicate)
+// is a daemon RPC error surfaced as 502, fail visible.
+func (s *Server) handlePipelineProjectTransmit(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.outboundTransmit(id)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline delivery transmitted project=%s delivery=%s sent=%t draft_mode=%t", id, res.DeliveryID, res.Sent, res.DraftMode)
 	writeJSON(w, http.StatusOK, res)
 }

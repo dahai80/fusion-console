@@ -66,6 +66,10 @@ export type PipelineTask = {
     docs: Record<string, DocState>;
     quote?: { amount: string; margin?: string };
     project_id?: string;
+    // M2 task 4: latest delivery still pending (not accepted, no transmit
+    // receipt) + its G5a approval binding against the current artifact hash.
+    delivery_id?: string;
+    delivery_approved?: boolean;
 };
 
 // M1 run.list latest-per-stage summary (GET /api/pipeline/state).

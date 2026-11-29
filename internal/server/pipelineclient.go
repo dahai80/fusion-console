@@ -302,6 +302,33 @@ type outboundSendResult struct {
 	Sent        bool   `json:"sent"`
 }
 
+// M2 task 4: outbound.transmit result — sent=false with draft_mode=true is
+// the normal sidecar-unavailable fallback, never an error.
+type outboundTransmitResult struct {
+	DeliveryID string `json:"delivery_id"`
+	MessageID  string `json:"message_id"`
+	Sent       bool   `json:"sent"`
+	DraftMode  bool   `json:"draft_mode"`
+}
+
+// outboundListRow mirrors one bizplane outbound.list delivery row (newest
+// first on the wire). approved is the G5a binding against the CURRENT
+// on-disk delivery-package.md hash — the same binding transmit re-checks.
+type outboundListRow struct {
+	DeliveryID  string `json:"delivery_id"`
+	ProjectID   string `json:"project_id"`
+	PackageHash string `json:"package_hash"`
+	Channel     string `json:"channel"`
+	Accepted    bool   `json:"accepted"`
+	Sent        bool   `json:"sent"`
+	Approved    bool   `json:"approved"`
+}
+
+type outboundListResult struct {
+	Deliveries []outboundListRow `json:"deliveries"`
+	Count      int               `json:"count"`
+}
+
 func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
 	var res runDispatchResult
 	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
@@ -325,6 +352,18 @@ func (c *bizplaneClient) outboundSend(projectID, channel, payloadRef string) (ou
 func (c *bizplaneClient) outboundAccept(projectID string) (map[string]any, error) {
 	res := map[string]any{}
 	err := c.call("outbound.accept", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundTransmit(projectID string) (outboundTransmitResult, error) {
+	var res outboundTransmitResult
+	err := c.call("outbound.transmit", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundList(projectID string) (outboundListResult, error) {
+	var res outboundListResult
+	err := c.call("outbound.list", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 

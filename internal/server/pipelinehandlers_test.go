@@ -125,6 +125,8 @@ func TestPipelineStateAggregates(t *testing.T) {
 			return rpcResult(testBPAuditAll)
 		case "approval.list":
 			return emptyApproval
+		case "outbound.list":
+			return rpcResult(`{"deliveries":[],"count":0}`)
 		case "run.list":
 			return rpcResult(`{"runs":[],"count":0}`)
 		default:
@@ -271,6 +273,8 @@ func TestPipelineStateApprovalPending(t *testing.T) {
 			return rpcResult(auditOpenS1)
 		case "approval.list":
 			return pending
+		case "outbound.list":
+			return rpcResult(`{"deliveries":[],"count":0}`)
 		case "run.list":
 			return rpcResult(`{"runs":[],"count":0}`)
 		default:
@@ -1025,6 +1029,8 @@ func TestPipelineStateIncludesRuns(t *testing.T) {
 			return rpcResult(`{"events":[],"count":0,"next_after_seq":0}`)
 		case "approval.list":
 			return emptyApproval
+		case "outbound.list":
+			return rpcResult(`{"deliveries":[],"count":0}`)
 		case "run.list":
 			return runList
 		default:
@@ -1074,6 +1080,8 @@ func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
 			return rpcResult(`{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`)
 		case "approval.list":
 			return rpcResult(`{"approvals":[],"count":0}`)
+		case "outbound.list":
+			return rpcResult(`{"deliveries":[],"count":0}`)
 		case "run.list":
 			return rpcResult(`{"runs":[],"count":0}`)
 		default:
@@ -1093,5 +1101,113 @@ func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
 	task := tasks[0].(map[string]any)
 	if task["state"] != "approval" {
 		t.Fatalf("state = %v, want approval (open stage S1 binds G1, no approval rows needed — Ruling 10)", task["state"])
+	}
+}
+
+// M2 task 4: outbound.transmit proxy. The result passes through verbatim —
+// sent=false with draft_mode=true is the normal sidecar-unavailable fallback
+// (200, never degraded to offline); a daemon refusal is a 502.
+func TestPipelineProjectTransmit(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "outbound.transmit" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"delivery_id":"dlv-1","message_id":"<m@sidecar>","sent":true,"draft_mode":false}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/transmit", nil)
+	req.SetPathValue("id", "proj-1")
+	s.handlePipelineProjectTransmit(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"delivery_id": "dlv-1", "message_id": "<m@sidecar>", "sent": true, "draft_mode": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if !reflect.DeepEqual(params, map[string]any{"project_id": "proj-1"}) {
+		t.Fatalf("outbound.transmit params = %#v", params)
+	}
+
+	fbErr := startFakeBizplane(t, func(method string) string {
+		if method != "outbound.transmit" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcErr(-32000, "no approved delivery-approve approval bound to the current artifact hash (fail-closed)")
+	})
+	sErr := newPipelineTestServer(t, fbErr.sock)
+	recErr := httptest.NewRecorder()
+	reqErr := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/transmit", nil)
+	reqErr.SetPathValue("id", "proj-1")
+	sErr.handlePipelineProjectTransmit(recErr, reqErr)
+	if recErr.Code != http.StatusBadGateway {
+		t.Fatalf("refused transmit: status = %d, want 502 (mutations never degrade)", recErr.Code)
+	}
+	if !strings.Contains(decodeBody(t, recErr)["error"].(string), "delivery-approve") {
+		t.Fatalf("502 body must carry the daemon message, got %s", recErr.Body.String())
+	}
+}
+
+// M2 task 4: the state adapter attaches delivery_id + delivery_approved to
+// the task only while the latest delivery is pending (not accepted, no
+// transmit receipt); accepted/sent deliveries wire nothing.
+func TestPipelineStateIncludesPendingDelivery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
+	deliveries := rpcResult(`{"deliveries":[` +
+		`{"delivery_id":"dlv-1","project_id":"proj-1","package_hash":"h1","channel":"email","accepted":false,"sent":false,"approved":true},` +
+		`{"delivery_id":"dlv-2","project_id":"proj-4","package_hash":"h2","channel":"email","accepted":true,"sent":false,"approved":true}` +
+		`],"count":2}`)
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "readiness.status":
+			return rpcResult(testBPReadiness)
+		case "lead.list":
+			return rpcResult(`[]`)
+		case "project.list":
+			return rpcResult(testBPProjects)
+		case "audit.query":
+			return rpcResult(`{"events":[],"count":0,"next_after_seq":0}`)
+		case "approval.list":
+			return rpcResult(`{"approvals":[],"count":0}`)
+		case "outbound.list":
+			return deliveries
+		case "run.list":
+			return rpcResult(`{"runs":[],"count":0}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	tasks, ok := decodeBody(t, rec)["config"].(map[string]any)["tasks"].([]any)
+	if !ok {
+		t.Fatalf("missing tasks in state config")
+	}
+	byID := map[string]map[string]any{}
+	for _, tk := range tasks {
+		m, _ := tk.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	p1 := byID["ai-1001"]
+	if p1 == nil {
+		t.Fatalf("task ai-1001 missing")
+	}
+	if p1["delivery_id"] != "dlv-1" || p1["delivery_approved"] != true {
+		t.Errorf("ai-1001 delivery wiring = %#v, want delivery_id dlv-1 + delivery_approved true", p1)
+	}
+	if p4 := byID["ai-1004"]; p4 != nil {
+		if _, has := p4["delivery_id"]; has {
+			t.Errorf("accepted delivery must not wire a transmit button, got %#v", p4)
+		}
 	}
 }
