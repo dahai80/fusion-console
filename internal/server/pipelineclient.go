@@ -329,6 +329,27 @@ type outboundListResult struct {
 	Count      int               `json:"count"`
 }
 
+// M2 task 10: weekly commercial report wire shapes. reportListRow mirrors
+// one bizplane report.list row (sent_at empty until the self-send actually
+// completed); reportGet returns the stored markdown back.
+type reportListRow struct {
+	ID          string `json:"id"`
+	GeneratedAt string `json:"generated_at"`
+	SentAt      string `json:"sent_at"`
+}
+
+type reportListResult struct {
+	Reports []reportListRow `json:"reports"`
+	Count   int             `json:"count"`
+}
+
+type reportGetResult struct {
+	ID          string `json:"id"`
+	GeneratedAt string `json:"generated_at"`
+	SentAt      string `json:"sent_at"`
+	Markdown    string `json:"markdown"`
+}
+
 func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
 	var res runDispatchResult
 	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
@@ -364,6 +385,18 @@ func (c *bizplaneClient) outboundTransmit(projectID string) (outboundTransmitRes
 func (c *bizplaneClient) outboundList(projectID string) (outboundListResult, error) {
 	var res outboundListResult
 	err := c.call("outbound.list", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) reportList() (reportListResult, error) {
+	var res reportListResult
+	err := c.call("report.list", nil, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) reportGet(id string) (reportGetResult, error) {
+	var res reportGetResult
+	err := c.call("report.get", map[string]any{"id": id}, &res)
 	return res, err
 }
 

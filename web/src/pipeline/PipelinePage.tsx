@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-    CheckCircle2, CircleDashed, Clock, Eye, FileText, FlaskConical, FolderSync, GitBranch,
+    CheckCircle2, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical, FolderSync, GitBranch,
     Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck, PauseCircle, Play,
     Plus, Rocket, Send, Trash2, Upload, UserRound, XCircle,
 } from "lucide-react";
@@ -8,7 +8,7 @@ import { Card } from "../components/ui";
 import { api } from "../api";
 import {
     leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
-    type LeadSource, type PipelineConfig, type PipelineSource, type PipelineTask,
+    type LeadSource, type PipelineConfig, type PipelineReport, type PipelineSource, type PipelineTask,
     type PipelineTaskState, type SetupItem, type SourceConfig, type SourceKind,
 } from "./config";
 
@@ -144,7 +144,11 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [source, setSource] = useState<PipelineSource>("offline");
     const [mode, setMode] = useState<"prepare" | "run">("prepare");
     const [setupId, setSetupId] = useState<string | null>(null);
-    const [col2Tab, setCol2Tab] = useState<"queue" | "tasks">("queue");
+    const [col2Tab, setCol2Tab] = useState<"queue" | "tasks" | "reports">("queue");
+    // M2 task 10: weekly report ledger + the opened report's markdown.
+    const [reports, setReports] = useState<PipelineReport[]>([]);
+    const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
+    const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
     const [leadForm, setLeadForm] = useState(false);
     const [leadTitle, setLeadTitle] = useState("");
@@ -162,7 +166,17 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             setSource(src);
             setSelectedId(cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null);
         });
+        refreshReports();
     }, []);
+
+    // M2 task 10: refresh the report ledger (sent_at flips once the daemon's
+    // self-send completes). Failures degrade to an empty list — the reports
+    // tab shows the offline/demo story, never a crash.
+    const refreshReports = () => {
+        api.pipelineReports()
+            .then((res) => setReports(res.reports ?? []))
+            .catch(() => setReports([]));
+    };
 
     const refresh = () => {
         void loadPipelineConfig().then(({ config: cfg, source: src }) => {
@@ -172,6 +186,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                 ? cur
                 : cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null));
         });
+        refreshReports();
     };
 
     const stageMap = useMemo(() => new Map((config?.stages ?? []).map((s) => [s.id, s])), [config]);
@@ -282,6 +297,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         setStageId(null);
         setSelectedLeadId(null);
         setLeadForm(false);
+        setSelectedReportId(null);
     };
 
     const openSetup = (id: string) => {
@@ -290,6 +306,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         setSelectedId(null);
         setSelectedLeadId(null);
         setLeadForm(false);
+        setSelectedReportId(null);
     };
 
     const openLead = (id: string) => {
@@ -297,6 +314,29 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         setLeadForm(false);
         setStageId(null);
         setSelectedId(null);
+        setSelectedReportId(null);
+    };
+
+    // M2 task 10: open one report — fetch its stored markdown (fail visible
+    // in the notice; report.get is never silently degraded to empty content).
+    const openReport = (id: string) => {
+        setSelectedReportId(id);
+        setReportMarkdown(null);
+        setStageId(null);
+        setSelectedId(null);
+        setSelectedLeadId(null);
+        setLeadForm(false);
+        setSetupId(null);
+        setNotice(`${id} 报告加载中…`);
+        api.pipelineReport(id)
+            .then((res) => {
+                setReportMarkdown(res.markdown);
+                setNotice(null);
+            })
+            .catch((err: unknown) => {
+                setNotice(`${id} 报告读取失败：${failMsg(err)}`);
+                setSelectedReportId(null);
+            });
     };
 
     const submitLead = () => {
@@ -341,7 +381,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                     {source === "api" ? "API · bizplane 控制面" : "离线 · 内置 demo 配置"}
                 </span>
                 <div className="flex overflow-hidden rounded-xl border border-zinc-200/80 text-xs dark:border-zinc-800">
-                    <button type="button" onClick={() => { setMode("prepare"); setStageId(null); setLeadForm(false); setSelectedLeadId(null); setCol2Tab("queue"); }}
+                    <button type="button" onClick={() => { setMode("prepare"); setStageId(null); setLeadForm(false); setSelectedLeadId(null); setSelectedReportId(null); setCol2Tab("queue"); }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 transition ${mode === "prepare" ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
                         <ListChecks size={13} />准备工作
                         <span className={mode === "prepare" ? "text-indigo-200" : "text-zinc-400"}>{setupDone}/{config.setup.length}</span>
@@ -503,6 +543,10 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                     className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "tasks" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
                                     项目任务 {config.tasks.length > 0 && <span className={col2Tab === "tasks" ? "text-indigo-200" : "text-zinc-400"}>{config.tasks.length}</span>}
                                 </button>
+                                <button type="button" onClick={() => { setCol2Tab("reports"); refreshReports(); }}
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "reports" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+                                    周报 {reports.length > 0 && <span className={col2Tab === "reports" ? "text-indigo-200" : "text-zinc-400"}>{reports.length}</span>}
+                                </button>
                             </div>
                             {col2Tab === "queue" && (
                                 <ul className="space-y-2">
@@ -561,6 +605,34 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                             );
                         })}
                     </ul>}
+                            {col2Tab === "reports" && (
+                                <ul className="space-y-2">
+                                    {reports.length === 0 && (
+                                        <li className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
+                                            暂无周报 — bizplane 按 outbound.yaml 的 report.interval（默认每周）自动构建；构建被红线拒绝或 sidecar 不可用时会显著记日志。
+                                        </li>
+                                    )}
+                                    {reports.map((rp) => (
+                                        <li key={rp.id}>
+                                            <button type="button" onClick={() => openReport(rp.id)}
+                                                className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${rp.id === selectedReportId
+                                                    ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
+                                                    : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
+                                                <div className="flex items-center gap-2">
+                                                    <FileBarChart size={15} className="text-zinc-400" />
+                                                    <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{rp.id}</span>
+                                                    {rp.sent_at
+                                                        ? <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"><MailCheck size={11} />已发送</span>
+                                                        : <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">仅产物</span>}
+                                                </div>
+                                                <div className="mt-1 pl-[23px] text-xs text-zinc-500">
+                                                    生成于 {rp.generated_at}{rp.sent_at ? ` · 发送于 ${rp.sent_at}` : " · 自发送未完成（sent_at NULL，fail-visible）"}
+                                                </div>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </>
                     )}
                 </Card>
@@ -568,7 +640,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                 {/* column 3: requirement detail */}
                 <Card className="min-h-0 overflow-y-auto p-3">
                     <div className="mb-2 flex items-center justify-between">
-                        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">{leadForm ? "录入需求" : selectedLead ? `需求详情 · ${selectedLead.id}` : selectedSetup ? `准备详情 · ${selectedSetup.id}` : selectedStage ? `阶段详情 · ${selectedStage.id}` : mode === "prepare" ? "准备详情" : "需求详情"}</span>
+                        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">{leadForm ? "录入需求" : selectedLead ? `需求详情 · ${selectedLead.id}` : selectedSetup ? `准备详情 · ${selectedSetup.id}` : selectedStage ? `阶段详情 · ${selectedStage.id}` : selectedReportId ? `周报 · ${selectedReportId}` : mode === "prepare" ? "准备详情" : "需求详情"}</span>
                         {(leadForm || selectedLead) && (
                             <button type="button" onClick={() => { setLeadForm(false); setSelectedLeadId(null); }} className="text-xs text-indigo-500 hover:text-indigo-400">返回</button>
                         )}
@@ -577,6 +649,9 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                         )}
                         {selectedStage && (
                             <button type="button" onClick={() => setStageId(null)} className="text-xs text-indigo-500 hover:text-indigo-400">返回任务详情</button>
+                        )}
+                        {selectedReportId && (
+                            <button type="button" onClick={() => setSelectedReportId(null)} className="text-xs text-indigo-500 hover:text-indigo-400">返回周报列表</button>
                         )}
                     </div>
                     {leadForm ? (
@@ -754,6 +829,35 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 )}
                             </div>
                         </div>
+                    ) : selectedReportId ? (
+                        <div className="space-y-3">
+                            {(() => {
+                                const rp = reports.find((x) => x.id === selectedReportId);
+                                if (!rp) return <div className="text-sm text-zinc-500">报告已不在台账中，请刷新周报列表</div>;
+                                return (
+                                    <>
+                                        <div className="flex items-center gap-2">
+                                            <FileBarChart size={15} className="text-indigo-500" />
+                                            <div className="flex-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">{rp.id}</div>
+                                            {rp.sent_at
+                                                ? <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"><MailCheck size={11} />已发送</span>
+                                                : <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">仅产物</span>}
+                                        </div>
+                                        <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                            生成于 {rp.generated_at}{rp.sent_at ? ` · 发送于 ${rp.sent_at}` : " · 自发送未完成（sidecar 不可用或未配置收件人，sent_at NULL）"}
+                                        </div>
+                                        {reportMarkdown === null ? (
+                                            <div className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />加载报告正文…</div>
+                                        ) : (
+                                            <pre className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200/80 px-3 py-2 font-sans text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">{reportMarkdown}</pre>
+                                        )}
+                                        <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                            红线：报告只含内部项目编号 + 运营者内部标题，绝不出现客户邮件原始主题；自发送到运营者本人地址，豁免哈希绑定审批（设计裁定 3）。
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
                     ) : !selected ? (
                         <div className="text-sm text-zinc-500">{mode === "run" && col2Tab === "queue" ? "从需求队列选择一条线索" : "选择一个任务"}</div>
                     ) : (
@@ -776,6 +880,23 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                     );
                                 })}
                             </div>
+                            {selected.runs && Object.keys(selected.runs).length > 0 && (
+                                <div>
+                                    <div className="mb-1 text-xs font-medium text-zinc-500">运行记录（本项目 · 每阶段最近一次）</div>
+                                    <div className="space-y-1">
+                                        {Object.entries(selected.runs).map(([stage, run]) => (
+                                            <div key={stage} className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800/60">
+                                                <Play size={12} className={run.status === "ok" ? "text-emerald-500" : run.status === "running" ? "text-indigo-500" : "text-amber-500"} />
+                                                <span className="font-mono text-xs text-zinc-400">{stageLabelOf(stage)}</span>
+                                                <span className={`text-xs ${run.status === "ok" ? "text-emerald-500" : run.status === "running" ? "text-indigo-500" : "text-amber-500"}`}>{run.status}</span>
+                                                <span className="text-xs text-zinc-400">{run.tokens_spent} tok</span>
+                                                {run.error && <span className="flex-1 truncate text-right text-xs text-red-500">{run.error}</span>}
+                                                {run.summary && !run.error && <span className="flex-1 truncate text-right text-xs text-zinc-400">{run.summary}</span>}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                             {selected.quote && (
                                 <div className={`rounded-xl border p-3 ${selected.state === "approval" ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30" : "border-zinc-200/80 dark:border-zinc-800"}`}>
                                     <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">

@@ -312,6 +312,10 @@ export const api = {
     req<PipelineAcceptRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/accept`, { method: "POST" }),
   pipelineTransmit: (projectId: string) =>
     req<PipelineTransmitRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/transmit`, { method: "POST", body: "{}" }),
+  pipelineReports: () =>
+    req<PipelineReportsRes>("/api/pipeline/reports"),
+  pipelineReport: (id: string) =>
+    req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -346,6 +350,20 @@ export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [k
 // M2 outbound.transmit: sent=false + draft_mode=true is the normal
 // sidecar-unavailable fallback (nothing sent, no receipt) — not an error.
 export type PipelineTransmitRes = { delivery_id: string; message_id?: string; sent: boolean; draft_mode: boolean };
+
+// M2 weekly report proxies: sent_at is "" until the daemon's self-send to
+// the operator address actually completed (sidecar down = artifact-only).
+export type PipelineReportsRes = {
+  reports: { id: string; generated_at: string; sent_at: string }[];
+  count: number;
+};
+
+export type PipelineReportRes = {
+  id: string;
+  generated_at: string;
+  sent_at: string;
+  markdown: string;
+};
 
 export type TeamSnapshot = {
   fetched_at: string;

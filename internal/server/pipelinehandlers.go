@@ -114,6 +114,9 @@ type pipelineTaskOut struct {
 	// G5a binding against the current on-disk artifact hash.
 	DeliveryID       string `json:"delivery_id,omitempty"`
 	DeliveryApproved bool   `json:"delivery_approved,omitempty"`
+	// M2 task 10: per-project runs attribution — the latest run per stage for
+	// THIS project (the global runs map above is aggregated across projects).
+	Runs map[string]pipelineRunOut `json:"runs,omitempty"`
 }
 
 // pipelineRunOut is the latest-per-stage run summary surfaced in the state
@@ -611,7 +614,7 @@ func pipelineApprovalPending(stage bpStage, code string, approvals approvalListR
 	return false
 }
 
-func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []leadRow, projects []projectRow, eventsByProject map[string][]auditEvent, approvals approvalListResult, deliveries []outboundListRow) *pipelineConfigOut {
+func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []leadRow, projects []projectRow, eventsByProject map[string][]auditEvent, approvals approvalListResult, deliveries []outboundListRow, runs []runRow) *pipelineConfigOut {
 	setup := make([]pipelineSetupOut, 0, len(readiness.Items))
 	for _, item := range readiness.Items {
 		out := pipelineSetupOut{ID: item.ID, Name: item.Name, Status: "pending"}
@@ -646,6 +649,28 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		}
 	}
 
+	// Latest run per (project, stage) for per-project attribution (M2 task
+	// 10): run.list rows are newest first on the wire, so the first row seen
+	// for a project+stage pair wins.
+	runsByProject := map[string]map[string]pipelineRunOut{}
+	for _, row := range runs {
+		if row.ProjectID == "" || row.Stage == "" {
+			continue
+		}
+		perProject := runsByProject[row.ProjectID]
+		if perProject == nil {
+			perProject = map[string]pipelineRunOut{}
+			runsByProject[row.ProjectID] = perProject
+		}
+		if _, seen := perProject[row.Stage]; seen {
+			continue
+		}
+		perProject[row.Stage] = pipelineRunOut{
+			Status: row.Status, TokensSpent: row.TokensSpent,
+			Error: row.Error, Summary: row.Summary,
+		}
+	}
+
 	tasks := make([]pipelineTaskOut, 0, len(projects))
 	for _, proj := range projects {
 		evs := eventsByProject[proj.ID]
@@ -653,6 +678,9 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		if d, ok := pendingDelivery[proj.ID]; ok {
 			task.DeliveryID = d.DeliveryID
 			task.DeliveryApproved = d.Approved
+		}
+		if perProject := runsByProject[proj.ID]; len(perProject) > 0 {
+			task.Runs = perProject
 		}
 		switch proj.Status {
 		case "archived":
@@ -823,7 +851,7 @@ func (s *Server) handlePipelineState(w http.ResponseWriter, r *http.Request) {
 	for _, ev := range eventsRes.Events {
 		eventsByProject[ev.EntityID] = append(eventsByProject[ev.EntityID], ev)
 	}
-	cfg := buildPipelineConfig(parseBPConfig(cfgRaw), readiness, leads, projects, eventsByProject, approvals, deliveries.Deliveries)
+	cfg := buildPipelineConfig(parseBPConfig(cfgRaw), readiness, leads, projects, eventsByProject, approvals, deliveries.Deliveries, runsRes.Runs)
 	if runs := latestRunPerStage(runsRes.Runs); len(runs) > 0 {
 		cfg.Runs = runs
 	}
@@ -1239,5 +1267,42 @@ func (s *Server) handlePipelineProjectTransmit(w http.ResponseWriter, r *http.Re
 		return
 	}
 	log.Printf("server: pipeline delivery transmitted project=%s delivery=%s sent=%t draft_mode=%t", id, res.DeliveryID, res.Sent, res.DraftMode)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// M2 TASK 10: WEEKLY REPORT HANDLERS
+
+// handlePipelineReports proxies report.list — the report ledger rows (id,
+// generated_at, sent_at; sent_at empty until the daemon's self-send actually
+// completed). Read endpoint: same failure shape as the state snapshot
+// (daemon RPC error -> 502, transport failure -> offline envelope 200).
+func (s *Server) handlePipelineReports(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	res, err := s.bizplane.reportList()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineReportGet proxies report.get — one report row plus its
+// stored markdown. Treated like a mutation on the failure path (fail
+// visible): an unknown id or a drifting stored path is a daemon error
+// surfaced as 502, never silently degraded to empty content.
+func (s *Server) handlePipelineReportGet(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.reportGet(id)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, res)
 }

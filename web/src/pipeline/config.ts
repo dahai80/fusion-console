@@ -70,6 +70,9 @@ export type PipelineTask = {
     // receipt) + its G5a approval binding against the current artifact hash.
     delivery_id?: string;
     delivery_approved?: boolean;
+    // M2 task 10: per-project runs attribution — latest run per stage for
+    // THIS project (the config-level runs map is aggregated across projects).
+    runs?: Record<string, PipelineRunStatus>;
 };
 
 // M1 run.list latest-per-stage summary (GET /api/pipeline/state).
@@ -88,6 +91,15 @@ export type PipelineConfig = {
     tasks: PipelineTask[];
     leads?: PipelineLead[];
     runs?: Record<string, PipelineRunStatus>;
+};
+
+// M2 task 10: weekly commercial report ledger row (GET /api/pipeline/reports).
+// sent_at is "" until the daemon's self-send to the operator address actually
+// completed (sidecar down = artifact-only, fail-visible).
+export type PipelineReport = {
+    id: string;
+    generated_at: string;
+    sent_at: string;
 };
 
 export const leadSourceMeta: Record<LeadSource, { label: string; cls: string }> = {
