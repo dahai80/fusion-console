@@ -638,12 +638,18 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 	}
 
 	// Latest delivery per project (outbound.list rows are newest first on
-	// the wire): the transmit button wires only to a pending delivery.
+	// the wire): bizplane outbound.transmit always resolves the project's
+	// LATEST delivery row, so the transmit button wires only when that
+	// latest row is still pending (not accepted, no transmit receipt). An
+	// older pending row under a newer accepted/sent row is unreachable for
+	// transmit — the daemon would refuse it — and must not surface a button.
 	pendingDelivery := map[string]outboundListRow{}
+	latestSeen := map[string]bool{}
 	for _, d := range deliveries {
-		if _, seen := pendingDelivery[d.ProjectID]; seen {
+		if latestSeen[d.ProjectID] {
 			continue
 		}
+		latestSeen[d.ProjectID] = true
 		if !d.Accepted && !d.Sent {
 			pendingDelivery[d.ProjectID] = d
 		}

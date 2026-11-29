@@ -147,6 +147,11 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   `runs` map — first seen wins on the newest-first wire order). This
   requires an M1-level daemon (`5d93915`+): `run.list` is mandatory in the
   state aggregation, so an older daemon 502s the state route.
+- Daemon version pin: this console (`4515b08`+) requires an M2-final
+  bizplane daemon (`business` `2eb37ca`+): the state route hard-requires
+  the `outbound.list` enriched rows (per-row accepted/sent/approved) and
+  the weekly-reports additions — an older daemon 502s the state route.
+  Deploy console + bizplane daemon together.
 - Boundaries (M1): sources read-only until M2; outbound is draft-only
   (`.eml` under the daemon data root) unless the daemon's `outbound.yaml`
   enables `transmit` — the transmit button surfaces the daemon's

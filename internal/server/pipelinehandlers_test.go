@@ -1211,3 +1211,56 @@ func TestPipelineStateIncludesPendingDelivery(t *testing.T) {
 		}
 	}
 }
+
+// The transmit button must target the delivery row bizplane's
+// outbound.transmit actually resolves (the project's LATEST row): when an
+// older row is still pending but a newer row is accepted/sent, the pending
+// row is unreachable for transmit (the daemon would refuse with
+// "already accepted/transmitted"), so no delivery_id is surfaced.
+func TestPipelineStateSkipsStalePendingDelivery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
+	// Newest first on the wire: the latest row (dlv-new) is accepted, an
+	// older row (dlv-old) is still pending — the pending row is unreachable
+	// for transmit.
+	deliveries := rpcResult(`{"deliveries":[` +
+		`{"delivery_id":"dlv-new","project_id":"proj-1","package_hash":"h1","channel":"email","accepted":true,"sent":false,"approved":true},` +
+		`{"delivery_id":"dlv-old","project_id":"proj-1","package_hash":"h0","channel":"email","accepted":false,"sent":false,"approved":true}` +
+		`],"count":2}`)
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "config.get":
+			return rpcResult(testBPConfigGet)
+		case "readiness.status":
+			return rpcResult(testBPReadiness)
+		case "lead.list":
+			return rpcResult(`[]`)
+		case "project.list":
+			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
+		case "audit.query":
+			return rpcResult(`{"events":[],"count":0,"next_after_seq":0}`)
+		case "approval.list":
+			return rpcResult(`{"approvals":[],"count":0}`)
+		case "outbound.list":
+			return deliveries
+		case "run.list":
+			return rpcResult(`{"runs":[],"count":0}`)
+		default:
+			return rpcErr(-32601, "method not found: "+method)
+		}
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	tasks := decodeBody(t, rec)["config"].(map[string]any)["tasks"].([]any)
+	if len(tasks) != 1 {
+		t.Fatalf("tasks = %#v", tasks)
+	}
+	task := tasks[0].(map[string]any)
+	if _, has := task["delivery_id"]; has {
+		t.Errorf("stale pending delivery must not wire a transmit button (latest row is accepted), got %#v", task)
+	}
+}
