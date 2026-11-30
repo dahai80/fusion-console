@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Check, Download, ExternalLink, Loader2, RefreshCw, Store } from "lucide-react";
+import { BookOpen, Check, Download, ExternalLink, Hexagon, Loader2, RefreshCw, Store } from "lucide-react";
 import { api, ApiError, type MarketEntry, type MarketRegistry } from "./api";
+import { ConfirmDialog, type ConfirmRequest } from "./components/ui";
 
 // Skills Market tab: browse the fusion-skills catalog (plugin / connector /
 // skill / app). Skills install in one click: the server downloads the pinned
@@ -104,6 +105,7 @@ export function SkillsMarket({ onInstalled }: { onInstalled?: () => void }) {
 function MarketCard({ e, onInstalled }: { e: MarketEntry; onInstalled: () => void }) {
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+    const [overwriteReq, setOverwriteReq] = useState<ConfirmRequest | null>(null);
     const inst = e.installed;
     const fromMarket = inst && inst.anchor !== "local";
 
@@ -116,10 +118,16 @@ function MarketCard({ e, onInstalled }: { e: MarketEntry; onInstalled: () => voi
             onInstalled();
         } catch (ex) {
             const err = ex as ApiError;
-            if (err.status === 409 && !overwrite && !inst?.link &&
-                window.confirm(`~/.claude/skills 里已有同名技能「${e.name}」。用市场版本覆盖吗？原目录会被整体替换。`)) {
+            if (err.status === 409 && !overwrite && !inst?.link) {
                 setBusy(false);
-                return install(true);
+                setOverwriteReq({
+                    title: "覆盖安装",
+                    body: `~/.claude/skills 里已有同名技能「${e.name}」。用市场版本覆盖吗？原目录会被整体替换。`,
+                    confirmLabel: "覆盖",
+                    danger: true,
+                    onConfirm: () => { void install(true); },
+                });
+                return;
             }
             setNote({ ok: false, text: err.message });
         } finally {
@@ -145,7 +153,7 @@ function MarketCard({ e, onInstalled }: { e: MarketEntry; onInstalled: () => voi
                 <p className={`break-all rounded-lg px-2 py-1 text-[11px] ${note.ok ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-red-500/10 text-red-500"}`}>{note.text}</p>
             )}
             <div className="flex items-center gap-2 text-[11px] text-zinc-400">
-                <span className="min-w-0 truncate">⬢ {e.source}{e.version ? ` · ${e.version}` : ""}</span>
+                <span className="inline-flex min-w-0 items-center gap-1 truncate"><Hexagon size={11} className="shrink-0" /> {e.source}{e.version ? ` · ${e.version}` : ""}</span>
                 {e.doc_url && (
                     <a href={e.doc_url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-indigo-500 hover:underline">
                         <BookOpen size={11} /> doc
@@ -171,6 +179,7 @@ function MarketCard({ e, onInstalled }: { e: MarketEntry; onInstalled: () => voi
                     </a>
                 )}
             </div>
+            <ConfirmDialog request={overwriteReq} onCancel={() => setOverwriteReq(null)} />
         </div>
     );
 }

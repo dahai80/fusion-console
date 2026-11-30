@@ -82,6 +82,103 @@ export function Badge({
   );
 }
 
+export type ConfirmRequest = {
+  title: string;
+  body?: React.ReactNode;
+  confirmLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+};
+
+// Styled confirmation dialog (UI spec S21: native confirm is banned).
+// Callers hold one ConfirmRequest | null in state and render this when set.
+export function ConfirmDialog({
+  request,
+  onCancel,
+}: {
+  request: ConfirmRequest | null;
+  onCancel: () => void;
+}) {
+  if (!request) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4" onClick={onCancel}>
+      <div
+        className="w-full max-w-sm rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xl shadow-zinc-900/10 dark:border-zinc-800 dark:bg-zinc-900"
+        onClick={(e) => e.stopPropagation()}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={request.title}
+      >
+        <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{request.title}</h3>
+        {request.body && (
+          <div className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">{request.body}</div>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel}>取消</Button>
+          <Button
+            variant={request.danger ? "destructive" : "default"}
+            onClick={() => { request.onConfirm(); onCancel(); }}
+          >
+            {request.confirmLabel ?? "确认"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Styled text-input dialog (UI spec S21: native prompt is banned).
+export function PromptDialog({
+  request,
+  onCancel,
+}: {
+  request: (PromptRequest & { onConfirm: (value: string) => void }) | null;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = React.useState("");
+  React.useEffect(() => {
+    setValue(request?.initial ?? "");
+  }, [request]);
+  if (!request) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4" onClick={onCancel}>
+      <div
+        className="w-full max-w-sm rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xl shadow-zinc-900/10 dark:border-zinc-800 dark:bg-zinc-900"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={request.title}
+      >
+        <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{request.title}</h3>
+        <Input
+          className="mt-2"
+          value={value}
+          autoFocus
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && value.trim()) { request.onConfirm(value.trim()); onCancel(); }
+          }}
+        />
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel}>取消</Button>
+          <Button
+            disabled={!value.trim()}
+            onClick={() => { request.onConfirm(value.trim()); onCancel(); }}
+          >
+            {request.confirmLabel ?? "确认"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export type PromptRequest = {
+  title: string;
+  initial?: string;
+  confirmLabel?: string;
+};
+
 export type ThemeMode = "system" | "light" | "dark";
 
 function themeMode(value?: string | null): ThemeMode {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlarmClock, AlertTriangle, Ban, BookOpen, ChevronDown, ChevronRight, Eye, Pause, Play, RefreshCw, RotateCcw, Square, Users, X } from "lucide-react";
 import { api, ApiError, type HarnessReport, type LeadStatus, type TeamSnapshot } from "./api";
 import { useStudio, StudioStatusCard } from "./StudioBootstrap";
-import { Button, Card, Select } from "./components/ui";
+import { Button, Card, ConfirmDialog, Select, type ConfirmRequest } from "./components/ui";
 import ReasonCard from "./components/ReasonCard";
 import RunDrawer from "./components/RunDrawer";
 
@@ -272,11 +272,18 @@ export default function TeamPage() {
       setTraceErr((e as Error).message);
     }
   };
+  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
+
   const disband = () => {
     const members = snap?.roster?.length ?? 0;
     const open = tasks.filter((t) => !["done", "completed", "finished", "success", "cancelled"].includes(String(t.status || "").toLowerCase())).length;
-    if (!window.confirm(`Disband this team? ${members} member(s), ${open} open task(s). Members and the task board go away with it.`)) return;
-    teamOp("disband");
+    setConfirmReq({
+      title: "Disband team",
+      body: `Disband this team? ${members} member(s), ${open} open task(s). Members and the task board go away with it.`,
+      confirmLabel: "Disband",
+      danger: true,
+      onConfirm: () => teamOp("disband"),
+    });
   };
 
   const tasks = snap?.tasks ?? [];
@@ -686,6 +693,7 @@ export default function TeamPage() {
           onUnavailable={() => setRunsUnavailable(true)}
         />
       )}
+      <ConfirmDialog request={confirmReq} onCancel={() => setConfirmReq(null)} />
     </div>
   );
 }

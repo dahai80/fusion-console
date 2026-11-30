@@ -4,7 +4,7 @@ import {
     Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck, PauseCircle, Play,
     Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
 } from "lucide-react";
-import { Card } from "../components/ui";
+import { Card, ConfirmDialog, type ConfirmRequest } from "../components/ui";
 import { api } from "../api";
 import {
     leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
@@ -164,6 +164,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [quoteInput, setQuoteInput] = useState("");
     const [notice, setNotice] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
+    const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
 
     useEffect(() => {
         void loadPipelineConfig().then(({ config: cfg, source: src }) => {
@@ -245,7 +246,15 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     // M1: dispatch one agent run on the task's current stage (run.dispatch is
     // async — the notice reports the queued run, completion shows up on refresh).
     const dispatchRun = (task: PipelineTask) => {
-        if (!window.confirm(`确认派工：${task.id} 在 ${task.stageId} 阶段启动一次 agent 运行？`)) return;
+        setConfirmReq({
+            title: "确认派工",
+            body: `${task.id} 在 ${task.stageId} 阶段启动一次 agent 运行？`,
+            confirmLabel: "派工",
+            onConfirm: () => dispatchRunConfirmed(task),
+        });
+    };
+
+    const dispatchRunConfirmed = (task: PipelineTask) => {
         setBusy(`run:${task.id}`);
         setNotice(`${task.id} 派工中…`);
         api.pipelineRun(task.id, task.stageId)
@@ -279,7 +288,16 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     // sent=false + draft_mode=true is the normal sidecar-unavailable fallback
     // (nothing sent, no receipt): the notice must say so instead of failing.
     const transmitDelivery = (task: PipelineTask) => {
-        if (!window.confirm(`确认外发：${task.id} 的交付包将经 sidecar 真实发送？`)) return;
+        setConfirmReq({
+            title: "确认外发",
+            body: `${task.id} 的交付包将经 sidecar 真实发送？`,
+            confirmLabel: "外发",
+            danger: true,
+            onConfirm: () => transmitDeliveryConfirmed(task),
+        });
+    };
+
+    const transmitDeliveryConfirmed = (task: PipelineTask) => {
         setBusy(`tx:${task.id}`);
         setNotice(`${task.id} 外发中…`);
         api.pipelineTransmit(task.project_id ?? task.id)
@@ -296,7 +314,16 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     };
 
     const acceptDelivery = (task: PipelineTask) => {
-        if (!window.confirm(`确认验收：记录 ${task.id} 的客户收货确认？该操作不可撤销。`)) return;
+        setConfirmReq({
+            title: "确认验收",
+            body: `记录 ${task.id} 的客户收货确认？该操作不可撤销。`,
+            confirmLabel: "验收",
+            danger: true,
+            onConfirm: () => acceptDeliveryConfirmed(task),
+        });
+    };
+
+    const acceptDeliveryConfirmed = (task: PipelineTask) => {
         setBusy(`acc:${task.id}`);
         setNotice(`${task.id} 验收确认中…`);
         api.pipelineAccept(task.project_id ?? task.id)
@@ -539,9 +566,9 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                                 <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{p.name}</span>
                                                 <span className={`rounded-lg px-1.5 py-0.5 text-xs ${probeBadgeCls}`}>{probeLabel}</span>
                                             </div>
-                                            {p.desc && <div className="mt-1 line-clamp-2 pl-[23px] text-xs text-zinc-500">{p.desc}</div>}
+                                            {p.desc && <div className="mt-1 line-clamp-2 pl-6 text-xs text-zinc-500">{p.desc}</div>}
                                             {p.probe && (
-                                                <div className={`mt-1 pl-[23px] text-xs ${p.probe.status === "fail" ? "text-red-500" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                                <div className={`mt-1 pl-6 text-xs ${p.probe.status === "fail" ? "text-red-500" : "text-emerald-600 dark:text-emerald-400"}`}>
                                                     探针 {p.probe.at} · {p.probe.detail}
                                                 </div>
                                             )}
@@ -582,12 +609,12 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                                         <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{l.title}</span>
                                                         <span className={`rounded-lg px-1.5 py-0.5 text-xs ${sm.cls}`}>{sm.label}</span>
                                                     </div>
-                                                    <div className="mt-1 flex items-center gap-2 pl-[23px] text-xs text-zinc-500">
+                                                    <div className="mt-1 flex items-center gap-2 pl-6 text-xs text-zinc-500">
                                                         <span>{leadStateMeta[l.state].label}</span>
                                                         <span>· {l.receivedAt}</span>
                                                         {l.dedup === "duplicate" && <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">去重合并</span>}
                                                     </div>
-                                                    {l.note && <div className="mt-0.5 pl-[23px] text-xs text-zinc-400">{l.note}</div>}
+                                                    {l.note && <div className="mt-0.5 pl-6 text-xs text-zinc-400">{l.note}</div>}
                                                 </button>
                                             </li>
                                         );
@@ -611,13 +638,13 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                             <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{t.title}</span>
                                             <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">[{st?.id ?? t.stageId}]</span>
                                         </div>
-                                        <div className="mt-1 flex items-center gap-2 pl-[23px] text-xs text-zinc-500">
+                                        <div className="mt-1 flex items-center gap-2 pl-6 text-xs text-zinc-500">
                                             <span>{meta.label}</span>
                                             <span>· {t.worker}</span>
                                             {t.elapsed && <span>· {t.elapsed}</span>}
                                             {t.state === "approval" && <span className="ml-auto rounded-lg bg-amber-100 px-1.5 py-0.5 font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">⏸ APPROVAL</span>}
                                         </div>
-                                        {t.detail && <div className="mt-0.5 pl-[23px] text-xs text-zinc-400">{t.detail}</div>}
+                                        {t.detail && <div className="mt-0.5 pl-6 text-xs text-zinc-400">{t.detail}</div>}
                                     </button>
                                 </li>
                             );
@@ -652,7 +679,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                                         ? <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"><MailCheck size={11} />已发送</span>
                                                         : <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">仅产物</span>}
                                                 </div>
-                                                <div className="mt-1 pl-[23px] text-xs text-zinc-500">
+                                                <div className="mt-1 pl-6 text-xs text-zinc-500">
                                                     生成于 {rp.generated_at}{rp.sent_at ? ` · 发送于 ${rp.sent_at}` : " · 自发送未完成（sent_at NULL，fail-visible）"}
                                                 </div>
                                             </button>
@@ -980,6 +1007,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                     )}
                 </Card>
             </div>
+            <ConfirmDialog request={confirmReq} onCancel={() => setConfirmReq(null)} />
         </div>
     );
 }
