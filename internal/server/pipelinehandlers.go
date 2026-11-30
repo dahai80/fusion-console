@@ -108,6 +108,10 @@ type pipelineTaskOut struct {
 	Detail    string            `json:"detail,omitempty"`
 	Docs      map[string]string `json:"docs"`
 	ProjectID string            `json:"project_id,omitempty"`
+	// M3a per-task budget pause: true while the project's open stage run
+	// overlay is paused (stage.paused with no resume after it) — the resume
+	// button wires on this field alone.
+	Paused bool `json:"paused,omitempty"`
 	// M2 task 4: the actionable delivery row for the transmit button —
 	// delivery_id is set only while the latest delivery is still pending
 	// (not accepted, no transmit receipt yet); delivery_approved reports the
@@ -512,6 +516,23 @@ func openStageFromEvents(events []auditEvent) (stage string, gateFailed bool) {
 	return stage, gateFailed
 }
 
+// stagePausedFromEvents reports whether the project's open stage overlay is
+// paused: the newest pause/resume event in the trail is a stage.paused with
+// no stage.resumed after it (M3a per-task budget pause). Only meaningful for
+// active projects with an open stage — the caller gates on that.
+func stagePausedFromEvents(events []auditEvent) bool {
+	paused := false
+	for _, ev := range events {
+		switch ev.Type {
+		case "stage.paused":
+			paused = true
+		case "stage.resumed":
+			paused = false
+		}
+	}
+	return paused
+}
+
 // lastEventStage is the most recent stage id mentioned in the trail (used
 // for archived/terminal projects whose runs are closed).
 func lastEventStage(events []auditEvent) string {
@@ -699,6 +720,13 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		default:
 			open, gateFailed := openStageFromEvents(evs)
 			task.StageID = open
+			// M3a: the budget pause overlay is the resume button's only
+			// trigger — an open stage whose newest pause/resume event is a
+			// pause (gate-blocked runs are a different overlay the daemon
+			// refuses to resume).
+			if !gateFailed && open != "" && stagePausedFromEvents(evs) {
+				task.Paused = true
+			}
 			switch {
 			case gateFailed:
 				task.State = "gated"
@@ -1273,6 +1301,27 @@ func (s *Server) handlePipelineProjectTransmit(w http.ResponseWriter, r *http.Re
 		return
 	}
 	log.Printf("server: pipeline delivery transmitted project=%s delivery=%s sent=%t draft_mode=%t", id, res.DeliveryID, res.Sent, res.DraftMode)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineProjectResume proxies project.resume (M3a): clears the
+// paused overlay of the project's open stage run after a budget cap trip
+// (overlay only — projects.status untouched, no auto re-dispatch). Route id
+// is the bizplane project id; body is empty. Refusals (unknown project, run
+// not paused, inactive project) are daemon RPC errors surfaced as 502, fail
+// visible.
+func (s *Server) handlePipelineProjectResume(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.projectResume(id)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline project resumed project=%s stage=%s state=%s", id, res.Stage, res.State)
 	writeJSON(w, http.StatusOK, res)
 }
 

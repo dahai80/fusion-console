@@ -312,6 +312,8 @@ export const api = {
     req<PipelineAcceptRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/accept`, { method: "POST" }),
   pipelineTransmit: (projectId: string) =>
     req<PipelineTransmitRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/transmit`, { method: "POST", body: "{}" }),
+  pipelineProjectResume: (projectId: string) =>
+    req<PipelineResumeRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/resume`, { method: "POST", body: "{}" }),
   pipelineReports: () =>
     req<PipelineReportsRes>("/api/pipeline/reports"),
   pipelineReport: (id: string) =>
@@ -350,6 +352,10 @@ export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [k
 // M2 outbound.transmit: sent=false + draft_mode=true is the normal
 // sidecar-unavailable fallback (nothing sent, no receipt) — not an error.
 export type PipelineTransmitRes = { delivery_id: string; message_id?: string; sent: boolean; draft_mode: boolean };
+
+// M3a project.resume: clears the paused overlay of the project's open stage
+// run after a budget cap trip (overlay only — no auto re-dispatch).
+export type PipelineResumeRes = { project_id: string; stage: string; state: string };
 
 // M2 weekly report proxies: sent_at is "" until the daemon's self-send to
 // the operator address actually completed (sidecar down = artifact-only).

@@ -180,6 +180,18 @@ type projectTransitionResult struct {
 	Status       string `json:"status"`
 }
 
+// M3a per-task budget pause: project.resume clears the paused overlay of the
+// project's open stage run (overlay only — projects.status is untouched).
+type projectResumeParams struct {
+	ProjectID string `json:"project_id"`
+}
+
+type projectResumeResult struct {
+	ProjectID string `json:"project_id"`
+	Stage     string `json:"stage"`
+	State     string `json:"state"`
+}
+
 type approvalRequestParams struct {
 	SubjectType string `json:"subject_type"`
 	SubjectHash string `json:"subject_hash,omitempty"`
@@ -447,6 +459,12 @@ func (c *bizplaneClient) projectTransition(projectID, toState, reason string) (p
 	err := c.call("project.transition", projectTransitionParams{
 		ProjectID: projectID, ToState: toState, Reason: reason,
 	}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) projectResume(projectID string) (projectResumeResult, error) {
+	var res projectResumeResult
+	err := c.call("project.resume", projectResumeParams{ProjectID: projectID}, &res)
 	return res, err
 }
 

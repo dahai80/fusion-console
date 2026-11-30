@@ -323,6 +323,22 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         });
     };
 
+    // M3a: project.resume — clear the budget pause overlay on the project's
+    // open stage run (overlay only; the next dispatch stays operator-triggered).
+    const resumeTask = (task: PipelineTask) => {
+        setBusy(`res:${task.id}`);
+        setNotice(`${task.id} 恢复中…`);
+        api.pipelineProjectResume(task.project_id ?? task.id)
+            .then((res) => {
+                setNotice(`${task.id} 已恢复 · ${res.stage} 回到 ${res.state} — 派工需手动触发`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 恢复失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
     const acceptDeliveryConfirmed = (task: PipelineTask) => {
         setBusy(`acc:${task.id}`);
         setNotice(`${task.id} 验收确认中…`);
@@ -980,6 +996,15 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         className="rounded-lg border border-indigo-300 px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950/40">
                                         <Play size={11} className="mr-1 inline" />派工
                                     </button>
+                                </div>
+                            )}
+                            {selected.paused && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <button type="button" onClick={() => resumeTask(selected)} disabled={busy !== null}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                        <Play size={11} className="mr-1 inline" />恢复
+                                    </button>
+                                    <span className="text-xs text-amber-600 dark:text-amber-400">阶段已因预算暂停 — 恢复后派工需手动触发</span>
                                 </div>
                             )}
                             {selected.stageId === "S5" && selected.docs["delivery-package.md"] && (

@@ -66,6 +66,9 @@ export type PipelineTask = {
     docs: Record<string, DocState>;
     quote?: { amount: string; margin?: string };
     project_id?: string;
+    // M3a per-task budget pause: the project's open stage overlay is paused
+    // (stage.paused with no resume after it) — the 恢复 button wires on this.
+    paused?: boolean;
     // M2 task 4: latest delivery still pending (not accepted, no transmit
     // receipt) + its G5a approval binding against the current artifact hash.
     delivery_id?: string;

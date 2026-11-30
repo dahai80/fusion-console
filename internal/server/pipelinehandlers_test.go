@@ -1151,6 +1151,65 @@ func TestPipelineProjectTransmit(t *testing.T) {
 	}
 }
 
+// M3a per-task budget pause: project.resume proxy. The daemon result
+// (project_id/stage/state) passes through verbatim; a daemon refusal (run
+// not paused, unknown project) is a 502 with the daemon message, and a dead
+// daemon is a 502 too — mutations never degrade.
+func TestPipelineResume(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method != "project.resume" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcResult(`{"project_id":"proj-1","stage":"S5","state":"running"}`)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/resume", nil)
+	req.SetPathValue("id", "proj-1")
+	s.handlePipelineProjectResume(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	got := decodeBody(t, rec)
+	want := map[string]any{"project_id": "proj-1", "stage": "S5", "state": "running"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if !reflect.DeepEqual(params, map[string]any{"project_id": "proj-1"}) {
+		t.Fatalf("project.resume params = %#v", params)
+	}
+
+	// Daemon refusal: fail visible 502 carrying the daemon message.
+	fbErr := startFakeBizplane(t, func(method string) string {
+		if method != "project.resume" {
+			return rpcErr(-32601, "method not found: "+method)
+		}
+		return rpcErr(-32000, "sm: resume project=proj-1 stage=S1: no transition rules from state \"running\" (only paused can resume)")
+	})
+	sErr := newPipelineTestServer(t, fbErr.sock)
+	recErr := httptest.NewRecorder()
+	reqErr := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/resume", nil)
+	reqErr.SetPathValue("id", "proj-1")
+	sErr.handlePipelineProjectResume(recErr, reqErr)
+	if recErr.Code != http.StatusBadGateway {
+		t.Fatalf("refused resume: status = %d, want 502 (mutations never degrade)", recErr.Code)
+	}
+	if !strings.Contains(decodeBody(t, recErr)["error"].(string), "only paused can resume") {
+		t.Fatalf("502 body must carry the daemon message, got %s", recErr.Body.String())
+	}
+
+	// Daemon down: dial failure is also a 502, never an offline envelope.
+	sDown := newPipelineTestServer(t, filepath.Join(t.TempDir(), "missing.sock"))
+	recDown := httptest.NewRecorder()
+	reqDown := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/resume", nil)
+	reqDown.SetPathValue("id", "proj-1")
+	sDown.handlePipelineProjectResume(recDown, reqDown)
+	if recDown.Code != http.StatusBadGateway {
+		t.Fatalf("daemon down: status = %d, want 502 (mutations never degrade)", recDown.Code)
+	}
+}
+
 // M2 task 4: the state adapter attaches delivery_id + delivery_approved to
 // the task only while the latest delivery is pending (not accepted, no
 // transmit receipt); accepted/sent deliveries wire nothing.
