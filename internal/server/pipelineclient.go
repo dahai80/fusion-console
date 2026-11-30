@@ -368,6 +368,32 @@ type reportGetResult struct {
 	Markdown    string `json:"markdown"`
 }
 
+// M3a task 6: retro.get wire shapes. retroSpend mirrors the per-project
+// token actual (costs table sums); retroRow mirrors the bizplane retro.get
+// retro object. Missing-data sentinels: QuotePrice "" = no approved price
+// recorded, ActualCost 0 = no money actual recorded, VariancePct nil = not
+// computable, zero token actuals = token data missing upstream (#826) —
+// the console panel renders each as an explicit missing line, never "0".
+type retroSpend struct {
+	TokensIn  int64 `json:"tokens_in"`
+	TokensOut int64 `json:"tokens_out"`
+}
+
+type retroRow struct {
+	ProjectID   string     `json:"project_id"`
+	Code        string     `json:"code"`
+	Title       string     `json:"title"`
+	QuotePrice  string     `json:"quote_price"`
+	ActualCost  float64    `json:"actual_cost"`
+	ActualSpend retroSpend `json:"actual_spend"`
+	VariancePct *float64   `json:"variance_pct"`
+	GeneratedAt string     `json:"generated_at"`
+}
+
+type retroGetResult struct {
+	Retro *retroRow `json:"retro"`
+}
+
 func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
 	var res runDispatchResult
 	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
@@ -415,6 +441,12 @@ func (c *bizplaneClient) reportList() (reportListResult, error) {
 func (c *bizplaneClient) reportGet(id string) (reportGetResult, error) {
 	var res reportGetResult
 	err := c.call("report.get", map[string]any{"id": id}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) retroGet(projectID string) (retroGetResult, error) {
+	var res retroGetResult
+	err := c.call("retro.get", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 

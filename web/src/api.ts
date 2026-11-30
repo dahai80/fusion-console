@@ -318,6 +318,8 @@ export const api = {
     req<PipelineReportsRes>("/api/pipeline/reports"),
   pipelineReport: (id: string) =>
     req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
+  pipelineRetro: (projectId: string) =>
+    req<PipelineRetroRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/retro`),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -373,6 +375,29 @@ export type PipelineReportRes = {
   generated_at: string;
   sent_at: string;
   markdown: string;
+};
+
+// M3a retro proxy: one archived project's quote-vs-actual retro. Missing-data
+// sentinels mirror the bizplane wire: quote_price "" = no approved price
+// recorded; actual_cost 0 = no money actual recorded; variance_pct null = not
+// computable; zero token actuals = token data missing upstream (#826). The
+// retro panel renders each as an explicit missing line, never as "0". The
+// offline envelope ({"source": "offline"}, HTTP 200) carries no retro field;
+// the -32000 no-retro case surfaces as HTTP 404.
+export type PipelineRetro = {
+  project_id: string;
+  code: string;
+  title: string;
+  quote_price: string;
+  actual_cost: number;
+  actual_spend: { tokens_in: number; tokens_out: number };
+  variance_pct: number | null;
+  generated_at: string;
+};
+
+export type PipelineRetroRes = {
+  source?: "api" | "offline";
+  retro?: PipelineRetro | null;
 };
 
 export type TeamSnapshot = {

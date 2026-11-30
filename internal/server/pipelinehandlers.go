@@ -1371,3 +1371,39 @@ func (s *Server) handlePipelineReportGet(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, res)
 }
+
+// M3a TASK 6: PROJECT RETRO
+
+// handlePipelineProjectRetro proxies retro.get — one archived project's
+// quote-vs-actual retro. Route id is the bizplane project id (same
+// convention as the audit/outbound routes). Read leg shaped like the reports
+// read leg, with one difference: the -32000 business code means "no retro
+// for this project" (only archived projects record one) — a clean 404-style
+// response for the frontend's "no retro yet" state, never a scary 502.
+// Other daemon RPC errors are 502 fail visible; a transport failure is the
+// offline envelope 200 (the panel must never show API data for demo data).
+func (s *Server) handlePipelineProjectRetro(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.retroGet(id)
+	if err != nil {
+		var rpcErr *pipelineRPCError
+		if !errors.As(err, &rpcErr) {
+			log.Printf("server: bizplane unreachable, serving offline pipeline retro: %v", err)
+			writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+			return
+		}
+		if rpcErr.Code == -32000 {
+			log.Printf("server: pipeline retro unavailable project=%s: %v", id, err)
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": rpcErr.Message})
+			return
+		}
+		log.Printf("server: bizplane retro rpc failed: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

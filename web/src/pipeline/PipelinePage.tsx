@@ -5,7 +5,7 @@ import {
     Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
 } from "lucide-react";
 import { Card, ConfirmDialog, type ConfirmRequest } from "../components/ui";
-import { api } from "../api";
+import { ApiError, api, type PipelineRetro } from "../api";
 import {
     leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
     type LeadSource, type PipelineConfig, type PipelineReport, type PipelineSource, type PipelineTask,
@@ -159,6 +159,12 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [leadTitle, setLeadTitle] = useState("");
     const [leadSource, setLeadSource] = useState<LeadSource>("manual");
     const [leadBody, setLeadBody] = useState("");
+    // M3a task 6: project retro (quote-vs-actual) for the selected task's
+    // project. retroState distinguishes loading / ok / none (404 no-retro) /
+    // offline (offline envelope) / error (daemon RPC failed) — a degraded leg
+    // must never look like a healthy "no retro".
+    const [retro, setRetro] = useState<PipelineRetro | null>(null);
+    const [retroState, setRetroState] = useState<"loading" | "ok" | "none" | "offline" | "error">("loading");
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [stageId, setStageId] = useState<string | null>(null);
     const [quoteInput, setQuoteInput] = useState("");
@@ -221,6 +227,35 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const probeFails = (config?.setup ?? []).filter((p) => p.probe?.status === "fail").length;
     const intakeOpen = setupDone === (config?.setup ?? []).length && probeFails === 0;
     const queueLeads = config?.leads ?? [];
+    const selectedProjectId = selected?.project_id ?? null;
+    useEffect(() => {
+        if (!selectedProjectId) {
+            setRetro(null);
+            setRetroState("none");
+            return;
+        }
+        let alive = true;
+        setRetroState("loading");
+        api.pipelineRetro(selectedProjectId)
+            .then((res) => {
+                if (!alive) return;
+                if (res.retro == null) {
+                    setRetro(null);
+                    setRetroState("offline");
+                    return;
+                }
+                setRetro(res.retro);
+                setRetroState("ok");
+            })
+            .catch((err: unknown) => {
+                if (!alive) return;
+                setRetro(null);
+                // -32000 no-retro surfaces as HTTP 404 (clean "no retro yet");
+                // anything else is a fail-visible degraded leg.
+                setRetroState(err instanceof ApiError && err.status === 404 ? "none" : "error");
+            });
+        return () => { alive = false; };
+    }, [selectedProjectId]);
     if (!config) {
         return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 pipeline 配置…</div>;
     }
@@ -971,6 +1006,65 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                     </div>
                                 </div>
                             )}
+                            <div>
+                                <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+                                    <FileBarChart size={12} />复盘（报价 vs 实际）
+                                </div>
+                                {retroState === "loading" && (
+                                    <div className="flex items-center gap-2 rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                        <Loader2 size={12} className="animate-spin" />加载复盘…
+                                    </div>
+                                )}
+                                {retroState === "none" && (
+                                    <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-2 text-xs text-zinc-400 dark:border-zinc-700">
+                                        暂无复盘 — 仅归档项目生成 quote-vs-actual 复盘（retro.md）
+                                    </div>
+                                )}
+                                {retroState === "offline" && (
+                                    <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                                        <WifiOff size={12} className="mt-0.5 shrink-0" />
+                                        <span>复盘离线 — bizplane 集成未启用或守护进程不可达（offline envelope），无真实复盘数据。</span>
+                                    </div>
+                                )}
+                                {retroState === "error" && (
+                                    <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+                                        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                                        <span>复盘读取失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span>
+                                    </div>
+                                )}
+                                {retroState === "ok" && retro && (
+                                    <div className="space-y-1 rounded-xl border border-zinc-200/80 px-3 py-2 text-xs dark:border-zinc-800">
+                                        <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                                            <FileBarChart size={13} className="text-indigo-500" />{retro.code} · {retro.title}
+                                        </div>
+                                        <div className="flex justify-between text-zinc-500">
+                                            <span>报价</span>
+                                            <b className={retro.quote_price ? "text-zinc-700 dark:text-zinc-200" : "text-amber-500"}>
+                                                {retro.quote_price || "missing"}
+                                            </b>
+                                        </div>
+                                        <div className="flex justify-between text-zinc-500">
+                                            <span>实际成本</span>
+                                            <b className={retro.actual_cost > 0 ? "text-zinc-700 dark:text-zinc-200" : "text-amber-500"}>
+                                                {retro.actual_cost > 0 ? `¥${retro.actual_cost}` : "missing"}
+                                            </b>
+                                        </div>
+                                        <div className="flex justify-between text-zinc-500">
+                                            <span>token 实际</span>
+                                            {retro.actual_spend.tokens_in === 0 && retro.actual_spend.tokens_out === 0
+                                                ? <b className="text-amber-500">missing (upstream #826)</b>
+                                                : <b className="text-zinc-700 dark:text-zinc-200">{retro.actual_spend.tokens_in} in / {retro.actual_spend.tokens_out} out</b>}
+                                        </div>
+                                        <div className="flex justify-between text-zinc-500">
+                                            <span>偏差</span>
+                                            {retro.variance_pct == null
+                                                ? <b className="text-amber-500">not computable (missing data)</b>
+                                                : <b className="text-zinc-700 dark:text-zinc-200">{retro.variance_pct > 0 ? "+" : ""}{retro.variance_pct.toFixed(1)}%</b>}
+                                        </div>
+                                        <div className="border-t border-zinc-200/80 pt-1 text-zinc-400 dark:border-zinc-800">生成于 {retro.generated_at}</div>
+                                    </div>
+                                )}
+                            </div>
                             {selected.quote && (
                                 <div className={`rounded-xl border p-3 ${selected.state === "approval" ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30" : "border-zinc-200/80 dark:border-zinc-800"}`}>
                                     <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">

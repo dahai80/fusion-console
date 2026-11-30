@@ -130,6 +130,10 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   (`outbound.transmit` — real send or draft-mode fallback, fail visible),
   `POST /api/pipeline/project/{id}/accept`
   (`outbound.accept`), `GET /api/pipeline/project/{id}/audit`,
+  `POST /api/pipeline/project/{id}/resume`
+  (`project.resume` — clears the budget-pause overlay, no auto re-dispatch),
+  `GET /api/pipeline/project/{id}/retro` (`retro.get` — quote-vs-actual retro,
+  read leg: -32000 no-retro → clean 404, transport down → offline envelope),
   `GET /api/pipeline/reports`, `GET /api/pipeline/report/{id}` (read leg
   offline-degradable, get leg fail visible).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
