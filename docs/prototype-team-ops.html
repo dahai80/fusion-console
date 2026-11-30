@@ -4,16 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Team Ops — prototype</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
-:root {
-    --bg: #09090b; --panel: #18181b; --panel2: #1f1f23; --line: #27272a;
-    --txt: #e4e4e7; --dim: #71717a; --dim2: #a1a1aa;
-    --acc: #6366f1; --acc-soft: rgba(99,102,241,.12);
-    --ok: #34d399; --ok-soft: rgba(52,211,153,.12);
-    --warn: #fbbf24; --warn-soft: rgba(251,191,36,.12);
-    --bad: #f87171; --bad-soft: rgba(248,113,113,.12);
-    --r: 12px;
-}
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--bg); color: var(--txt); font: 14px/1.5 -apple-system, "Segoe UI", sans-serif; padding: 24px; }
 .wrap { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
@@ -29,9 +21,10 @@ h2 { font-size: 17px; display: flex; align-items: center; gap: 8px; }
 .badge.off { background: var(--panel2); color: var(--dim); }
 .badge.acc { background: var(--acc-soft); color: var(--acc); }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
-select, input[type=text] { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 10px; font: inherit; outline: none; }
-input[type=text]:focus { border-color: var(--acc); }
-button { background: var(--acc); color: #fff; border: 0; border-radius: var(--r); padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+select, input[type=text] { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 10px; font: inherit; }
+input[type=text]:focus, input[type=text]:focus-visible,
+select:focus, select:focus-visible { border-color: var(--acc); outline: 2px solid var(--acc); outline-offset: 1px; }
+button { background: var(--acc); color: var(--on-accent); border: 0; border-radius: var(--r); padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 button.ghost { background: transparent; color: var(--dim2); border: 1px solid var(--line); }
 button.ghost:hover { color: var(--txt); border-color: var(--dim); }
 button.danger { background: transparent; color: var(--bad); border: 1px solid var(--line); }

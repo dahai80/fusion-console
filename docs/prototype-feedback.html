@@ -4,16 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feedback — prototype</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
-:root {
-    --bg: #09090b; --panel: #18181b; --panel2: #1f1f23; --line: #27272a;
-    --txt: #e4e4e7; --dim: #71717a; --dim2: #a1a1aa;
-    --acc: #6366f1; --acc-soft: rgba(99,102,241,.12);
-    --ok: #34d399; --ok-soft: rgba(52,211,153,.12);
-    --warn: #fbbf24; --warn-soft: rgba(251,191,36,.12);
-    --bad: #f87171; --bad-soft: rgba(248,113,113,.12);
-    --r: 12px;
-}
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--bg); color: var(--txt); font: 14px/1.5 -apple-system, "Segoe UI", sans-serif; padding: 24px; }
 .wrap { max-width: 1200px; margin: 0 auto; display: flex; gap: 20px; align-items: flex-start; }
@@ -51,9 +43,14 @@ h2 { font-size: 17px; display: flex; align-items: center; gap: 8px; }
 .field label .req { color: var(--bad); }
 .field input, .field textarea, .field select {
     background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
-    color: var(--txt); font: inherit; padding: 8px 10px; outline: none; width: 100%;
+    color: var(--txt); font: inherit; padding: 8px 10px; width: 100%;
 }
-.field input:focus, .field textarea:focus { border-color: var(--acc); }
+.field input:focus-visible, .field textarea:focus-visible,
+.field input:focus, .field textarea:focus {
+    border-color: var(--acc);
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+}
 .field textarea { min-height: 84px; resize: vertical; }
 .field .tip { font-size: 11px; color: var(--dim); }
 .env { background: var(--panel2); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; font-size: 12px; color: var(--dim2); display: flex; gap: 14px; flex-wrap: wrap; }
@@ -62,9 +59,9 @@ h2 { font-size: 17px; display: flex; align-items: center; gap: 8px; }
 .btn { display: inline-flex; align-items: center; gap: 7px; border-radius: 10px; border: 1px solid var(--line);
     background: var(--panel2); color: var(--txt); font: inherit; font-size: 13px; padding: 8px 14px; cursor: pointer; }
 .btn:hover { border-color: var(--dim); }
-.btn.acc { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+.btn.acc { background: var(--acc); border-color: var(--acc); color: var(--on-accent); font-weight: 600; }
 .btn.ghost { background: transparent; }
-.btn.ok { background: var(--ok); border-color: var(--ok); color: #08281c; font-weight: 600; }
+.btn.ok { background: var(--ok); border-color: var(--ok); color: var(--on-ok); font-weight: 600; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 /* brain draft modal */
