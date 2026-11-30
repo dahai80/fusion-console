@@ -356,6 +356,9 @@ export default function PipelinePage() {    const [config, setConfig] = useState
 
     const openTask = (id: string) => {
         setSelectedId(id);
+        // Quote price input belongs to the selected task only — never carry a
+        // typed price across a task switch (would attach to the wrong quote).
+        setQuoteInput("");
         setStageId(null);
         setSelectedLeadId(null);
         setLeadForm(false);
