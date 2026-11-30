@@ -15,6 +15,9 @@ import (
 )
 
 func TestCreateAgentConversationWorkdir(t *testing.T) {
+	// HOME is a temp dir; the tokeneconomizer background install (disabled
+	// for tests via TestMain) must never spawn CLIs that write config backups
+	// into it — those raced t.TempDir cleanup.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

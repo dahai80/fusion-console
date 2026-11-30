@@ -1,0 +1,481 @@
+// Bizplane client: per-call UDS JSON-RPC 2.0 proxy calls to the local
+// bizplane pipeline daemon (newline-delimited framing, no auth — the daemon
+// enforces none). Connection shape mirrors teamclient.go (Pattern A):
+// stateless dial-read-close per call. error.code is a JSON number on the
+// bizplane wire, so pipelineRPCError decodes it as int — unlike the
+// internal/harness sidecar whose rpcError.Code is a string taxonomy.
+package server
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dahai80/fusion-console/internal/config"
+)
+
+const (
+	bizplaneDialTimeout = 3 * time.Second
+	bizplaneCallTimeout = 10 * time.Second
+)
+
+// bizplaneClient issues per-call RPCs at the bizplane daemon. Calls are
+// serialized: the daemon handles one connection at a time, so concurrent
+// proxy handlers would only queue in its accept loop.
+type bizplaneClient struct {
+	mu  sync.Mutex
+	cfg *config.Config
+}
+
+// pipelineRPCError is a bizplane JSON-RPC error response. Code carries the
+// numeric error.code from the wire; method is filled by call() for the
+// Error() line.
+type pipelineRPCError struct {
+	Code    int
+	Message string
+	method  string
+}
+
+func (e *pipelineRPCError) Error() string {
+	return fmt.Sprintf("bizplane rpc %s: code %d: %s", e.method, e.Code, e.Message)
+}
+
+// bizplaneSocketPath resolves the daemon socket: FUSION_BIZPLANE_SOCKET env
+// first, then the config value, then the daemon's default layout.
+func bizplaneSocketPath(cfg *config.Config) string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_BIZPLANE_SOCKET")); p != "" {
+		return expandSocketPath(p)
+	}
+	if cfg != nil && strings.TrimSpace(cfg.Bizplane.SocketPath) != "" {
+		return expandSocketPath(cfg.Bizplane.SocketPath)
+	}
+	return expandSocketPath(config.DefaultBizplaneSocketPath)
+}
+
+// expandSocketPath resolves a leading ~ against the user's home directory.
+func expandSocketPath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, strings.TrimPrefix(p, "~"))
+		}
+	}
+	return p
+}
+
+// call performs one newline-delimited JSON-RPC 2.0 round trip. No _auth
+// injection: bizplane has no auth. result may be nil when the caller
+// ignores the payload; RPC-level failures return *pipelineRPCError.
+func (c *bizplaneClient) call(method string, params any, result any) error {
+	if c.cfg == nil || !c.cfg.Bizplane.Enabled {
+		return fmt.Errorf("bizplane integration is not enabled (add a \"bizplane\" section to config.json)")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	path := bizplaneSocketPath(c.cfg)
+	conn, err := net.DialTimeout("unix", path, bizplaneDialTimeout)
+	if err != nil {
+		return fmt.Errorf("dial %s: %w", path, err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(bizplaneCallTimeout))
+	if params == nil {
+		params = map[string]any{}
+	}
+	req, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": time.Now().UnixNano(), "method": method, "params": params,
+	})
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", method, err)
+	}
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		return fmt.Errorf("write %s: %w", method, err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("read %s: %w", method, err)
+	}
+	var resp struct {
+		ID     any             `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(line), &resp); err != nil {
+		return fmt.Errorf("decode %s: %w", method, err)
+	}
+	if resp.Error != nil {
+		return &pipelineRPCError{Code: resp.Error.Code, Message: resp.Error.Message, method: method}
+	}
+	if result != nil && len(resp.Result) > 0 {
+		if err := json.Unmarshal(resp.Result, result); err != nil {
+			return fmt.Errorf("decode %s result: %w", method, err)
+		}
+	}
+	return nil
+}
+
+// leadRow mirrors bizplane lead.list / lead.get rows (nullable columns
+// surface as empty strings).
+type leadRow struct {
+	ID          string `json:"id"`
+	Source      string `json:"source"`
+	ExternalRef string `json:"external_ref"`
+	Title       string `json:"title"`
+	Status      string `json:"status"`
+	RawHash     string `json:"raw_hash"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+// projectRow mirrors bizplane project.list / project.get rows.
+type projectRow struct {
+	ID         string `json:"id"`
+	LeadID     string `json:"lead_id"`
+	Code       string `json:"code"`
+	RepoURL    string `json:"repo_url"`
+	Status     string `json:"status"`
+	CreatedAt  string `json:"created_at"`
+	ArchivedAt string `json:"archived_at,omitempty"`
+}
+
+type leadCreateParams struct {
+	Source      string            `json:"source"`
+	ExternalRef string            `json:"external_ref,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Raw         string            `json:"raw,omitempty"`
+	Attachments map[string]string `json:"attachments,omitempty"`
+}
+
+type leadCreateResult struct {
+	ID      string `json:"id"`
+	Created bool   `json:"created"`
+	Status  string `json:"status"`
+}
+
+type projectCreateResult struct {
+	ID     string `json:"id"`
+	LeadID string `json:"lead_id"`
+	Code   string `json:"code"`
+	Status string `json:"status"`
+}
+
+type projectTransitionParams struct {
+	ProjectID string `json:"project_id"`
+	ToState   string `json:"to_state"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type projectTransitionResult struct {
+	ProjectID    string `json:"project_id"`
+	ToState      string `json:"to_state"`
+	CurrentStage string `json:"current_stage"`
+	Status       string `json:"status"`
+}
+
+type approvalRequestParams struct {
+	SubjectType string `json:"subject_type"`
+	SubjectHash string `json:"subject_hash,omitempty"`
+	Action      string `json:"action"`
+}
+
+type approvalRequestResult struct {
+	ID int64 `json:"id"`
+}
+
+type approvalDecideParams struct {
+	ID       int64  `json:"id"`
+	Decision string `json:"decision"`
+}
+
+type approvalDecideResult struct {
+	ID       int64  `json:"id"`
+	Decision string `json:"decision"`
+}
+
+type reviewSubmitParams struct {
+	ProjectID string `json:"project_id"`
+	Stage     string `json:"stage"`
+	Artifact  string `json:"artifact"`
+	Verdict   string `json:"verdict"`
+	Reviewer  string `json:"reviewer"`
+}
+
+type reviewSubmitResult struct {
+	ID                  string `json:"id"`
+	ProjectID           string `json:"project_id"`
+	ReviewerModelFamily string `json:"reviewer_model_family"`
+}
+
+type readinessItem struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Detail    string `json:"detail"`
+	CheckedAt string `json:"checked_at"`
+}
+
+type readinessStatusResult struct {
+	Open  bool            `json:"open"`
+	Items []readinessItem `json:"items"`
+}
+
+type auditEvent struct {
+	Seq      int64          `json:"seq"`
+	ID       string         `json:"id"`
+	Ts       string         `json:"ts"`
+	Type     string         `json:"type"`
+	Entity   string         `json:"entity"`
+	EntityID string         `json:"entity_id"`
+	Payload  map[string]any `json:"payload"`
+	PrevHash string         `json:"prev_hash"`
+}
+
+type auditQueryParams struct {
+	Entity   string `json:"entity,omitempty"`
+	EntityID string `json:"entity_id,omitempty"`
+	AfterSeq int64  `json:"after_seq,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
+}
+
+type auditQueryResult struct {
+	Events       []auditEvent `json:"events"`
+	Count        int          `json:"count"`
+	NextAfterSeq int64        `json:"next_after_seq"`
+}
+
+// M1 dispatch/outbound wire shapes. runRow mirrors bizplane run.list rows
+// (newest first on the wire); outbound.accept returns a free-form acceptance
+// record, so it passes through as a generic map.
+type runDispatchParams struct {
+	ProjectID string `json:"project_id"`
+	Stage     string `json:"stage"`
+}
+
+type runDispatchResult struct {
+	RunID  string `json:"run_id"`
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+type runListParams struct {
+	ProjectID string `json:"project_id,omitempty"`
+}
+
+type runRow struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	Stage       string `json:"stage"`
+	Role        string `json:"role"`
+	TaskID      string `json:"task_id"`
+	Status      string `json:"status"`
+	SubagentID  string `json:"subagent_id"`
+	Summary     string `json:"summary"`
+	ArtifactRef string `json:"artifact_ref"`
+	TokensSpent int64  `json:"tokens_spent"`
+	Error       string `json:"error"`
+	CreatedAt   string `json:"created_at"`
+	FinishedAt  string `json:"finished_at"`
+}
+
+type runListResult struct {
+	Runs  []runRow `json:"runs"`
+	Count int      `json:"count"`
+}
+
+type outboundSendParams struct {
+	ProjectID  string `json:"project_id"`
+	Channel    string `json:"channel"`
+	PayloadRef string `json:"payload_ref"`
+}
+
+type outboundSendResult struct {
+	DraftPath   string `json:"draft_path"`
+	PackageHash string `json:"package_hash"`
+	Sent        bool   `json:"sent"`
+}
+
+// M2 task 4: outbound.transmit result — sent=false with draft_mode=true is
+// the normal sidecar-unavailable fallback, never an error.
+type outboundTransmitResult struct {
+	DeliveryID string `json:"delivery_id"`
+	MessageID  string `json:"message_id"`
+	Sent       bool   `json:"sent"`
+	DraftMode  bool   `json:"draft_mode"`
+}
+
+// outboundListRow mirrors one bizplane outbound.list delivery row (newest
+// first on the wire). approved is the G5a binding against the CURRENT
+// on-disk delivery-package.md hash — the same binding transmit re-checks.
+type outboundListRow struct {
+	DeliveryID  string `json:"delivery_id"`
+	ProjectID   string `json:"project_id"`
+	PackageHash string `json:"package_hash"`
+	Channel     string `json:"channel"`
+	Accepted    bool   `json:"accepted"`
+	Sent        bool   `json:"sent"`
+	Approved    bool   `json:"approved"`
+}
+
+type outboundListResult struct {
+	Deliveries []outboundListRow `json:"deliveries"`
+	Count      int               `json:"count"`
+}
+
+// M2 task 10: weekly commercial report wire shapes. reportListRow mirrors
+// one bizplane report.list row (sent_at empty until the self-send actually
+// completed); reportGet returns the stored markdown back.
+type reportListRow struct {
+	ID          string `json:"id"`
+	GeneratedAt string `json:"generated_at"`
+	SentAt      string `json:"sent_at"`
+}
+
+type reportListResult struct {
+	Reports []reportListRow `json:"reports"`
+	Count   int             `json:"count"`
+}
+
+type reportGetResult struct {
+	ID          string `json:"id"`
+	GeneratedAt string `json:"generated_at"`
+	SentAt      string `json:"sent_at"`
+	Markdown    string `json:"markdown"`
+}
+
+func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
+	var res runDispatchResult
+	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) runList(projectID string) (runListResult, error) {
+	var res runListResult
+	err := c.call("run.list", runListParams{ProjectID: projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundSend(projectID, channel, payloadRef string) (outboundSendResult, error) {
+	var res outboundSendResult
+	err := c.call("outbound.send", outboundSendParams{
+		ProjectID: projectID, Channel: channel, PayloadRef: payloadRef,
+	}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundAccept(projectID string) (map[string]any, error) {
+	res := map[string]any{}
+	err := c.call("outbound.accept", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundTransmit(projectID string) (outboundTransmitResult, error) {
+	var res outboundTransmitResult
+	err := c.call("outbound.transmit", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) outboundList(projectID string) (outboundListResult, error) {
+	var res outboundListResult
+	err := c.call("outbound.list", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) reportList() (reportListResult, error) {
+	var res reportListResult
+	err := c.call("report.list", nil, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) reportGet(id string) (reportGetResult, error) {
+	var res reportGetResult
+	err := c.call("report.get", map[string]any{"id": id}, &res)
+	return res, err
+}
+
+// configGet returns the daemon's whole config (PascalCase keys — the
+// bizplane config struct has no json tags on the wire).
+func (c *bizplaneClient) configGet() (map[string]any, error) {
+	res := map[string]any{}
+	if err := c.call("config.get", nil, &res); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func (c *bizplaneClient) readinessStatus() (readinessStatusResult, error) {
+	var res readinessStatusResult
+	err := c.call("readiness.status", nil, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) leadList() ([]leadRow, error) {
+	var res []leadRow
+	err := c.call("lead.list", nil, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) projectList() ([]projectRow, error) {
+	var res []projectRow
+	err := c.call("project.list", nil, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) leadCreate(source, externalRef, title, raw string, attachments map[string]string) (leadCreateResult, error) {
+	var res leadCreateResult
+	err := c.call("lead.create", leadCreateParams{
+		Source: source, ExternalRef: externalRef, Title: title, Raw: raw, Attachments: attachments,
+	}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) projectCreate(leadID string) (projectCreateResult, error) {
+	var res projectCreateResult
+	err := c.call("project.create", map[string]any{"lead_id": leadID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) projectTransition(projectID, toState, reason string) (projectTransitionResult, error) {
+	var res projectTransitionResult
+	err := c.call("project.transition", projectTransitionParams{
+		ProjectID: projectID, ToState: toState, Reason: reason,
+	}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action string) (int64, error) {
+	var res approvalRequestResult
+	err := c.call("approval.request", approvalRequestParams{
+		SubjectType: subjectType, SubjectHash: subjectHash, Action: action,
+	}, &res)
+	return res.ID, err
+}
+
+func (c *bizplaneClient) approvalDecide(id int64, decision string) (approvalDecideResult, error) {
+	var res approvalDecideResult
+	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) reviewSubmit(projectID, stage, artifact, verdict, reviewer string) (reviewSubmitResult, error) {
+	var res reviewSubmitResult
+	err := c.call("review.submit", reviewSubmitParams{
+		ProjectID: projectID, Stage: stage, Artifact: artifact, Verdict: verdict, Reviewer: reviewer,
+	}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) auditQuery(entity, entityID string, afterSeq int64, limit int) (auditQueryResult, error) {
+	var res auditQueryResult
+	err := c.call("audit.query", auditQueryParams{
+		Entity: entity, EntityID: entityID, AfterSeq: afterSeq, Limit: limit,
+	}, &res)
+	return res, err
+}

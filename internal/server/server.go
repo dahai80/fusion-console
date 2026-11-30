@@ -46,6 +46,7 @@ type Server struct {
 	dispatchTok   string                   // loopback secret for MCP background-dispatch handoff
 	mcpMode       bool                     // true when serving the MCP stdio sidecar (ephemeral process)
 	team          teamDialer               // agent-studio team observer (poller + snapshot cache)
+	bizplane      *bizplaneClient          // bizplane pipeline daemon UDS proxy (Task 2 handlers consume it)
 	verMu         sync.Mutex               // guards verLast + verCache (CLI version fingerprint)
 	verLast       map[string]string        // agent name -> last-seen CLI version
 	verCache      map[string]verCacheEntry // command -> --version result (TTL)
@@ -85,6 +86,10 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 		autoDepth:     map[int64]int{},
 		brainSessions: map[int64]string{},
 		dispatchTok:   dispatchToken(cfgDir),
+	}
+	s.bizplane = &bizplaneClient{cfg: cfg}
+	if cfg.Bizplane.Enabled {
+		log.Printf("server: bizplane client enabled (socket=%s)", bizplaneSocketPath(cfg))
 	}
 	// Protocol-driven agent registry: one adapter per enabled agent settings
 	// entry, resolved by protocol family (legacy entries fall back to a
@@ -244,6 +249,20 @@ func (s *Server) routes() {
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 		m.Handle(method+" /shell/fusion-code/", codeProxyHandler)
 	}
+
+	// bizplane pipeline proxy (opt-in; see pipelinehandlers.go). All routes
+	// auth-gated, registered before the SPA fallback.
+	m.HandleFunc("GET /api/pipeline/state", s.auth.Require(s.handlePipelineState))
+	m.HandleFunc("POST /api/pipeline/lead", s.auth.Require(s.handlePipelineLeadSubmit))
+	m.HandleFunc("POST /api/pipeline/lead/{id}/op", s.auth.Require(s.handlePipelineLeadOp))
+	m.HandleFunc("POST /api/pipeline/task/{id}/gate", s.auth.Require(s.handlePipelineGate))
+	m.HandleFunc("POST /api/pipeline/task/{id}/run", s.auth.Require(s.handlePipelineTaskRun))
+	m.HandleFunc("POST /api/pipeline/project/{id}/outbound", s.auth.Require(s.handlePipelineProjectOutbound))
+	m.HandleFunc("POST /api/pipeline/project/{id}/transmit", s.auth.Require(s.handlePipelineProjectTransmit))
+	m.HandleFunc("POST /api/pipeline/project/{id}/accept", s.auth.Require(s.handlePipelineProjectAccept))
+	m.HandleFunc("GET /api/pipeline/project/{id}/audit", s.auth.Require(s.handlePipelineProjectAudit))
+	m.HandleFunc("GET /api/pipeline/reports", s.auth.Require(s.handlePipelineReports))
+	m.HandleFunc("GET /api/pipeline/report/{id}", s.auth.Require(s.handlePipelineReportGet))
 
 	m.HandleFunc("GET /", s.handleStatic)
 }

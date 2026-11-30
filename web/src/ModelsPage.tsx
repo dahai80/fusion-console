@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Check, Cpu, Download, Play, PlugZap, RefreshCw, Square } from "lucide-react";
 import { api, type ChatDefault, type ModelCatalogItem, type Provider } from "./api";
-import { Button, Input, Select } from "./components/ui";
+import { Button, ConfirmDialog, Input, Select, type ConfirmRequest } from "./components/ui";
 
 // Models page (design v2 §4/§Phase-0): the single registration surface for
 // model sources. Unified logic — every source is {type, base_url, key,
@@ -62,6 +62,7 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
   const [keyInput, setKeyInput] = useState("");
   const [keyStored, setKeyStored] = useState(false);
   const [msg, setMsg] = useState("");
+  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [job, setJob] = useState<{ phase: string; logs: string[]; error: string } | null>(null);
@@ -226,8 +227,17 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
     }
   };
 
-  const del = async (p: Provider) => {
-    if (!window.confirm(`Delete source "${p.name || p.id}"? Its stored API key is removed too.`)) return;
+  const del = (p: Provider) => {
+    setConfirmReq({
+      title: "Delete source",
+      body: `Delete source "${p.name || p.id}"? Its stored API key is removed too.`,
+      confirmLabel: "Delete",
+      danger: true,
+      onConfirm: () => { void delConfirmed(p); },
+    });
+  };
+
+  const delConfirmed = async (p: Provider) => {
     setErr("");
     try {
       await api.deleteProvider(p.id);
@@ -235,18 +245,28 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
       await refresh();
     } catch (ex) {
       const m = (ex as Error).message;
-      if (m.includes("referenced") && window.confirm(m + "\n\nDelete anyway (references keep pointing at nothing)?")) {
-        try {
-          await fetch(`/api/settings/providers/${encodeURIComponent(p.id)}?force=1`, {
-            method: "DELETE", credentials: "same-origin",
-          });
-          setMsg("deleted (forced)");
-          await refresh();
-        } catch (ex2) { setErr((ex2 as Error).message); }
+      if (m.includes("referenced")) {
+        setConfirmReq({
+          title: "Delete anyway?",
+          body: m + " References keep pointing at nothing.",
+          confirmLabel: "Delete (forced)",
+          danger: true,
+          onConfirm: () => { void delForced(p); },
+        });
       } else {
         setErr(m);
       }
     }
+  };
+
+  const delForced = async (p: Provider) => {
+    try {
+      await fetch(`/api/settings/providers/${encodeURIComponent(p.id)}?force=1`, {
+        method: "DELETE", credentials: "same-origin",
+      });
+      setMsg("deleted (forced)");
+      await refresh();
+    } catch (ex) { setErr((ex as Error).message); }
   };
 
   const setDefault = async (p: Provider) => {
@@ -512,6 +532,7 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
           {job.error && <p className="text-sm text-red-500">{job.error}</p>}
         </div>
       )}
+      <ConfirmDialog request={confirmReq} onCancel={() => setConfirmReq(null)} />
     </div>
   );
 }

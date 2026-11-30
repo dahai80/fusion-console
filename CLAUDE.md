@@ -106,6 +106,61 @@ Lifecycle:
   paused teams keep their state across daemon restarts. The console never
   garbage-collects teams.
 
+## Pipeline (bizplane integration)
+
+The Pipeline page is a thin proxy to the local bizplane control plane
+(business delivery pipeline daemon, M0 baseline + M1 delivery loop); the
+console stores no pipeline state.
+`internal/server/pipelineclient.go` dials the daemon's UDS socket
+(newline-delimited JSON-RPC 2.0, no auth; bizplane error codes are JSON
+NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
+harness `rpcError` string codes), and `pipelinehandlers.go` adapts RPC
+results into the PipelineConfig shape for `web/src/pipeline/`.
+
+- Opt-in via a `bizplane` section in `config.json`
+  (`{"enabled": true, "socket_path": "..."}`); absent section = disabled.
+  Socket resolution: `FUSION_BIZPLANE_SOCKET` env → `socket_path` →
+  default `~/.fusion/business/bizplane.sock`.
+- Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
+  `GET /api/pipeline/state`, `POST /api/pipeline/lead`,
+  `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
+  `POST /api/pipeline/task/{id}/run` (body `{stage}`, async `run.dispatch`),
+  `POST /api/pipeline/project/{id}/outbound` (body `{artifact}`,
+  `outbound.send`), `POST /api/pipeline/project/{id}/transmit`
+  (`outbound.transmit` — real send or draft-mode fallback, fail visible),
+  `POST /api/pipeline/project/{id}/accept`
+  (`outbound.accept`), `GET /api/pipeline/project/{id}/audit`,
+  `GET /api/pipeline/reports`, `GET /api/pipeline/report/{id}` (read leg
+  offline-degradable, get leg fail visible).
+- Route-id conventions follow the prefixes: `task/{id}/...` takes the
+  project **code** (resolved to the bizplane project id server-side);
+  `project/{id}/...` take the bizplane project id (emitted per task as
+  `project_id` in the state payload).
+- Degraded mode: daemon unreachable → `{"source":"offline"}` (HTTP 200) and
+  the frontend falls back to demo data with an offline badge; never show
+  demo data as API. Mutations (gate/run/outbound/accept) never degrade —
+  daemon RPC error → 502 with the daemon message, fail visible.
+- M1 state shape: snapshot includes
+  `runs: {<stage>: {status, tokens_spent, error, summary}}` (newest run per
+  stage, aggregated globally via `run.list` without project filter; since M2
+  the adapter attributes the newest run per (project, stage) onto each task's
+  `runs` map — first seen wins on the newest-first wire order). This
+  requires an M1-level daemon (`5d93915`+): `run.list` is mandatory in the
+  state aggregation, so an older daemon 502s the state route.
+- Daemon version pin: this console (`4515b08`+) requires an M2-final
+  bizplane daemon (`business` `2eb37ca`+): the state route hard-requires
+  the `outbound.list` enriched rows (per-row accepted/sent/approved) and
+  the weekly-reports additions — an older daemon 502s the state route.
+  Deploy console + bizplane daemon together.
+- Boundaries (M1): sources read-only until M2; outbound is draft-only
+  (`.eml` under the daemon data root) unless the daemon's `outbound.yaml`
+  enables `transmit` — the transmit button surfaces the daemon's
+  `{sent, draft_mode}` verdict either way; review
+  runs stay record-only; task docs remain declared-only from pipeline.yaml.
+- bizplane decodes params with `DisallowUnknownFields` — send only the
+  documented fields; `approval.decide` takes the int64 rowid from
+  `approval.request`'s result, never a string ref.
+
 ## Conventions
 
 
@@ -126,3 +181,9 @@ SQLite store. Real E2E (done at implementation, rerun on protocol changes):
 start server with temp `FUSION_CONSOLE_DIR`, login, stream chat through
 fusion-gateway glm-5, run a real `claude` agent task in a temp workdir,
 verify artifact + cost report, then clean up temp data.
+
+## Design System
+
+Read DESIGN.md before visual or UI work: it defines the fonts, colors, spacing, and
+aesthetic direction. Ask the user before departing from it. When reviewing or QA-ing
+UI, flag code that doesn't match DESIGN.md.

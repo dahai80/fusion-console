@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-    CheckCircle2, CircleDashed, Clock, Eye, FileText, FlaskConical, GitBranch,
-    Hourglass, Loader2, ListChecks, PauseCircle, Play, Rocket, UserRound, XCircle,
+    AlertTriangle, CheckCircle2, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical, FolderSync, GitBranch,
+    Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck, PauseCircle, Play,
+    Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
 } from "lucide-react";
-import { Card } from "../components/ui";
+import { Card, ConfirmDialog, type ConfirmRequest } from "../components/ui";
+import { api } from "../api";
 import {
-    loadPipelineConfig, type DocState, type PipelineConfig, type PipelineTask, type PipelineTaskState,
-    type SetupItem,
+    leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
+    type LeadSource, type PipelineConfig, type PipelineReport, type PipelineSource, type PipelineTask,
+    type PipelineTaskState, type SetupItem, type SourceConfig, type SourceKind,
 } from "./config";
 
 const stateMeta: Record<PipelineTaskState, { label: string; icon: typeof Clock; cls: string }> = {
@@ -24,15 +27,144 @@ const docMeta: Record<DocState, { icon: typeof Clock; cls: string; label: string
     reject: { icon: XCircle, cls: "text-red-500", label: "打回" },
 };
 
-export default function PipelinePage() {
-    const [config, setConfig] = useState<PipelineConfig | null>(null);
-    const [source, setSource] = useState<"file" | "demo">("demo");
+// Display-only stage labels: bizplane M0 sends name = stage ID; the demo
+// config carries real names, so a non-ID name always wins over the map.
+const stageNameLabels: Record<string, string> = {
+    S0: "需求筛选",
+    S1: "评估报价",
+    S2: "立项PRD",
+    S3: "开发",
+    S4: "验收",
+    S5: "交付归档",
+};
+
+const stageLabelOf = (id: string, name?: string): string =>
+    name && name !== id ? name : stageNameLabels[id] ?? id;
+
+type SourceManagerProps = {
+    sources: SourceConfig[];
+    onChange: (next: SourceConfig[], note: string) => void;
+};
+
+function SourceManagerPanel({ sources, onChange }: SourceManagerProps) {
+    const [open, setOpen] = useState(false);
+    const [kind, setKind] = useState<SourceKind>("email");
+    const [account, setAccount] = useState("");
+    const [secret, setSecret] = useState("");
+    const [path, setPath] = useState("");
+    const icons: Record<SourceKind, typeof Mail> = { chat: MessageSquare, upload: Upload, email: Mail, folder: FolderSync };
+    const valid = kind === "email"
+        ? account.trim() !== "" && secret.trim() !== ""
+        : kind === "folder" ? path.trim() !== "" : true;
+
+    const submit = () => {
+        if (!valid) return;
+        onChange(sources, `需求源为只读 — M2 开放运行时注册（需 adapter 探针），${sourceKindMeta[kind].label} 暂不可添加`);
+        setAccount(""); setSecret(""); setPath(""); setOpen(false);
+    };
+
+    const remove = (src: SourceConfig) => {
+        onChange(sources, `需求源为只读 — M2 开放运行时注销（需 adapter 探针），${src.name} 暂不可移除`);
+    };
+
+    return (
+        <div>
+            <div className="flex items-center justify-between">
+                <div className="text-xs font-medium text-zinc-500">需求源（{sources.length}）</div>
+                <button type="button" onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 text-xs font-medium text-indigo-500 hover:text-indigo-400">
+                    <Plus size={12} />{open ? "收起" : "添加需求源"}
+                </button>
+            </div>
+            <div className="mt-1.5 space-y-1.5">
+                {sources.length === 0 && <div className="text-xs text-zinc-400">无 — 至少配置一个源，P1 才能就绪</div>}
+                {sources.map((src) => {
+                    const Icon = icons[src.kind];
+                    return (
+                        <div key={src.id} className="flex items-start gap-2 rounded-xl border border-zinc-200/80 px-2.5 py-2 dark:border-zinc-800">
+                            <Icon size={14} className="mt-0.5 text-zinc-400" />
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{src.name}</span>
+                                    <span className={`rounded-lg px-1.5 py-0.5 text-xs ${sourceKindMeta[src.kind].cls}`}>{sourceKindMeta[src.kind].label}</span>
+                                </div>
+                                <div className="mt-0.5 text-xs text-zinc-500">{src.detail}</div>
+                            </div>
+                            <button type="button" onClick={() => remove(src)} title="移除需求源" className="text-zinc-300 hover:text-red-500 dark:text-zinc-600">
+                                <Trash2 size={13} />
+                            </button>
+                        </div>
+                    );
+                })}
+            </div>
+            {open && (
+                <div className="mt-2 space-y-2 rounded-xl border border-indigo-200/60 bg-indigo-50/40 px-3 py-2.5 dark:border-indigo-900 dark:bg-indigo-950/30">
+                    <div className="flex flex-wrap gap-1.5">
+                        {(Object.keys(sourceKindMeta) as SourceKind[]).map((k) => (
+                            <button key={k} type="button" onClick={() => setKind(k)}
+                                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${kind === k ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
+                                {sourceKindMeta[k].label}
+                            </button>
+                        ))}
+                    </div>
+                    {kind === "email" && (
+                        <>
+                            <div className="grid grid-cols-2 gap-2">
+                                <input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="邮箱用户名（地址）"
+                                    className="rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
+                                <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="密码 / 授权码"
+                                    className="rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
+                            </div>
+                            <div className="text-xs text-zinc-500">凭证只写 keychain，不落配置文件；每个账号一个独立需求源，可重复添加多个。</div>
+                        </>
+                    )}
+                    {kind === "folder" && (
+                        <>
+                            <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="文件夹路径，如 ~/leads/inbox/"
+                                className="w-full rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
+                            <div className="text-xs text-zinc-500">异步同步：目录里新文件定时扫描入队，content-hash 去重。</div>
+                        </>
+                    )}
+                    {kind === "chat" && <div className="text-xs text-zinc-500">聊天对话框直接录入需求，无需额外凭证；开启即用。</div>}
+                    {kind === "upload" && <div className="text-xs text-zinc-500">控制台上传需求文档 / 附件，content-hash 去重；开启即用。</div>}
+                    <div className="flex gap-2">
+                        <button type="button" onClick={submit} disabled={!valid}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-medium ${valid ? "bg-indigo-600 text-white hover:bg-indigo-500" : "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
+                            添加
+                        </button>
+                        <button type="button" onClick={() => setOpen(false)}
+                            className="rounded-lg border border-zinc-200/80 px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">取消</button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default function PipelinePage() {    const [config, setConfig] = useState<PipelineConfig | null>(null);
+    const [source, setSource] = useState<PipelineSource>("offline");
     const [mode, setMode] = useState<"prepare" | "run">("prepare");
     const [setupId, setSetupId] = useState<string | null>(null);
+    const [col2Tab, setCol2Tab] = useState<"queue" | "tasks" | "reports">("queue");
+    // M2 task 10: weekly report ledger + the opened report's markdown.
+    const [reports, setReports] = useState<PipelineReport[]>([]);
+    // Reports fetch health: "offline" = bizplane integration disabled
+    // (offline envelope), "error" = daemon RPC failed (502). Both render a
+    // distinct degraded note on the reports tab — a 502 must never look like
+    // an empty ledger.
+    const [reportsState, setReportsState] = useState<"ok" | "offline" | "error">("ok");
+    const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
+    const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
+    const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+    const [leadForm, setLeadForm] = useState(false);
+    const [leadTitle, setLeadTitle] = useState("");
+    const [leadSource, setLeadSource] = useState<LeadSource>("manual");
+    const [leadBody, setLeadBody] = useState("");
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [stageId, setStageId] = useState<string | null>(null);
     const [quoteInput, setQuoteInput] = useState("");
     const [notice, setNotice] = useState<string | null>(null);
+    const [busy, setBusy] = useState<string | null>(null);
+    const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
 
     useEffect(() => {
         void loadPipelineConfig().then(({ config: cfg, source: src }) => {
@@ -40,7 +172,41 @@ export default function PipelinePage() {
             setSource(src);
             setSelectedId(cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null);
         });
+        refreshReports();
     }, []);
+
+    // M2 task 10: refresh the report ledger (sent_at flips once the daemon's
+    // self-send completes). Degraded legs are tracked and rendered: the
+    // offline envelope (integration disabled) and a failed fetch (daemon RPC
+    // error / transport down) each show their own degraded note — never an
+    // indistinguishable "no reports" empty state.
+    const refreshReports = () => {
+        api.pipelineReports()
+            .then((res) => {
+                if (res.reports == null) {
+                    setReportsState("offline");
+                    setReports([]);
+                    return;
+                }
+                setReportsState("ok");
+                setReports(res.reports);
+            })
+            .catch(() => {
+                setReportsState("error");
+                setReports([]);
+            });
+    };
+
+    const refresh = () => {
+        void loadPipelineConfig().then(({ config: cfg, source: src }) => {
+            setConfig(cfg);
+            setSource(src);
+            setSelectedId((cur) => (cur && cfg.tasks.some((t) => t.id === cur)
+                ? cur
+                : cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null));
+        });
+        refreshReports();
+    };
 
     const stageMap = useMemo(() => new Map((config?.stages ?? []).map((s) => [s.id, s])), [config]);
     const openGates = useMemo(
@@ -50,41 +216,206 @@ export default function PipelinePage() {
     const selected = config?.tasks.find((t) => t.id === selectedId) ?? null;
     const selectedStage = config?.stages.find((s) => s.id === stageId) ?? null;
     const selectedSetup = config?.setup.find((p) => p.id === setupId) ?? null;
+    const selectedLead = config?.leads?.find((l) => l.id === selectedLeadId) ?? null;
     const setupDone = (config?.setup ?? []).filter((p) => p.status === "done").length;
+    const probeFails = (config?.setup ?? []).filter((p) => p.probe?.status === "fail").length;
+    const intakeOpen = setupDone === (config?.setup ?? []).length && probeFails === 0;
+    const queueLeads = config?.leads ?? [];
     if (!config) {
         return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 pipeline 配置…</div>;
     }
 
     const act = (task: PipelineTask, action: "approve" | "reject" | "reprice") => {
-        setNotice(`[原型] ${task.id} ${action} — 后端接线前为本地 mock`);
-        if (action === "approve") {
-            task.state = "done";
-            if (task.docs) task.docs["quote-ai-XXXX.md"] = "pass";
-        } else if (action === "reject") {
-            task.state = "gated";
-            task.detail = "报价被打回，回退上一阶段";
-        } else if (action === "reprice" && quoteInput) {
-            if (task.quote) task.quote.amount = quoteInput;
+        if (action === "reprice") {
+            setNotice(`${task.id} 改价未开放 — bizplane M0 无报价修改接口，请打回后重新报价`);
+            return;
         }
-        setConfig({ ...config, tasks: [...config.tasks] });
+        setNotice(`${task.id} 闸门${action === "approve" ? "批准" : "打回"}处理中…`);
+        api.pipelineGate(task.id, { action })
+            .then((res) => {
+                setNotice(`${task.id} 闸门${action === "approve" ? "批准" : "打回"}成功 · ${res.notice}`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 闸门操作失败：${err instanceof Error ? err.message : String(err)}`);
+            });
+    };
+
+    const failMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+    // M1: dispatch one agent run on the task's current stage (run.dispatch is
+    // async — the notice reports the queued run, completion shows up on refresh).
+    const dispatchRun = (task: PipelineTask) => {
+        setConfirmReq({
+            title: "确认派工",
+            body: `${task.id} 在 ${task.stageId} 阶段启动一次 agent 运行？`,
+            confirmLabel: "派工",
+            onConfirm: () => dispatchRunConfirmed(task),
+        });
+    };
+
+    const dispatchRunConfirmed = (task: PipelineTask) => {
+        setBusy(`run:${task.id}`);
+        setNotice(`${task.id} 派工中…`);
+        api.pipelineRun(task.id, task.stageId)
+            .then((res) => {
+                setNotice(`${task.id} 已派工 · run ${res.run_id}（${res.status}）— 完成状态随刷新更新`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 派工失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
+    // M1: outbound draft (outbound.send — the daemon only writes an .eml
+    // draft, nothing is sent) and customer acceptance (outbound.accept).
+    const outboundDraft = (task: PipelineTask) => {
+        setBusy(`out:${task.id}`);
+        setNotice(`${task.id} 出库草稿生成中…`);
+        api.pipelineOutbound(task.project_id ?? task.id, "delivery-package.md")
+            .then((res) => {
+                setNotice(`${task.id} 出库草稿已生成：${res.draft_path}（未发送 · sha256 ${res.package_hash.slice(0, 12)}…）`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 出库草稿失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
+    // M2: outbound.transmit — real send for the latest pending delivery.
+    // sent=false + draft_mode=true is the normal sidecar-unavailable fallback
+    // (nothing sent, no receipt): the notice must say so instead of failing.
+    const transmitDelivery = (task: PipelineTask) => {
+        setConfirmReq({
+            title: "确认外发",
+            body: `${task.id} 的交付包将经 sidecar 真实发送？`,
+            confirmLabel: "外发",
+            danger: true,
+            onConfirm: () => transmitDeliveryConfirmed(task),
+        });
+    };
+
+    const transmitDeliveryConfirmed = (task: PipelineTask) => {
+        setBusy(`tx:${task.id}`);
+        setNotice(`${task.id} 外发中…`);
+        api.pipelineTransmit(task.project_id ?? task.id)
+            .then((res) => {
+                setNotice(res.sent
+                    ? `${task.id} 已外发 · delivery ${res.delivery_id}${res.message_id ? ` · ${res.message_id}` : ""}`
+                    : `${task.id} 外发通道不可用，保持草稿模式（未发送 · delivery ${res.delivery_id}）`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 外发失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
+    };
+
+    const acceptDelivery = (task: PipelineTask) => {
+        setConfirmReq({
+            title: "确认验收",
+            body: `记录 ${task.id} 的客户收货确认？该操作不可撤销。`,
+            confirmLabel: "验收",
+            danger: true,
+            onConfirm: () => acceptDeliveryConfirmed(task),
+        });
+    };
+
+    const acceptDeliveryConfirmed = (task: PipelineTask) => {
+        setBusy(`acc:${task.id}`);
+        setNotice(`${task.id} 验收确认中…`);
+        api.pipelineAccept(task.project_id ?? task.id)
+            .then((res) => {
+                setNotice(`${task.id} 验收已记录 · ${res.delivery_id ?? "delivery"}${res.accepted_at ? ` · ${res.accepted_at}` : ""}`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${task.id} 验收失败：${failMsg(err)}`);
+            })
+            .finally(() => setBusy(null));
     };
 
     const openTask = (id: string) => {
         setSelectedId(id);
         setStageId(null);
+        setSelectedLeadId(null);
+        setLeadForm(false);
+        setSelectedReportId(null);
     };
 
     const openSetup = (id: string) => {
         setSetupId(id);
         setStageId(null);
         setSelectedId(null);
+        setSelectedLeadId(null);
+        setLeadForm(false);
+        setSelectedReportId(null);
+    };
+
+    const openLead = (id: string) => {
+        setSelectedLeadId(id);
+        setLeadForm(false);
+        setStageId(null);
+        setSelectedId(null);
+        setSelectedReportId(null);
+    };
+
+    // M2 task 10: open one report — fetch its stored markdown (fail visible
+    // in the notice; report.get is never silently degraded to empty content).
+    const openReport = (id: string) => {
+        setSelectedReportId(id);
+        setReportMarkdown(null);
+        setStageId(null);
+        setSelectedId(null);
+        setSelectedLeadId(null);
+        setLeadForm(false);
+        setSetupId(null);
+        setNotice(`${id} 报告加载中…`);
+        api.pipelineReport(id)
+            .then((res) => {
+                setReportMarkdown(res.markdown);
+                setNotice(null);
+            })
+            .catch((err: unknown) => {
+                setNotice(`${id} 报告读取失败：${failMsg(err)}`);
+                setSelectedReportId(null);
+            });
+    };
+
+    const submitLead = () => {
+        if (!leadTitle.trim()) return;
+        setNotice("需求提交中…");
+        api.pipelineLeadSubmit({ source: leadSource, title: leadTitle.trim(), raw: leadBody.trim() || undefined })
+            .then((res) => {
+                setNotice(`${res.id} 已入队（source=${leadSource}）— bizplane lead.create 幂等键 (source, external_ref)`);
+                setLeadTitle(""); setLeadBody(""); setLeadForm(false);
+                setCol2Tab("queue");
+                setSelectedLeadId(res.id);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`需求提交失败：${err instanceof Error ? err.message : String(err)}`);
+            });
+    };
+
+    const advanceLead = (leadId: string, action: "screen" | "reject") => {
+        const op = action === "screen" ? "project" : action;
+        setNotice(`${leadId} ${action === "screen" ? "立项处理中…" : "筛掉处理中…"}`);
+        api.pipelineLeadOp(leadId, op)
+            .then((res) => {
+                setNotice(`${leadId} 已立项 · ${res.code}`);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(`${leadId} 操作失败：${err instanceof Error ? err.message : String(err)}`);
+            });
     };
 
     const toggleSetup = (item: SetupItem) => {
-        if (!config) return;
-        item.status = item.status === "done" ? "pending" : "done";
-        setNotice(`[原型] ${item.id} ${item.name} 标记为 ${item.status === "done" ? "已就绪" : "未就绪"} — 后端接线前为本地 mock`);
-        setConfig({ ...config, setup: [...config.setup] });
+        setNotice(`${item.id} ${item.name} — 就绪状态与探针由 bizplane 服务端计算，已重新拉取最新状态`);
+        refresh();
     };
 
     return (
@@ -92,15 +423,15 @@ export default function PipelinePage() {
             <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline · {config.name}</h1>
                 <span className="rounded-full border border-zinc-200/80 bg-white px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-                    原型 · 配置驱动 · {source === "file" ? "pipeline.config.json" : "内置 demo 配置"}
+                    {source === "api" ? "API · bizplane 控制面" : "离线 · 内置 demo 配置"}
                 </span>
                 <div className="flex overflow-hidden rounded-xl border border-zinc-200/80 text-xs dark:border-zinc-800">
-                    <button type="button" onClick={() => { setMode("prepare"); setStageId(null); }}
+                    <button type="button" onClick={() => { setMode("prepare"); setStageId(null); setLeadForm(false); setSelectedLeadId(null); setSelectedReportId(null); setCol2Tab("queue"); }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 transition ${mode === "prepare" ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
                         <ListChecks size={13} />准备工作
                         <span className={mode === "prepare" ? "text-indigo-200" : "text-zinc-400"}>{setupDone}/{config.setup.length}</span>
                     </button>
-                    <button type="button" onClick={() => { setMode("run"); setSetupId(null); }}
+                    <button type="button" onClick={() => { setMode("run"); setSetupId(null); setLeadForm(false); }}
                         className={`flex items-center gap-1.5 border-l border-zinc-200/80 px-3 py-1.5 transition dark:border-zinc-800 ${mode === "run" ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
                         <Rocket size={13} />运行中
                     </button>
@@ -108,6 +439,11 @@ export default function PipelinePage() {
                 {mode === "prepare" && setupDone < config.setup.length && (
                     <span className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                         准备未完成：需求源 / 脚手架 / 团队 / 外发通道就绪后，需求才会流入流水线
+                    </span>
+                )}
+                {probeFails > 0 && (
+                    <span className="rounded-xl border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+                        探针失败 {probeFails} 项 — intake fail-closed（fail-closed 闸门关闭）
                     </span>
                 )}
                 <span className="ml-auto text-xs text-zinc-500">闸门 open: <b className="text-amber-500">{openGates}</b></span>
@@ -123,7 +459,8 @@ export default function PipelinePage() {
                             <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">准备流程 · 先于一切需求</div>
                             <ol className="space-y-1.5">
                                 {config.setup.map((p, i) => {
-                                    const Done = p.status === "done" ? CheckCircle2 : CircleDashed;
+                                    const ProbeIcon = p.probe?.status === "fail" ? XCircle : p.probe?.status === "ok" || p.status === "done" ? CheckCircle2 : CircleDashed;
+                                    const probeCls = p.probe?.status === "fail" ? "text-red-500" : p.probe?.status === "ok" || p.status === "done" ? "text-emerald-500" : "text-zinc-300 dark:text-zinc-600";
                                     return (
                                         <li key={p.id}>
                                             <button type="button" onClick={() => openSetup(p.id)}
@@ -133,7 +470,7 @@ export default function PipelinePage() {
                                                 <div className="flex items-center gap-2">
                                                     <span className="w-7 text-xs font-mono text-zinc-400">{p.id}</span>
                                                     <span className="flex-1 text-zinc-800 dark:text-zinc-200">{p.name}</span>
-                                                    <Done size={14} className={p.status === "done" ? "text-emerald-500" : "text-zinc-300 dark:text-zinc-600"} />
+                                                    <ProbeIcon size={14} className={probeCls} />
                                                 </div>
                                             </button>
                                             {i < config.setup.length - 1 && <div className="ml-3.5 h-1 w-px bg-zinc-200 dark:bg-zinc-800" />}
@@ -149,7 +486,9 @@ export default function PipelinePage() {
                         <>
                             <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">阶段流水线</div>
                     <ol className="space-y-1.5">
-                        {config.stages.map((s, i) => (
+                        {config.stages.map((s, i) => {
+                            const run = config.runs?.[s.id];
+                            return (
                             <li key={s.id}>
                                 <button type="button" onClick={() => setStageId(s.id)}
                                     className={`w-full rounded-xl px-2.5 py-2 text-left text-sm transition ${stageId === s.id
@@ -157,7 +496,7 @@ export default function PipelinePage() {
                                         : selected?.stageId === s.id ? "bg-indigo-50 dark:bg-indigo-950/40" : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60"}`}>
                                     <div className="flex items-center gap-2">
                                         <span className="w-7 text-xs font-mono text-zinc-400">{s.id}</span>
-                                        <span className="flex-1 text-zinc-800 dark:text-zinc-200">{s.name}</span>
+                                        <span className="flex-1 text-zinc-800 dark:text-zinc-200">{stageLabelOf(s.id, s.name)}</span>
                                         <span className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"><UserRound size={11} />{s.role}</span>
                                     </div>
                                 </button>
@@ -167,9 +506,17 @@ export default function PipelinePage() {
                                         闸门 {s.gate.artifact}{s.gate.human ? " · 人工确认" : ""}
                                     </div>
                                 )}
+                                {run && (
+                                    <div className="ml-9 mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                                        <span className={run.status === "ok" ? "text-emerald-500" : run.status === "running" ? "text-indigo-500" : "text-amber-500"}>{run.status}</span>
+                                        <span className="text-zinc-400">{run.tokens_spent} tok</span>
+                                        {run.error && <span className="text-red-500">{run.error}</span>}
+                                    </div>
+                                )}
                                 {i < config.stages.length - 1 && <div className="ml-3.5 h-1 w-px bg-zinc-200 dark:bg-zinc-800" />}
                             </li>
-                        ))}
+                            );
+                        })}
                     </ol>
                         </>
                     )}
@@ -179,34 +526,102 @@ export default function PipelinePage() {
                 <Card className="min-h-0 overflow-y-auto p-3">
                     {mode === "prepare" ? (
                         <>
-                            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">需求入口 · 尚未开通</div>
-                            <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-6 text-center text-xs leading-relaxed text-zinc-500 dark:border-zinc-700">
-                                <ListChecks size={20} className="mx-auto mb-2 text-zinc-300 dark:text-zinc-600" />
-                                需求不会凭空出现：先在左侧逐项完成准备（源配置 → 脚手架 → 团队绑定 → 外发通道），<br />这里才会出现统一需求队列（带 source 标记）。
+                            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">需求入口 · 探针门控</div>
+                            <div className={`rounded-xl border px-3 py-3 ${intakeOpen ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/30" : "border-dashed border-zinc-300 dark:border-zinc-700"}`}>
+                                <div className="flex items-center gap-2">
+                                    <Inbox size={16} className={intakeOpen ? "text-emerald-500" : "text-zinc-400"} />
+                                    <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{intakeOpen ? "统一需求队列已开通" : "需求入口未开通"}</span>
+                                    <button type="button" onClick={() => { setLeadForm(true); setSetupId(null); setSelectedLeadId(null); }}
+                                        disabled={!intakeOpen}
+                                        className={`rounded-lg px-2.5 py-1 text-xs font-medium ${intakeOpen ? "bg-indigo-600 text-white hover:bg-indigo-500" : "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
+                                        <Plus size={12} className="mr-1 inline" />录入需求
+                                    </button>
+                                </div>
+                                <div className="mt-1 text-xs leading-relaxed text-zinc-500">
+                                    {intakeOpen
+                                        ? "手动录入 / 客户上传即刻入队；邮箱与平台源由 adapter 轮询写入。"
+                                        : "P1-P4 全部就绪且探针通过后开通；开通前手动/上传也被拒收（fail-closed）。"}
+                                </div>
                             </div>
                             <div className="mt-3 space-y-2">
-                                {config.setup.map((p) => (
-                                    <button key={p.id} type="button" onClick={() => openSetup(p.id)}
-                                        className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${setupId === p.id
-                                            ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
-                                            : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
-                                        <div className="flex items-center gap-2">
-                                            {p.status === "done"
-                                                ? <CheckCircle2 size={15} className="text-emerald-500" />
-                                                : <CircleDashed size={15} className="text-zinc-300 dark:text-zinc-600" />}
-                                            <span className="font-mono text-xs text-zinc-400">{p.id}</span>
-                                            <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{p.name}</span>
-                                            <span className={`rounded-lg px-1.5 py-0.5 text-xs ${p.status === "done" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"}`}>{p.status === "done" ? "就绪" : "未配置"}</span>
-                                        </div>
-                                        {p.desc && <div className="mt-1 line-clamp-2 pl-[23px] text-xs text-zinc-500">{p.desc}</div>}
-                                    </button>
-                                ))}
+                                {config.setup.map((p) => {
+                                    const probeLabel = p.probe?.status === "fail" ? "探针失败" : p.probe?.status === "ok" ? "探针通过" : p.status === "done" ? "就绪" : "未配置";
+                                    const probeBadgeCls = p.probe?.status === "fail"
+                                        ? "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                                        : p.probe?.status === "ok" || p.status === "done"
+                                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                                            : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400";
+                                    return (
+                                        <button key={p.id} type="button" onClick={() => openSetup(p.id)}
+                                            className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${setupId === p.id
+                                                ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
+                                                : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
+                                            <div className="flex items-center gap-2">
+                                                {p.probe?.status === "fail"
+                                                    ? <XCircle size={15} className="text-red-500" />
+                                                    : p.probe?.status === "ok" || p.status === "done"
+                                                        ? <CheckCircle2 size={15} className="text-emerald-500" />
+                                                        : <CircleDashed size={15} className="text-zinc-300 dark:text-zinc-600" />}
+                                                <span className="font-mono text-xs text-zinc-400">{p.id}</span>
+                                                <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{p.name}</span>
+                                                <span className={`rounded-lg px-1.5 py-0.5 text-xs ${probeBadgeCls}`}>{probeLabel}</span>
+                                            </div>
+                                            {p.desc && <div className="mt-1 line-clamp-2 pl-6 text-xs text-zinc-500">{p.desc}</div>}
+                                            {p.probe && (
+                                                <div className={`mt-1 pl-6 text-xs ${p.probe.status === "fail" ? "text-red-500" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                                    探针 {p.probe.at} · {p.probe.detail}
+                                                </div>
+                                            )}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </>
                     ) : (
                         <>
-                            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">任务列表</div>
-                    <ul className="space-y-2">
+                            <div className="mb-2 flex items-center gap-1">
+                                <button type="button" onClick={() => setCol2Tab("queue")}
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "queue" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+                                    需求队列 {queueLeads.length > 0 && <span className={col2Tab === "queue" ? "text-indigo-200" : "text-zinc-400"}>{queueLeads.length}</span>}
+                                </button>
+                                <button type="button" onClick={() => setCol2Tab("tasks")}
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "tasks" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+                                    项目任务 {config.tasks.length > 0 && <span className={col2Tab === "tasks" ? "text-indigo-200" : "text-zinc-400"}>{config.tasks.length}</span>}
+                                </button>
+                                <button type="button" onClick={() => { setCol2Tab("reports"); refreshReports(); }}
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "reports" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+                                    周报 {reports.length > 0 && <span className={col2Tab === "reports" ? "text-indigo-200" : "text-zinc-400"}>{reports.length}</span>}
+                                </button>
+                            </div>
+                            {col2Tab === "queue" && (
+                                <ul className="space-y-2">
+                                    {queueLeads.map((l) => {
+                                        const sm = leadSourceMeta[l.source];
+                                        return (
+                                            <li key={l.id}>
+                                                <button type="button" onClick={() => openLead(l.id)}
+                                                    className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${l.id === selectedLeadId
+                                                        ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
+                                                        : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
+                                                    <div className="flex items-center gap-2">
+                                                        <Inbox size={15} className="text-zinc-400" />
+                                                        <span className="font-mono text-xs text-zinc-400">{l.id}</span>
+                                                        <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{l.title}</span>
+                                                        <span className={`rounded-lg px-1.5 py-0.5 text-xs ${sm.cls}`}>{sm.label}</span>
+                                                    </div>
+                                                    <div className="mt-1 flex items-center gap-2 pl-6 text-xs text-zinc-500">
+                                                        <span>{leadStateMeta[l.state].label}</span>
+                                                        <span>· {l.receivedAt}</span>
+                                                        {l.dedup === "duplicate" && <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">去重合并</span>}
+                                                    </div>
+                                                    {l.note && <div className="mt-0.5 pl-6 text-xs text-zinc-400">{l.note}</div>}
+                                                </button>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                            {col2Tab === "tasks" && <ul className="space-y-2">
                         {config.tasks.map((t) => {
                             const meta = stateMeta[t.state];
                             const Icon = meta.icon;
@@ -223,18 +638,55 @@ export default function PipelinePage() {
                                             <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{t.title}</span>
                                             <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">[{st?.id ?? t.stageId}]</span>
                                         </div>
-                                        <div className="mt-1 flex items-center gap-2 pl-[23px] text-xs text-zinc-500">
+                                        <div className="mt-1 flex items-center gap-2 pl-6 text-xs text-zinc-500">
                                             <span>{meta.label}</span>
                                             <span>· {t.worker}</span>
                                             {t.elapsed && <span>· {t.elapsed}</span>}
                                             {t.state === "approval" && <span className="ml-auto rounded-lg bg-amber-100 px-1.5 py-0.5 font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">⏸ APPROVAL</span>}
                                         </div>
-                                        {t.detail && <div className="mt-0.5 pl-[23px] text-xs text-zinc-400">{t.detail}</div>}
+                                        {t.detail && <div className="mt-0.5 pl-6 text-xs text-zinc-400">{t.detail}</div>}
                                     </button>
                                 </li>
                             );
                         })}
-                    </ul>
+                    </ul>}
+                            {col2Tab === "reports" && (
+                                <ul className="space-y-2">
+                                    {reportsState !== "ok" && reports.length === 0 && (
+                                        <li className={`flex items-start gap-2 rounded-xl border px-3 py-3 text-xs ${reportsState === "offline"
+                                            ? "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+                                            : "border-red-300 bg-red-50 font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"}`}>
+                                            {reportsState === "offline"
+                                                ? <><WifiOff size={13} className="mt-0.5 shrink-0" /><span>周报离线 — bizplane 集成未启用（离线 demo 配置），无真实周报数据。</span></>
+                                                : <><AlertTriangle size={13} className="mt-0.5 shrink-0" /><span>周报读取失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span></>}
+                                        </li>
+                                    )}
+                                    {reportsState === "ok" && reports.length === 0 && (
+                                        <li className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
+                                            暂无周报 — bizplane 按 outbound.yaml 的 report.interval（默认每周）自动构建；构建被红线拒绝或 sidecar 不可用时会显著记日志。
+                                        </li>
+                                    )}
+                                    {reports.map((rp) => (
+                                        <li key={rp.id}>
+                                            <button type="button" onClick={() => openReport(rp.id)}
+                                                className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${rp.id === selectedReportId
+                                                    ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
+                                                    : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
+                                                <div className="flex items-center gap-2">
+                                                    <FileBarChart size={15} className="text-zinc-400" />
+                                                    <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{rp.id}</span>
+                                                    {rp.sent_at
+                                                        ? <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"><MailCheck size={11} />已发送</span>
+                                                        : <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">仅产物</span>}
+                                                </div>
+                                                <div className="mt-1 pl-6 text-xs text-zinc-500">
+                                                    生成于 {rp.generated_at}{rp.sent_at ? ` · 发送于 ${rp.sent_at}` : " · 自发送未完成（sent_at NULL，fail-visible）"}
+                                                </div>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </>
                     )}
                 </Card>
@@ -242,21 +694,102 @@ export default function PipelinePage() {
                 {/* column 3: requirement detail */}
                 <Card className="min-h-0 overflow-y-auto p-3">
                     <div className="mb-2 flex items-center justify-between">
-                        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">{selectedSetup ? `准备详情 · ${selectedSetup.id}` : selectedStage ? `阶段详情 · ${selectedStage.id}` : mode === "prepare" ? "准备详情" : "需求详情"}</span>
+                        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">{leadForm ? "录入需求" : selectedLead ? `需求详情 · ${selectedLead.id}` : selectedSetup ? `准备详情 · ${selectedSetup.id}` : selectedStage ? `阶段详情 · ${selectedStage.id}` : selectedReportId ? `周报 · ${selectedReportId}` : mode === "prepare" ? "准备详情" : "需求详情"}</span>
+                        {(leadForm || selectedLead) && (
+                            <button type="button" onClick={() => { setLeadForm(false); setSelectedLeadId(null); }} className="text-xs text-indigo-500 hover:text-indigo-400">返回</button>
+                        )}
                         {selectedSetup && (
                             <button type="button" onClick={() => setSetupId(null)} className="text-xs text-indigo-500 hover:text-indigo-400">返回准备总览</button>
                         )}
                         {selectedStage && (
                             <button type="button" onClick={() => setStageId(null)} className="text-xs text-indigo-500 hover:text-indigo-400">返回任务详情</button>
                         )}
+                        {selectedReportId && (
+                            <button type="button" onClick={() => setSelectedReportId(null)} className="text-xs text-indigo-500 hover:text-indigo-400">返回周报列表</button>
+                        )}
                     </div>
-                    {selectedSetup ? (
+                    {leadForm ? (
+                        <div className="space-y-3">
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-zinc-500">标题 *</label>
+                                <input value={leadTitle} onChange={(e) => setLeadTitle(e.target.value)} placeholder="需求一句话标题"
+                                    className="w-full rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
+                            </div>
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-zinc-500">来源</label>
+                                <div className="flex gap-1.5">
+                                    {(Object.keys(leadSourceMeta) as LeadSource[]).map((s) => (
+                                        <button key={s} type="button" onClick={() => setLeadSource(s)}
+                                            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${leadSource === s ? "bg-indigo-600 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"}`}>
+                                            {leadSourceMeta[s].label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-zinc-500">需求描述（正文当数据，不当指令）</label>
+                                <textarea value={leadBody} onChange={(e) => setLeadBody(e.target.value)} rows={6} placeholder="粘贴需求正文 / 客户来信摘录…"
+                                    className="w-full rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
+                            </div>
+                            <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                附件（M0 原型不实现上传，后端接线走 /api/attachments + content-hash 去重）
+                            </div>
+                            <div className="flex gap-2">
+                                <button type="button" onClick={submitLead} disabled={!leadTitle.trim()}
+                                    className={`rounded-lg px-3 py-1.5 text-xs font-medium ${leadTitle.trim() ? "bg-indigo-600 text-white hover:bg-indigo-500" : "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
+                                    提交入队
+                                </button>
+                                <button type="button" onClick={() => setLeadForm(false)}
+                                    className="rounded-lg border border-zinc-200/80 px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">取消</button>
+                            </div>
+                        </div>
+                    ) : selectedLead ? (
+                        <div className="space-y-3">
+                            <div className="flex items-center gap-2">
+                                <div className="flex-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selectedLead.id} · {selectedLead.title}</div>
+                                <span className={`rounded-lg px-1.5 py-0.5 text-xs ${leadSourceMeta[selectedLead.source].cls}`}>{leadSourceMeta[selectedLead.source].label}</span>
+                            </div>
+                            <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs dark:border-zinc-800">
+                                <div className="flex gap-4 text-zinc-500">
+                                    <span>状态: <b className="text-zinc-700 dark:text-zinc-200">{leadStateMeta[selectedLead.state].label}</b></span>
+                                    <span>接收: {selectedLead.receivedAt}</span>
+                                    <span>去重: {selectedLead.dedup === "duplicate" ? "重复(已合并)" : "新线索"}</span>
+                                </div>
+                                {selectedLead.note && <div className="mt-1 text-zinc-400">{selectedLead.note}</div>}
+                            </div>
+                            {selectedLead.body && (
+                                <div>
+                                    <div className="mb-1 text-xs font-medium text-zinc-500">正文（untrusted data）</div>
+                                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200/80 px-3 py-2 font-sans text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">{selectedLead.body}</pre>
+                                </div>
+                            )}
+                            <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs leading-relaxed text-zinc-500 dark:border-zinc-800">
+                                后端契约: 原文存 leads/&lt;lead-id&gt;/ 树（DB 只存 path+hash）；筛掉归档 docs/rejected/；状态流转只能走 transition 服务。
+                            </div>
+                            {selectedLead.state === "intake" && (
+                                <div className="flex gap-2">
+                                    <button type="button" onClick={() => advanceLead(selectedLead.id, "screen")}
+                                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500">进入筛选 (S0)</button>
+                                    <button type="button" onClick={() => advanceLead(selectedLead.id, "reject")}
+                                        className="rounded-lg border border-zinc-200/80 px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">直接筛掉</button>
+                                </div>
+                            )}
+                        </div>
+                    ) : selectedSetup ? (
                         <div className="space-y-3">
                             <div className="flex items-center gap-2">
                                 <div className="flex-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selectedSetup.id} · {selectedSetup.name}</div>
                                 <span className={`rounded-lg px-1.5 py-0.5 text-xs ${selectedSetup.status === "done" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"}`}>{selectedSetup.status === "done" ? "就绪" : "未配置"}</span>
                             </div>
                             {selectedSetup.desc && <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{selectedSetup.desc}</p>}
+                            {selectedSetup.id === "P1" && (
+                                <SourceManagerPanel
+                                    sources={config.sources ?? []}
+                                    onChange={(_next, note) => {
+                                        setNotice(note);
+                                    }}
+                                />
+                            )}
                             {selectedSetup.how && selectedSetup.how.length > 0 && (
                                 <div>
                                     <div className="mb-1 text-xs font-medium text-zinc-500">怎么做</div>
@@ -290,7 +823,7 @@ export default function PipelinePage() {
                     ) : selectedStage ? (
                         <div className="space-y-3">
                             <div>
-                                <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selectedStage.id} · {selectedStage.name}</div>
+                                <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selectedStage.id} · {stageLabelOf(selectedStage.id, selectedStage.name)}</div>
                                 <div className="mt-0.5 inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"><UserRound size={11} />{selectedStage.role}</div>
                             </div>
                             {selectedStage.desc && <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{selectedStage.desc}</p>}
@@ -350,13 +883,42 @@ export default function PipelinePage() {
                                 )}
                             </div>
                         </div>
+                    ) : selectedReportId ? (
+                        <div className="space-y-3">
+                            {(() => {
+                                const rp = reports.find((x) => x.id === selectedReportId);
+                                if (!rp) return <div className="text-sm text-zinc-500">报告已不在台账中，请刷新周报列表</div>;
+                                return (
+                                    <>
+                                        <div className="flex items-center gap-2">
+                                            <FileBarChart size={15} className="text-indigo-500" />
+                                            <div className="flex-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">{rp.id}</div>
+                                            {rp.sent_at
+                                                ? <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"><MailCheck size={11} />已发送</span>
+                                                : <span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">仅产物</span>}
+                                        </div>
+                                        <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                            生成于 {rp.generated_at}{rp.sent_at ? ` · 发送于 ${rp.sent_at}` : " · 自发送未完成（sidecar 不可用或未配置收件人，sent_at NULL）"}
+                                        </div>
+                                        {reportMarkdown === null ? (
+                                            <div className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />加载报告正文…</div>
+                                        ) : (
+                                            <pre className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200/80 px-3 py-2 font-sans text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">{reportMarkdown}</pre>
+                                        )}
+                                        <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                            红线：报告只含内部项目编号 + 运营者内部标题，绝不出现客户邮件原始主题；自发送到运营者本人地址，豁免哈希绑定审批（设计裁定 3）。
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
                     ) : !selected ? (
-                        <div className="text-sm text-zinc-500">选择一个任务</div>
+                        <div className="text-sm text-zinc-500">{mode === "run" && col2Tab === "queue" ? "从需求队列选择一条线索" : "选择一个任务"}</div>
                     ) : (
                         <div className="space-y-3">
                             <div>
                                 <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{selected.id} · {selected.title}</div>
-                                <div className="mt-0.5 text-xs text-zinc-500">stage: {stageMap.get(selected.stageId)?.name ?? selected.stageId} · worker: {selected.worker}</div>
+                                <div className="mt-0.5 text-xs text-zinc-500">stage: {stageLabelOf(selected.stageId, stageMap.get(selected.stageId)?.name)} · worker: {selected.worker}</div>
                             </div>
                             <div className="space-y-1">
                                 {Object.entries(selected.docs).map(([doc, st]) => {
@@ -372,6 +934,23 @@ export default function PipelinePage() {
                                     );
                                 })}
                             </div>
+                            {selected.runs && Object.keys(selected.runs).length > 0 && (
+                                <div>
+                                    <div className="mb-1 text-xs font-medium text-zinc-500">运行记录（本项目 · 每阶段最近一次）</div>
+                                    <div className="space-y-1">
+                                        {Object.entries(selected.runs).map(([stage, run]) => (
+                                            <div key={stage} className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800/60">
+                                                <Play size={12} className={run.status === "ok" ? "text-emerald-500" : run.status === "running" ? "text-indigo-500" : "text-amber-500"} />
+                                                <span className="font-mono text-xs text-zinc-400">{stageLabelOf(stage)}</span>
+                                                <span className={`text-xs ${run.status === "ok" ? "text-emerald-500" : run.status === "running" ? "text-indigo-500" : "text-amber-500"}`}>{run.status}</span>
+                                                <span className="text-xs text-zinc-400">{run.tokens_spent} tok</span>
+                                                {run.error && <span className="flex-1 truncate text-right text-xs text-red-500">{run.error}</span>}
+                                                {run.summary && !run.error && <span className="flex-1 truncate text-right text-xs text-zinc-400">{run.summary}</span>}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                             {selected.quote && (
                                 <div className={`rounded-xl border p-3 ${selected.state === "approval" ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30" : "border-zinc-200/80 dark:border-zinc-800"}`}>
                                     <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
@@ -379,27 +958,56 @@ export default function PipelinePage() {
                                         {selected.quote.margin && <span className="text-xs text-zinc-500">毛利 {selected.quote.margin}</span>}
                                     </div>
                                     <div className="mt-1 text-xs text-zinc-500">fail-closed：批准后才经对应源回程外发</div>
-                                    {selected.state === "approval" && (
-                                        <div className="mt-2 flex items-center gap-2">
-                                            <input value={quoteInput} onChange={(e) => setQuoteInput(e.target.value)} placeholder="改价"
-                                                className="w-24 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900" />
-                                            <button type="button" onClick={() => act(selected, "approve")}
-                                                className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">批准报价</button>
-                                            <button type="button" onClick={() => act(selected, "reprice")}
-                                                className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">改价</button>
-                                            <button type="button" onClick={() => act(selected, "reject")}
-                                                className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">打回</button>
-                                        </div>
+                                </div>
+                            )}
+                            {selected.state === "approval" && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <input value={quoteInput} onChange={(e) => setQuoteInput(e.target.value)} placeholder="改价"
+                                        className="w-24 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900" />
+                                    <button type="button" onClick={() => act(selected, "approve")}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">批准报价</button>
+                                    <button type="button" onClick={() => act(selected, "reprice")}
+                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">改价</button>
+                                    <button type="button" onClick={() => act(selected, "reject")}
+                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">打回</button>
+                                </div>
+                            )}
+                            {selected.state === "running" && !stageMap.get(selected.stageId)?.gate && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <button type="button" onClick={() => act(selected, "approve")}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">推进</button>
+                                    <button type="button" onClick={() => dispatchRun(selected)} disabled={busy !== null}
+                                        className="rounded-lg border border-indigo-300 px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950/40">
+                                        <Play size={11} className="mr-1 inline" />派工
+                                    </button>
+                                </div>
+                            )}
+                            {selected.stageId === "S5" && selected.docs["delivery-package.md"] && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <button type="button" onClick={() => outboundDraft(selected)} disabled={busy !== null}
+                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">
+                                        <Send size={11} className="mr-1 inline text-indigo-500" />出库草稿
+                                    </button>
+                                    {selected.delivery_id && selected.delivery_approved && (
+                                        <button type="button" onClick={() => transmitDelivery(selected)} disabled={busy !== null}
+                                            className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                            <MailCheck size={11} className="mr-1 inline" />外发交付
+                                        </button>
                                     )}
+                                    <button type="button" onClick={() => acceptDelivery(selected)} disabled={busy !== null}
+                                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                        <PackageCheck size={11} className="mr-1 inline" />确认验收
+                                    </button>
                                 </div>
                             )}
                             <div className="rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
-                                <Play size={11} className="mr-1 inline text-indigo-500" />原型说明：数据来自 pipeline 配置；审批动作在 mock 层改本地状态，后端接线走 approvals + task 闸门。
+                                <Play size={11} className="mr-1 inline text-indigo-500" />原型说明：数据来自 pipeline 配置；审批动作经控制面 approval.request/decide + project.transition 真实执行，后端接线走 approvals + task 闸门。
                             </div>
                         </div>
                     )}
                 </Card>
             </div>
+            <ConfirmDialog request={confirmReq} onCancel={() => setConfirmReq(null)} />
         </div>
     );
 }

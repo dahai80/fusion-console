@@ -141,6 +141,15 @@ func (s *Server) installTokenEconomizer(ctx context.Context, agent string) error
 // the plugin for every supported dispatch CLI already on PATH. Fail-soft —
 // the worst case is a log line.
 func (s *Server) ensureTokenEconomizerStartup() {
+	// Kill switch for tests and hosts that must never spawn a plugin CLI in
+	// the background: the CLI startup itself writes config backups into
+	// $HOME, which races temp-dir cleanup in tests (and is unwanted work in
+	// CI). Fail-soft by contract; one log line, then the agents carry on as
+	// if the plugin were absent.
+	if os.Getenv("FUSION_CONSOLE_TOKENECONOMIZER_DISABLE") != "" {
+		log.Printf("server: tokeneconomizer disabled by FUSION_CONSOLE_TOKENECONOMIZER_DISABLE")
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	dir := s.tokenEconDir()

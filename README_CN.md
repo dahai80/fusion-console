@@ -18,6 +18,7 @@
 - [日常使用](#日常使用)
 - [用手机远程访问](#用手机远程访问)
 - [编排详解](#编排详解)
+- [Pipeline 页（bizplane 集成）](#pipeline-页bizplane-集成)
 - [配置参考](#配置参考)
 - [手动给 fusion-gateway 加模型](#手动给-fusion-gateway-加模型)
 - [构建与开发](#构建与开发)
@@ -105,6 +106,7 @@ make web && make build           # 前端构建到 internal/server/webdist，二
 - **Gateway**：网关状态、key、云端后端；**Models** 标签管理模型来源，也可以添加不经网关的 OpenAI / Anthropic 兼容地址。
 - **Knowledge Base**：一键安装 fusion-rag，之后对话里多出 `kb_search` / `kb_ask` 工具。
 - **Team**：fusion-agent-studio 团队的实时看板，团队可以在 Team 页或对话里创建。
+- **Pipeline**：由本地 bizplane 守护进程支撑的交付流水线看板，见 [Pipeline 页（bizplane 集成）](#pipeline-页bizplane-集成)。
 - **更新（macOS）**：主题切换旁的更新按钮安装新版本，见 [deploy/README.md](deploy/README.md#macos-user-installation-with-updates)。
 
 ## 用手机远程访问
@@ -152,6 +154,46 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 
 **记账。** 规划轮次记为 `chat:<来源>`（或 `brain:claude`），派出的任务记为 `agent:<名字>`。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
 
+## Pipeline 页（bizplane 集成）
+
+**Pipeline** 标签页是本地 bizplane 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+
+| Console 路由 | bizplane RPC | 用途 |
+|---|---|---|
+| `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | 看板聚合快照 |
+| `POST /api/pipeline/lead` | `lead.create` | 线索登记（含文本附件） |
+| `POST /api/pipeline/lead/{id}/op` | `project.create` | 立项 |
+| `POST /api/pipeline/task/{id}/gate` | `approval.request` → `approval.decide` → `project.transition` | 闸门批准 / 打回 |
+| `POST /api/pipeline/task/{id}/run` | `run.dispatch` | 异步派发一个阶段运行（派工） |
+| `POST /api/pipeline/project/{id}/outbound` | `outbound.send` | 为阶段产物渲染邮件草稿 |
+| `POST /api/pipeline/project/{id}/accept` | `outbound.accept` | 记录客户验收（G5b） |
+| `GET /api/pipeline/project/{id}/audit` | `audit.query` | 项目事件轨迹（任务详情栏） |
+
+**派工、外发与验收（M1）。** 每个阶段行在「推进」旁新增「派工」按钮（点击
+先确认）—— 运行在守护进程内无头执行（异步 `run.dispatch`，console 只轮询
+状态），阶段下方展示最近一次运行的状态行（status + token 消耗）。S5 上，
+「出库草稿」依据 `delivery-package.md` 渲染邮件草稿（仅草稿 —— 不发送
+任何内容，M1 不接 SMTP），「确认验收」记录客户验收。状态快照现在包含
+`runs: {<stage>: {status, tokens_spent, error, summary}}`（每阶段最新一次
+运行）。这要求 bizplane 守护进程达到 M1 水平（`feat/bizplane-m1` 分支
+`5d93915` 及之后）：`run.list` 已是状态聚合的必选 RPC，旧守护进程会让
+state 路由直接失败（502），而不是降级。
+
+**配置。** 按需开启：在 `config.json` 里加 `bizplane` 段；没有该段时集成保持关闭。
+
+```json
+"bizplane": { "enabled": true, "socket_path": "~/.fusion/business/bizplane.sock" }
+```
+
+socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/business/bizplane.sock`。
+
+**降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。
+
+**边界（M1）。** 来源面板只读，M2 才开放运行时注册；外发仅草稿 —— 守护
+进程只渲染 `.eml` 文件 + delivery 行，不发送任何内容（真实发送在 M2 通道
+桥）；评审运行仍为仅记录（门禁消费评审结论）；任务文档仍按 `pipeline.yaml`
+声明的产物展示（派发回写落在项目 `docs/` 树中，没有产物列表 RPC）。
+
 ## 配置参考
 
 **文件。** 数据目录 `~/.fusion/fusion-console/`（用 `FUSION_CONSOLE_DIR` 改）：`config.json`（用户、模型来源、Agent、编排设置，不含任何 key）、`console.db`（SQLite）、`log/`。
@@ -165,6 +207,9 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | 某个钥匙串 id 对应的 key（大写，非字母数字换成 `_`，如 `..._GATEWAY_KEY`），给没有钥匙串的无界面主机用 |
 | `FUSION_CONSOLE_HARNESS_PYTHON` | 能 `import fusion_harness` 的 Python 解释器 |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
+| `FUSION_BIZPLANE_SOCKET` | bizplane 守护进程 UDS socket（默认 `~/.fusion/business/bizplane.sock`） |
+| `FUSION_BUSINESS_CONFIG_ROOT` | bizplane 配置树根目录（默认 `~/fusion/business`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
+| `FUSION_BUSINESS_DIR` | bizplane 数据目录（默认 `~/.fusion/business`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 
 **端口**（全部只绑定 `127.0.0.1`）

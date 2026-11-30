@@ -294,6 +294,79 @@ export const api = {
     req<{ enabled: boolean }>("/api/code/enabled", { method: "POST", body: JSON.stringify({ enabled }) }),
   codeSetKey: (providerId: string) =>
     req<{ ok: boolean; env_vars: string[] }>("/api/code/key", { method: "POST", body: JSON.stringify({ provider_id: providerId }) }),
+  pipelineState: () =>
+    req<PipelineStateRes>("/api/pipeline/state"),
+  pipelineLeadSubmit: (body: { source: string; external_ref?: string; title: string; raw?: string; attachments?: Record<string, string> }) =>
+    req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
+  pipelineLeadOp: (id: string, op: string) =>
+    req<PipelineLeadOpRes>(`/api/pipeline/lead/${encodeURIComponent(id)}/op`, { method: "POST", body: JSON.stringify({ op }) }),
+  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string }) =>
+    req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
+  pipelineProjectAudit: (id: string) =>
+    req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),
+  pipelineRun: (projectId: string, stage: string) =>
+    req<PipelineRunRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/run`, { method: "POST", body: JSON.stringify({ stage }) }),
+  pipelineOutbound: (projectId: string, artifact: string) =>
+    req<PipelineOutboundRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/outbound`, { method: "POST", body: JSON.stringify({ artifact }) }),
+  pipelineAccept: (projectId: string) =>
+    req<PipelineAcceptRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/accept`, { method: "POST" }),
+  pipelineTransmit: (projectId: string) =>
+    req<PipelineTransmitRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/transmit`, { method: "POST", body: "{}" }),
+  pipelineReports: () =>
+    req<PipelineReportsRes>("/api/pipeline/reports"),
+  pipelineReport: (id: string) =>
+    req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
+};
+
+// Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
+// adapted PipelineConfig; "offline" (HTTP 200, no config) means the frontend
+// falls back to the embedded demo config.
+export type PipelineStateRes = {
+  source: "api" | "offline";
+  config?: Record<string, unknown>;
+};
+
+export type PipelineLeadRes = { id: string; created: boolean; status: string };
+
+export type PipelineLeadOpRes = { id: string; lead_id: string; code: string; status: string };
+
+export type PipelineGateRes = { ok: boolean; notice: string };
+
+export type PipelineAuditRes = {
+  events: Record<string, unknown>[];
+  count: number;
+  next_after_seq: number;
+};
+
+// M1 dispatch/outbound proxies: run.dispatch is async (status "running" on
+// the wire; completion shows up in the next state refresh), outbound.send
+// always reports sent:false — the daemon only writes an .eml draft.
+export type PipelineRunRes = { run_id: string; task_id: string; status: string };
+
+export type PipelineOutboundRes = { draft_path: string; package_hash: string; sent: boolean };
+
+export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [key: string]: unknown };
+
+// M2 outbound.transmit: sent=false + draft_mode=true is the normal
+// sidecar-unavailable fallback (nothing sent, no receipt) — not an error.
+export type PipelineTransmitRes = { delivery_id: string; message_id?: string; sent: boolean; draft_mode: boolean };
+
+// M2 weekly report proxies: sent_at is "" until the daemon's self-send to
+// the operator address actually completed (sidecar down = artifact-only).
+// The offline envelope ({"source": "offline"}, HTTP 200) carries no reports
+// field — the reports tab must render it as a distinct degraded state, never
+// as an empty-but-healthy ledger.
+export type PipelineReportsRes = {
+  source?: "api" | "offline";
+  reports?: { id: string; generated_at: string; sent_at: string }[];
+  count?: number;
+};
+
+export type PipelineReportRes = {
+  id: string;
+  generated_at: string;
+  sent_at: string;
+  markdown: string;
 };
 
 export type TeamSnapshot = {

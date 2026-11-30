@@ -59,7 +59,7 @@ import { RagPage } from "./RagPage";
 import { ModelsPage } from "./ModelsPage";
 import TeamPage from "./TeamPage";
 import PipelinePage from "./pipeline/PipelinePage";
-import { Badge, Button, Card, Input, Select, Textarea, THEME_LABELS, ThemeProvider, nextThemeMode, useTheme } from "./components/ui";
+import { Badge, Button, Card, ConfirmDialog, Input, PromptDialog, Select, Textarea, THEME_LABELS, ThemeProvider, nextThemeMode, useTheme, type ConfirmRequest, type PromptRequest } from "./components/ui";
 import RunDrawer from "./components/RunDrawer";
 import { beginBrainTurn, brainEvent, endBrainTurn, type BrainActivity } from "./components/brainActivity";
 import { BrainCard, DispatchCard, DispatchDetails } from "./components/DispatchCard";
@@ -662,8 +662,10 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
       : run.status === "running" || run.status === "queued") ?? null);
   }
 
+  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
+  const [promptReq, setPromptReq] = useState<(PromptRequest & { onConfirm: (value: string) => void }) | null>(null);
+
   const deleteConv = async (c: Conversation) => {
-    if (!window.confirm(`Delete "${c.Title || "#" + c.ID}" and its messages?`)) return;
     try {
       await api.deleteConversation(c.ID);
       if (active?.ID === c.ID) { setActive(null); setEntries([]); }
@@ -673,11 +675,9 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     }
   };
 
-  const renameConv = async (c: Conversation) => {
-    const title = window.prompt("New title", c.Title);
-    if (!title || !title.trim()) return;
+  const renameConv = async (c: Conversation, title: string) => {
     try {
-      await api.renameConversation(c.ID, title.trim());
+      await api.renameConversation(c.ID, title);
       await refreshConvs();
     } catch (ex) {
       setErr((ex as Error).message);
@@ -1464,14 +1464,14 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 )}
               </button>
               <button
-                onClick={() => renameConv(c)}
+                onClick={() => setPromptReq({ title: "Rename conversation", initial: c.Title, confirmLabel: "Rename", onConfirm: (title) => { void renameConv(c, title); } })}
                 title="Rename"
                 className="hidden shrink-0 rounded-lg p-1 text-zinc-400 hover:text-indigo-500 group-hover:block"
               >
                 <Pencil size={13} />
               </button>
               <button
-                onClick={() => deleteConv(c)}
+                onClick={() => setConfirmReq({ title: "Delete conversation", body: `Delete "${c.Title || "#" + c.ID}" and its messages?`, confirmLabel: "Delete", danger: true, onConfirm: () => { void deleteConv(c); } })}
                 title="Delete"
                 className="hidden shrink-0 rounded-lg p-1 text-zinc-400 hover:text-red-500 group-hover:block"
               >
@@ -1481,6 +1481,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           ))}
         </div>
       </aside>
+      <ConfirmDialog request={confirmReq} onCancel={() => setConfirmReq(null)} />
+      <PromptDialog request={promptReq} onCancel={() => setPromptReq(null)} />
 
       <div className="flex flex-1 flex-col min-w-0">
         <div className="chat-toolbar border-b border-zinc-200/80 dark:border-zinc-800 text-sm">
@@ -1909,7 +1911,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                           })}
                         </div>
                         {teamSkills.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1" title="Skills preload — SKILL.md bodies are injected into the member system prompt (agent-studio #482); the list is also the persona allowlist (#707)">
+                          <div className="mt-1.5 flex flex-wrap gap-1" title="Skills preload — SKILL.md bodies are injected into the member system prompt, agent-studio #482; the list is also the persona allowlist (#707)">
                             {teamSkills.map((s) => {
                               const on = cfg.skills.includes(s.name);
                               return (
