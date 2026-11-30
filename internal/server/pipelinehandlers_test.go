@@ -519,7 +519,7 @@ func TestPipelineGateApproveSequence(t *testing.T) {
 		byMethod[req.Method] = line
 	}
 	reqParams := fakeRequestParams(t, byMethod["approval.request"])
-	wantReq := map[string]any{"subject_type": "quote-approve", "subject_hash": hash, "action": "quote-approve"}
+	wantReq := map[string]any{"subject_type": "quote-approve", "subject_hash": hash, "action": "quote-approve", "project_id": "proj-1"}
 	if !reflect.DeepEqual(reqParams, wantReq) {
 		t.Fatalf("approval.request params = %#v, want %#v", reqParams, wantReq)
 	}
@@ -532,6 +532,61 @@ func TestPipelineGateApproveSequence(t *testing.T) {
 	wantTr := map[string]any{"project_id": "proj-1", "to_state": "S2", "reason": "gate approved via console"}
 	if !reflect.DeepEqual(trParams, wantTr) {
 		t.Fatalf("project.transition params = %#v, want %#v (next declared stage)", trParams, wantTr)
+	}
+}
+
+// TestPipelineGatePriceOverride pins the M3a quote price capture at G1: a
+// non-blank price rides approval.decide as price_override (trimmed); a blank
+// price keeps the legacy no-price decide (key absent on the wire).
+func TestPipelineGatePriceOverride(t *testing.T) {
+	fb, _ := gateTestDaemon(t, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve","price":" 12800.00 "}`))
+	gateReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, gateReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("priced approve: status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	byMethod := map[string]string{}
+	for _, line := range fb.requests() {
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal([]byte(line), &req)
+		byMethod[req.Method] = line
+	}
+	decideParams := fakeRequestParams(t, byMethod["approval.decide"])
+	wantDecide := map[string]any{"id": float64(42), "decision": "approve", "price_override": "12800.00"}
+	if !reflect.DeepEqual(decideParams, wantDecide) {
+		t.Fatalf("priced approval.decide params = %#v, want %#v", decideParams, wantDecide)
+	}
+	reqParams := fakeRequestParams(t, byMethod["approval.request"])
+	if reqParams["project_id"] != "proj-1" {
+		t.Fatalf("priced approval.request must carry project_id, got %#v", reqParams)
+	}
+
+	// Blank price = decide without price (existing behavior, key absent).
+	fb2, _ := gateTestDaemon(t, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
+	s2 := newPipelineTestServer(t, fb2.sock)
+	rec2 := httptest.NewRecorder()
+	blankReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve","price":"   "}`))
+	blankReq.SetPathValue("id", "ai-1001")
+	s2.handlePipelineGate(rec2, blankReq)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("blank-price approve: status = %d, body %s", rec2.Code, rec2.Body.String())
+	}
+	blankParams := map[string]string{}
+	for _, line := range fb2.requests() {
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal([]byte(line), &req)
+		blankParams[req.Method] = line
+	}
+	got := fakeRequestParams(t, blankParams["approval.decide"])
+	if _, present := got["price_override"]; present {
+		t.Fatalf("blank price must omit price_override, got %#v", got)
 	}
 }
 

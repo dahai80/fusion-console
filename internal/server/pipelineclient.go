@@ -196,6 +196,9 @@ type approvalRequestParams struct {
 	SubjectType string `json:"subject_type"`
 	SubjectHash string `json:"subject_hash,omitempty"`
 	Action      string `json:"action"`
+	// M3a: optional project binding — the daemon validates existence
+	// (-32602 on unknown) and stores it on the approvals row.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 type approvalRequestResult struct {
@@ -205,6 +208,9 @@ type approvalRequestResult struct {
 type approvalDecideParams struct {
 	ID       int64  `json:"id"`
 	Decision string `json:"decision"`
+	// M3a quote price capture at G1: optional operator-entered price stored
+	// in the approval snapshot (nil = legacy decide without price).
+	PriceOverride *string `json:"price_override,omitempty"`
 }
 
 type approvalDecideResult struct {
@@ -468,17 +474,17 @@ func (c *bizplaneClient) projectResume(projectID string) (projectResumeResult, e
 	return res, err
 }
 
-func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action string) (int64, error) {
+func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action, projectID string) (int64, error) {
 	var res approvalRequestResult
 	err := c.call("approval.request", approvalRequestParams{
-		SubjectType: subjectType, SubjectHash: subjectHash, Action: action,
+		SubjectType: subjectType, SubjectHash: subjectHash, Action: action, ProjectID: projectID,
 	}, &res)
 	return res.ID, err
 }
 
-func (c *bizplaneClient) approvalDecide(id int64, decision string) (approvalDecideResult, error) {
+func (c *bizplaneClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
 	var res approvalDecideResult
-	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision}, &res)
+	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision, PriceOverride: priceOverride}, &res)
 	return res, err
 }
 

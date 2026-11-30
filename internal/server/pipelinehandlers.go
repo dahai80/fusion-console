@@ -990,6 +990,9 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		Action   string `json:"action"`
 		Artifact string `json:"artifact"`
 		Verdict  string `json:"verdict"`
+		// M3a quote price capture at G1: optional operator-entered price
+		// from the quote approval card; blank means decide without price.
+		Price string `json:"price"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -1061,12 +1064,19 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 				pipelineMutationError(w, err)
 				return
 			}
-			approvalID, err := s.bizplane.approvalRequest(spec.action, hash, spec.action)
+			approvalID, err := s.bizplane.approvalRequest(spec.action, hash, spec.action, proj.ID)
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
 			}
-			if _, err := s.bizplane.approvalDecide(approvalID, "approve"); err != nil {
+			// M3a: operator-entered price on the quote approval card —
+			// blank stays the legacy no-price decide (fail-open on blank,
+			// the commercial call is the operator's).
+			var priceOverride *string
+			if trimmed := strings.TrimSpace(req.Price); trimmed != "" {
+				priceOverride = &trimmed
+			}
+			if _, err := s.bizplane.approvalDecide(approvalID, "approve", priceOverride); err != nil {
 				pipelineMutationError(w, err)
 				return
 			}

@@ -225,15 +225,16 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 pipeline 配置…</div>;
     }
 
-    const act = (task: PipelineTask, action: "approve" | "reject" | "reprice") => {
-        if (action === "reprice") {
-            setNotice(`${task.id} 改价未开放 — bizplane M0 无报价修改接口，请打回后重新报价`);
-            return;
-        }
+    const act = (task: PipelineTask, action: "approve" | "reject") => {
+        // M3a quote price capture at G1: a non-blank quote-card input rides
+        // the approve as price_override (latest approval wins); blank keeps
+        // the legacy no-price decide.
+        const price = task.state === "approval" ? quoteInput.trim() : "";
         setNotice(`${task.id} 闸门${action === "approve" ? "批准" : "打回"}处理中…`);
-        api.pipelineGate(task.id, { action })
+        api.pipelineGate(task.id, { action, ...(action === "approve" && price !== "" ? { price } : {}) })
             .then((res) => {
                 setNotice(`${task.id} 闸门${action === "approve" ? "批准" : "打回"}成功 · ${res.notice}`);
+                setQuoteInput("");
                 refresh();
             })
             .catch((err: unknown) => {
@@ -978,12 +979,10 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                             )}
                             {selected.state === "approval" && (
                                 <div className="mt-2 flex items-center gap-2">
-                                    <input value={quoteInput} onChange={(e) => setQuoteInput(e.target.value)} placeholder="改价"
+                                    <input value={quoteInput} onChange={(e) => setQuoteInput(e.target.value)} placeholder="改价 (可选)"
                                         className="w-24 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900" />
                                     <button type="button" onClick={() => act(selected, "approve")}
                                         className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500">批准报价</button>
-                                    <button type="button" onClick={() => act(selected, "reprice")}
-                                        className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">改价</button>
                                     <button type="button" onClick={() => act(selected, "reject")}
                                         className="rounded-lg border border-zinc-200/80 px-2.5 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">打回</button>
                                 </div>

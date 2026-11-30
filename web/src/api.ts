@@ -300,7 +300,7 @@ export const api = {
     req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
   pipelineLeadOp: (id: string, op: string) =>
     req<PipelineLeadOpRes>(`/api/pipeline/lead/${encodeURIComponent(id)}/op`, { method: "POST", body: JSON.stringify({ op }) }),
-  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string }) =>
+  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string; price?: string }) =>
     req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
   pipelineProjectAudit: (id: string) =>
     req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),

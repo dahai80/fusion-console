@@ -213,7 +213,7 @@ func TestBizplaneClientApprovalRequest(t *testing.T) {
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":42}}`
 	})
 	c := testBizplaneClient(fb.sock)
-	id, err := c.approvalRequest("quote", "sha256:abc", "quote-approve")
+	id, err := c.approvalRequest("quote", "sha256:abc", "quote-approve", "proj-1")
 	if err != nil {
 		t.Fatalf("approvalRequest: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestBizplaneClientApprovalRequest(t *testing.T) {
 	if err := json.Unmarshal([]byte(fb.requests()[0]), &req); err != nil {
 		t.Fatalf("decode request: %v", err)
 	}
-	want := map[string]any{"subject_type": "quote", "subject_hash": "sha256:abc", "action": "quote-approve"}
+	want := map[string]any{"subject_type": "quote", "subject_hash": "sha256:abc", "action": "quote-approve", "project_id": "proj-1"}
 	if !reflect.DeepEqual(req.Params, want) {
 		t.Fatalf("params = %#v, want %#v", req.Params, want)
 	}
