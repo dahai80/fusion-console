@@ -140,50 +140,9 @@ func (s *Server) handleGatewayStatus(w http.ResponseWriter, r *http.Request) {
 // via fusion-console, no second gateway login prompt.
 func (s *Server) handleGatewaySSO(w http.ResponseWriter, r *http.Request) {
 	base := s.gatewayBase()
-	user, err := config.GetAPIKey("gateway-admin-user")
-	if err != nil || user == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "gateway admin username not set — save it on the Gateway page first"})
-		return
-	}
-	pass, err := config.GetAPIKey("gateway-admin-pass")
-	if err != nil || pass == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "gateway admin password not set — save it on the Gateway page first"})
-		return
-	}
-	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
-		base+"/admin/api/login", bytes.NewReader(body))
+	token, err := s.gatewayAdminToken(r.Context(), base, false)
 	if err != nil {
-		serverError(w, err, http.StatusInternalServerError)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		serverError(w, fmt.Errorf("gateway login unreachable: %w", err), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": fmt.Sprintf("gateway admin login failed (HTTP %d) — check stored credentials", resp.StatusCode)})
-		return
-	}
-
-	// Relay the gateway session cookie (admin_token) to the browser so the
-	// admin GUI on the gateway port is pre-authenticated.
-	var token string
-	for _, c := range resp.Cookies() {
-		if c.Name == "admin_token" && c.Value != "" {
-			token = c.Value
-		}
-	}
-	if token == "" {
-		writeJSON(w, http.StatusBadGateway, map[string]string{
-			"error": "gateway login succeeded but returned no session cookie"})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	secure := strings.HasPrefix(base, "https://")
@@ -196,7 +155,7 @@ func (s *Server) handleGatewaySSO(w http.ResponseWriter, r *http.Request) {
 		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
-	log.Printf("server: gateway SSO login ok user=%s", user)
+	log.Printf("server: gateway SSO login ok")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -209,35 +168,11 @@ func (s *Server) handleGatewaySSO(w http.ResponseWriter, r *http.Request) {
 // paths as auto-healing when the stored key is missing.
 func (s *Server) provisionGatewayKey(ctx context.Context) (rawKey, keyPrefix string, err error) {
 	base := s.gatewayBase()
-	user, _ := config.GetAPIKey("gateway-admin-user")
-	pass, _ := config.GetAPIKey("gateway-admin-pass")
-	if user == "" || pass == "" {
-		user, pass = "admin", "fusion-admin-2026"
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/admin/api/login", bytes.NewReader(body))
+	token, err := s.gatewayAdminToken(ctx, base, true)
 	if err != nil {
 		return "", "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", fmt.Errorf("gateway unreachable: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("gateway admin login failed (HTTP %d)", resp.StatusCode)
-	}
-	var token string
-	for _, c := range resp.Cookies() {
-		if c.Name == "admin_token" && c.Value != "" {
-			token = c.Value
-		}
-	}
-	if token == "" {
-		return "", "", fmt.Errorf("gateway login returned no session cookie")
-	}
+	client := &http.Client{Timeout: 10 * time.Second}
 
 	keyBody, _ := json.Marshal(map[string]any{"name": fmt.Sprintf("fusion-console-%d", time.Now().Unix())})
 	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/admin/api/keys", bytes.NewReader(keyBody))
@@ -313,76 +248,58 @@ func (s *Server) provisionGatewayKey(ctx context.Context) (rawKey, keyPrefix str
 func (s *Server) handleGatewayKeyProvision(w http.ResponseWriter, r *http.Request) {
 	rawKey, keyPrefix, err := s.provisionGatewayKey(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_id": "gateway-key", "key_prefix": keyPrefix, "raw_key": rawKey})
 }
 
-// gatewayAdminLogin logs into the gateway admin API with the stored admin
-// credentials (keychain ids gateway-admin-user / gateway-admin-pass) or the
-// packaged factory account when nothing is stored, and returns the
-// admin_token session value for server-side admin API calls.
+// gatewayAdminLogin returns an admin_token session for server-side admin API
+// calls, using the stored admin credentials (keychain ids gateway-admin-user /
+// gateway-admin-pass) or the packaged factory account when nothing is stored.
+// Logins are shared and cached — see gatewayAdminSession.
 func (s *Server) gatewayAdminLogin(r *http.Request, base string) (string, error) {
-	user, _ := config.GetAPIKey("gateway-admin-user")
-	pass, _ := config.GetAPIKey("gateway-admin-pass")
-	if user == "" || pass == "" {
-		user, pass = "admin", "fusion-admin-2026"
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/admin/api/login", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("gateway unreachable: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("gateway admin login failed (HTTP %d) — check the admin credentials", resp.StatusCode)
-	}
-	for _, c := range resp.Cookies() {
-		if c.Name == "admin_token" && c.Value != "" {
-			return c.Value, nil
-		}
-	}
-	return "", fmt.Errorf("gateway login returned no session cookie")
+	return s.gatewayAdminToken(r.Context(), base, true)
 }
 
 // gatewayAdminDo performs an authenticated gateway admin API request with
 // the stored admin credentials and returns the upstream status code and
 // body. Shared by the backend/key management proxies.
 func (s *Server) gatewayAdminDo(r *http.Request, base, method, path string, payload any) (int, []byte, error) {
-	token, err := s.gatewayAdminLogin(r, base)
-	if err != nil {
-		return 0, nil, err
+	for attempt := 0; ; attempt++ {
+		token, err := s.gatewayAdminLogin(r, base)
+		if err != nil {
+			return 0, nil, err
+		}
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(r.Context(), method, base+path, body)
+		if err != nil {
+			return 0, nil, err
+		}
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Cookie", "admin_token="+token)
+		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if err != nil {
+			return 0, nil, fmt.Errorf("gateway request failed: %w", err)
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			// Cached session expired or was revoked: log in again once.
+			s.dropGatewayAdminToken(token)
+			continue
+		}
+		if err != nil {
+			return resp.StatusCode, nil, fmt.Errorf("gateway response read failed: %w", err)
+		}
+		return resp.StatusCode, data, nil
 	}
-	var body io.Reader
-	if payload != nil {
-		b, _ := json.Marshal(payload)
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(r.Context(), method, base+path, body)
-	if err != nil {
-		return 0, nil, err
-	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Cookie", "admin_token="+token)
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-	if err != nil {
-		return 0, nil, fmt.Errorf("gateway request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("gateway response read failed: %w", err)
-	}
-	return resp.StatusCode, data, nil
 }
 
 // gatewayErrMsg extracts the gateway admin API's error message from a
@@ -414,7 +331,7 @@ func (s *Server) handleGatewayKeys(w http.ResponseWriter, r *http.Request) {
 	base := s.gatewayBase()
 	code, data, err := s.gatewayAdminDo(r, base, http.MethodGet, "/admin/api/keys", nil)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	if code != http.StatusOK {
@@ -480,7 +397,7 @@ func (s *Server) handleGatewayKeyDelete(w http.ResponseWriter, r *http.Request) 
 	}
 	code, data, err := s.gatewayAdminDo(r, base, http.MethodDelete, "/admin/api/keys/"+url.PathEscape(name), nil)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	if code != http.StatusOK && code != http.StatusNoContent {
@@ -502,7 +419,7 @@ func (s *Server) handleGatewayBackendDelete(w http.ResponseWriter, r *http.Reque
 	base := s.gatewayBase()
 	code, data, err := s.gatewayAdminDo(r, base, http.MethodDelete, "/admin/api/config/backends/"+url.PathEscape(name), nil)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	if code != http.StatusOK && code != http.StatusNoContent {
@@ -619,7 +536,7 @@ func (s *Server) handleGatewayModels(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	values := make([]string, 0, len(items))
@@ -636,7 +553,7 @@ func (s *Server) handleGatewayBackends(w http.ResponseWriter, r *http.Request) {
 	base := s.gatewayBase()
 	token, err := s.gatewayAdminLogin(r, base)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, base+"/admin/api/config/backends", nil)
@@ -690,7 +607,7 @@ func (s *Server) handleGatewayBackendAdd(w http.ResponseWriter, r *http.Request)
 	base := s.gatewayBase()
 	token, err := s.gatewayAdminLogin(r, base)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeGatewayAdminError(w, err, http.StatusBadGateway)
 		return
 	}
 	payload := map[string]any{"name": req.Name, "type": req.Type, "enabled": true}
