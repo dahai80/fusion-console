@@ -616,6 +616,11 @@ func TestPipelineGateMultiLegApprove(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
+	// BP-14: the notice must name each leg's bound output so the operator
+	// sees which artifact every approval binds.
+	if notice, _ := decodeBody(t, rec)["notice"].(string); !strings.Contains(notice, "approval bound to: quote-approve -> quote-ai-1001.md, award -> quote-ai-1001.md") {
+		t.Fatalf("notice = %q, want per-leg bound artifact names", notice)
+	}
 	var requests, decides []string
 	for _, line := range fb.requests() {
 		switch fakeRequestMethod(line) {

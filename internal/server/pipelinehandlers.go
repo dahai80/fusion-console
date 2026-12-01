@@ -1094,6 +1094,7 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		// (S1 binds G1 quote-approve + G1b award) — approving only the
 		// first left the second unbound and the transition 502'd after
 		// partial success (drill finding BP-10), so file every leg.
+		bound := make([]string, 0, len(approvalLegsForStage(stage)))
 		for _, leg := range approvalLegsForStage(stage) {
 			leadID := projectLeadID(eventsRes.Events)
 			path, err := resolveGateArtifact(leg.spec, proj.Code, leadID, req.Artifact)
@@ -1106,6 +1107,12 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 				pipelineMutationError(w, err)
 				return
 			}
+			// BP-14: the operator must see WHICH output each approval binds
+			// (drill finding: G5a binds delivery-package.md, not the
+			// launch-checklist the same stage also outputs; a binding
+			// mismatch on the wrong output was a bare "binding mismatch"
+			// with no pointer).
+			bound = append(bound, fmt.Sprintf("%s -> %s", leg.spec.action, filepath.Base(path)))
 			approvalID, err := s.bizplane.approvalRequest(leg.spec.action, hash, leg.spec.action, proj.ID)
 			if err != nil {
 				pipelineMutationError(w, err)
@@ -1133,9 +1140,13 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("server: pipeline gate approved project=%s stage=%s -> %s", code, openStage, tr.CurrentStage)
+		notice := fmt.Sprintf("gate approved: %s -> %s", openStage, tr.CurrentStage)
+		if len(bound) > 0 {
+			notice += fmt.Sprintf(" (approval bound to: %s)", strings.Join(bound, ", "))
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
-			"notice": fmt.Sprintf("gate approved: %s -> %s", openStage, tr.CurrentStage),
+			"notice": notice,
 		})
 	case "reject":
 		if _, err := s.bizplane.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
