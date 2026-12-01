@@ -408,3 +408,61 @@ func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
 		t.Errorf("daemon error status = %d, want 502", rec3.Code)
 	}
 }
+
+// TestPipelineOutboundConfigRoutes pins the P4 editor proxy: get passes the
+// daemon payload through (offline envelope when the transport is down),
+// update posts the edited fields and passes the refreshed payload back;
+// update is a mutation — never degraded.
+func TestPipelineOutboundConfigRoutes(t *testing.T) {
+	getPayload := `{"smtp_host":"smtp.example.local","smtp_port":25,"from":"pipeline@example.local",` +
+		`"username":"pipeline@example.local","credential":"outbound-smtp",` +
+		`"transmit":{"enabled":false,"credential":""},` +
+		`"report":{"to":"operator@example.local","credential":"report-smtp","interval":"168h"}}`
+	fb := startFakeBizplane(t, func(method string) string {
+		switch method {
+		case "outbound.config.get":
+			return rpcResult(getPayload)
+		case "outbound.config.update":
+			return rpcResult(getPayload)
+		}
+		return rpcErr(-32601, "method not found: "+method)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+
+	rec := httptest.NewRecorder()
+	s.handlePipelineOutboundConfigGet(rec, httptest.NewRequest("GET", "/api/pipeline/outbound/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["smtp_host"] != "smtp.example.local" || body["smtp_port"] != float64(25) {
+		t.Errorf("get body = %#v", body)
+	}
+
+	upReq := httptest.NewRequest("POST", "/api/pipeline/outbound/config",
+		strings.NewReader(`{"smtp_host":"smtp.new.example","smtp_port":587,"from":"new@example.local","username":"new@example.local","credential":"outbound-smtp-v2","transmit":{"enabled":true,"credential":"outbound-smtp-v2"},"report":{"to":"operator@example.local","credential":"report-smtp","interval":"168h"}}`))
+	rec2 := httptest.NewRecorder()
+	s.handlePipelineOutboundConfigUpdate(rec2, upReq)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("update status = %d, body %s", rec2.Code, rec2.Body.String())
+	}
+	params := fakeRequestParams(t, fb.requests()[1])
+	if params["smtp_host"] != "smtp.new.example" || params["smtp_port"] != float64(587) {
+		t.Errorf("update params = %#v", params)
+	}
+
+	// Get leg degrades offline (no daemon socket).
+	s2 := newPipelineTestServer(t, "/nonexistent/fc-biz/outbound.sock")
+	rec3 := httptest.NewRecorder()
+	s2.handlePipelineOutboundConfigGet(rec3, httptest.NewRequest("GET", "/api/pipeline/outbound/config", nil))
+	if rec3.Code != http.StatusOK || decodeBody(t, rec3)["source"] != "offline" {
+		t.Errorf("offline get = %d %s", rec3.Code, rec3.Body.String())
+	}
+	// Update leg never degrades.
+	rec4 := httptest.NewRecorder()
+	s2.handlePipelineOutboundConfigUpdate(rec4, httptest.NewRequest("POST", "/api/pipeline/outbound/config",
+		strings.NewReader(`{"smtp_host":"h","smtp_port":25,"from":"a@b.c"}`)))
+	if rec4.Code != http.StatusBadGateway && rec4.Code != http.StatusBadRequest {
+		t.Errorf("offline update = %d, want 4xx/502 (fail visible)", rec4.Code)
+	}
+}

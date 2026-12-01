@@ -558,6 +558,42 @@ func (c *bizplaneClient) sourceRulesApply(source string, rules []struct {
 	return res, err
 }
 
+// outboundConfigGet reads the outbound.yaml editor payload (read leg).
+type outboundConfigResult struct {
+	SMTPHost   string               `json:"smtp_host"`
+	SMTPPort   int                  `json:"smtp_port"`
+	From       string               `json:"from"`
+	Username   string               `json:"username"`
+	Credential string               `json:"credential"`
+	Transmit   outboundTransmitWire `json:"transmit"`
+	Report     outboundReportWire   `json:"report"`
+}
+
+type outboundTransmitWire struct {
+	Enabled    bool   `json:"enabled"`
+	Credential string `json:"credential"`
+}
+
+type outboundReportWire struct {
+	To         string `json:"to"`
+	Credential string `json:"credential"`
+	Interval   string `json:"interval"`
+}
+
+func (c *bizplaneClient) outboundConfigGet() (outboundConfigResult, error) {
+	var res outboundConfigResult
+	err := c.call("outbound.config.get", nil, &res)
+	return res, err
+}
+
+// outboundConfigUpdate posts the edited fields (validated server-side by
+// the daemon; a daemon validation error is a 502 fail-visible).
+func (c *bizplaneClient) outboundConfigUpdate(p outboundConfigResult) (outboundConfigResult, error) {
+	var res outboundConfigResult
+	err := c.call("outbound.config.update", p, &res)
+	return res, err
+}
+
 // configGet returns the daemon's whole config (PascalCase keys — the
 // bizplane config struct has no json tags on the wire).
 func (c *bizplaneClient) configGet() (map[string]any, error) {

@@ -1620,3 +1620,42 @@ func (s *Server) handlePipelineSourceRulesApply(w http.ResponseWriter, r *http.R
 	log.Printf("server: pipeline source rules applied source=%s rules=%d", id, res.Applied)
 	writeJSON(w, http.StatusOK, res)
 }
+
+// handlePipelineOutboundConfigGet proxies outbound.config.get (Task 9 read
+// leg) — the P4 editor payload. Read leg: transport failure -> offline
+// envelope 200, daemon error -> 502 via pipelineStateFailure.
+func (s *Server) handlePipelineOutboundConfigGet(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	res, err := s.bizplane.outboundConfigGet()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineOutboundConfigUpdate proxies outbound.config.update (Task 9
+// mutation) — the P4 editor save. Validation lives daemon-side; anything
+// that fails surfaces as 400/502, never degraded.
+func (s *Server) handlePipelineOutboundConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req outboundConfigResult
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	res, err := s.bizplane.outboundConfigUpdate(req)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline outbound config updated host=%s port=%d transmit=%v",
+		res.SMTPHost, res.SMTPPort, res.Transmit.Enabled)
+	writeJSON(w, http.StatusOK, res)
+}

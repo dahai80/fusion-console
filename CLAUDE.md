@@ -142,7 +142,10 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   mutations never degrade), `GET /api/pipeline/source/{id}/rules/propose`
   (M4b deterministic induction read, offline-degradable),
   `POST /api/pipeline/source/{id}/rules/apply` (M4b persist rules into the
-  source yaml, fail visible).
+  source yaml, fail visible),
+  `GET/POST /api/pipeline/outbound/config` (M4c P4 outbound editor — get is
+  read leg offline-degradable, update is a validated daemon-side mutation,
+  fail visible).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
   project **code** (resolved to the bizplane project id server-side);
   `project/{id}/...` take the bizplane project id (emitted per task as

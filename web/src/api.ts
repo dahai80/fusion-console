@@ -332,6 +332,10 @@ export const api = {
     req<PipelineRulesProposeRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/propose`),
   pipelineSourceRulesApply: (id: string, rules: { field: string; matches: string }[]) =>
     req<PipelineRulesApplyRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/apply`, { method: "POST", body: JSON.stringify({ rules }) }),
+  pipelineOutboundConfigGet: () =>
+    req<PipelineOutboundConfig>("/api/pipeline/outbound/config"),
+  pipelineOutboundConfigUpdate: (cfg: PipelineOutboundConfig) =>
+    req<PipelineOutboundConfig>("/api/pipeline/outbound/config", { method: "POST", body: JSON.stringify(cfg) }),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -468,6 +472,20 @@ export type PipelineRulesProposeRes = {
 };
 
 export type PipelineRulesApplyRes = { applied: number };
+
+// P4 outbound editor proxy: the daemon's outbound.yaml editor payload.
+// Credentials travel as keychain REF strings only — no secret material.
+// The offline envelope ({"source":"offline"}, HTTP 200) carries no fields.
+export type PipelineOutboundConfig = {
+  source?: "offline";
+  smtp_host?: string;
+  smtp_port?: number;
+  from?: string;
+  username?: string;
+  credential?: string;
+  transmit?: { enabled: boolean; credential: string };
+  report?: { to: string; credential: string; interval: string };
+};
 
 export type TeamSnapshot = {
   fetched_at: string;
