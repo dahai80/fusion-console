@@ -135,6 +135,15 @@ function Shell() {
   // undefined = session check in flight, null = logged out, string = logged in
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [{ page, feedbackOpen, feedbackEntry }, setNavigation] = useState<Navigation>(initialNavigation);
+  // One shared poll of the pipeline state proxy: drives the top-bar tab
+  // visibility and the Work strip open-gates figure (no second poll).
+  const pipelineTasks = usePipelineLive();
+  // Idle-hide: the Pipeline tab shows only while the pipeline has something
+  // live. One predicate covers both conditions — any task not in a terminal
+  // state is either an active project or a pending gate (gated / approval are
+  // non-terminal). null (degraded / daemon down) counts as idle;
+  // ?tab=pipeline still force-opens the tab via page === "pipeline".
+  const pipelineActive = !!pipelineTasks?.some((t) => t.state !== "done" && t.state !== "rejected");
   const setPage = useCallback((page: Page) => {
     setNavigation((current) => current.page === page && !current.feedbackOpen ? current : { page, feedbackOpen: false });
   }, []);
@@ -222,12 +231,12 @@ function Shell() {
 
   return (
     <div ref={shellRef} className={`flex h-dvh flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${page === "work" ? "pointer-coarse:fixed pointer-coarse:inset-x-0 pointer-coarse:top-0" : ""}`}>
-      <TopBar user={user} page={page} setPage={setPage} onLogout={async () => { await api.logout(); clearSession(); }} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
+      <TopBar user={user} page={page} setPage={setPage} pipelineActive={pipelineActive} onLogout={async () => { await api.logout(); clearSession(); }} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
       <main className="flex-1 min-h-0">
         {page === "onboard" && (
           <Onboarding onExit={(to) => setPage(aliasPage(to) ?? "work")} />
         )}
-        {page === "work" && <WorkPage />}
+        {page === "work" && <WorkPage pipelineTasks={pipelineTasks} onOpenPipeline={() => setPage("pipeline")} />}
         {page === "agents" && <AgentsSurface />}
         {page === "pipeline" && <PipelinePage />}
         {page === "setup" && <SetupPage />}
@@ -311,9 +320,9 @@ function FeedbackToastHost({ openFeedback }: { openFeedback: (entry: FeedbackEnt
 }
 
 function TopBar({
-  user, page, setPage, onLogout, onWizard, onFeedback,
+  user, page, setPage, pipelineActive, onLogout, onWizard, onFeedback,
 }: {
-  user: string; page: Page; setPage: (p: Page) => void; onLogout: () => void; onWizard: () => void; onFeedback: () => void;
+  user: string; page: Page; setPage: (p: Page) => void; pipelineActive: boolean; onLogout: () => void; onWizard: () => void; onFeedback: () => void;
 }) {
   const { mode, setMode } = useTheme();
   const nextMode = nextThemeMode(mode);
@@ -347,7 +356,9 @@ function TopBar({
         <nav className="flex gap-1 overflow-x-auto">
           {tab("work", "Work", MessageSquare)}
           {tab("agents", "Agents", Bot)}
-          {tab("pipeline", "Pipeline", Workflow)}
+          {/* Idle-hidden while the pipeline has nothing live; a ?tab=pipeline
+              deep link keeps it visible via page === "pipeline". */}
+          {(pipelineActive || page === "pipeline") && tab("pipeline", "Pipeline", Workflow)}
           {tab("setup", "Setup", Settings)}
         </nav>
       </div>
@@ -497,12 +508,12 @@ function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLo
 // from the Dashboard (running agents / open gates / today cost), and the
 // usage charts (TaskOverview includes UsageCharts) as a collapsible bottom
 // panel.
-function WorkPage() {
+function WorkPage({ pipelineTasks, onOpenPipeline }: { pipelineTasks: PipelineTasks; onOpenPipeline: () => void }) {
   const [range, setRange] = useState<UsageRange>("week");
   const [usageOpen, setUsageOpen] = useState(true);
   return (
     <div className="flex h-full flex-col">
-      <WorkStrip />
+      <WorkStrip pipelineTasks={pipelineTasks} onOpenPipeline={onOpenPipeline} />
       <div className="min-h-0 flex-1">
         <ChatPage />
       </div>
@@ -526,27 +537,47 @@ function WorkPage() {
   );
 }
 
-// Live counts for the Work strip. Gates come from the pipeline state proxy —
-// degraded mode (daemon down) shows "—" instead of a fake zero.
-function WorkStrip() {
+// Minimal pipeline task shape shared by the idle-hide predicate and the gates
+// figure. null = degraded (daemon down / disabled) — the poll lives in Shell
+// so the top bar and this strip read one source without a second interval.
+type PipelineTasks = { state?: string }[] | null;
+
+function usePipelineLive(): PipelineTasks {
+  const [tasks, setTasks] = useState<PipelineTasks>(null);
+  useEffect(() => {
+    let stopped = false;
+    const tick = () => {
+      api.pipelineState().then((r) => {
+        if (stopped) return;
+        setTasks(r.source === "api" ? ((r.config?.tasks as { state?: string }[] | undefined) ?? []) : null);
+      }).catch(() => { if (!stopped) setTasks(null); });
+    };
+    tick();
+    const t = setInterval(tick, 8000);
+    return () => { stopped = true; clearInterval(t); };
+  }, []);
+  return tasks;
+}
+
+// Live counts for the Work strip. Gates come from the shared pipeline state
+// poll — degraded mode (daemon down) shows "—" instead of a fake zero, and
+// only then is the figure inert; live data makes it a button into Pipeline.
+function WorkStrip({ pipelineTasks, onOpenPipeline }: { pipelineTasks: PipelineTasks; onOpenPipeline: () => void }) {
   const [busy, setBusy] = useState<number | null>(null);
-  const [gates, setGates] = useState<number | null>(null);
   useEffect(() => {
     let stopped = false;
     const tick = () => {
       api.workersStatus().then((r) => {
         if (!stopped) setBusy((r.workers ?? []).filter((w) => w.busy).length);
       }).catch(() => { if (!stopped) setBusy(null); });
-      api.pipelineState().then((r) => {
-        if (stopped) return;
-        const tasks = (r.config?.tasks as { state?: string }[] | undefined) ?? [];
-        setGates(r.source === "api" ? tasks.filter((t) => t.state === "gated" || t.state === "approval").length : null);
-      }).catch(() => { if (!stopped) setGates(null); });
     };
     tick();
     const t = setInterval(tick, 8000);
     return () => { stopped = true; clearInterval(t); };
   }, []);
+  const gates = pipelineTasks === null
+    ? null
+    : pipelineTasks.filter((t) => t.state === "gated" || t.state === "approval").length;
   const figure = (value: number | null) => (
     <span className="font-semibold text-zinc-700 dark:text-zinc-200">{value === null ? "—" : value}</span>
   );
@@ -555,9 +586,17 @@ function WorkStrip() {
       <span className="inline-flex items-center gap-1.5">
         <Bot size={13} className="text-indigo-500" /> running agents {figure(busy)}
       </span>
-      <span className="inline-flex items-center gap-1.5">
-        <Workflow size={13} className="text-indigo-500" /> open gates {figure(gates)}
-      </span>
+      {gates === null ? (
+        <span className="inline-flex items-center gap-1.5">
+          <Workflow size={13} className="text-indigo-500" /> open gates {figure(null)}
+        </span>
+      ) : (
+        <button type="button" onClick={onOpenPipeline}
+          title="查看流水线闸门 Pipeline gates"
+          className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 -my-0.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-800/60">
+          <Workflow size={13} className="text-indigo-500" /> open gates {figure(gates)}
+        </button>
+      )}
       <TodayCost />
     </div>
   );
