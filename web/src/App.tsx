@@ -569,15 +569,16 @@ function WorkStrip() {
 }
 
 // One compact figure: today's spend. GET /api/costs returns per-day rows with
-// no server-side today aggregate, so bucket client-side on the local day.
+// no server-side today aggregate, so bucket client-side. The server buckets
+// `day` by UTC (substr on SQLite CURRENT_TIMESTAMP), so match that here —
+// using the local-day string would show $0.00 for early-morning UTC+8 use.
 function TodayCost() {
   const [usd, setUsd] = useState<number | null>(null);
   useEffect(() => {
     let stopped = false;
     const load = () => api.costs().then((r) => {
       if (stopped) return;
-      const now = new Date();
-      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const today = new Date().toISOString().slice(0, 10);
       const rows = (r.report ?? []) as { day?: string; cost_usd?: number }[];
       setUsd(rows.filter((c) => c.day === today).reduce((s, c) => s + (c.cost_usd ?? 0), 0));
     }).catch(() => { if (!stopped) setUsd(null); });
@@ -588,7 +589,7 @@ function TodayCost() {
   return (
     <span className="inline-flex items-center gap-1.5">
       <Gauge size={13} className="text-indigo-500" /> today cost{" "}
-      <span className="font-semibold text-zinc-700 dark:text-zinc-200">{usd === null ? "…" : `$${usd.toFixed(2)}`}</span>
+      <span className="font-semibold text-zinc-700 dark:text-zinc-200">{usd === null ? "—" : `$${usd.toFixed(2)}`}</span>
     </span>
   );
 }
