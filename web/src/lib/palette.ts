@@ -55,13 +55,14 @@ export function scoreItem(query: string, item: PaletteItem): number {
   return Math.max(byLabel, byKeywords);
 }
 
-// buildPaletteItems assembles the palette from live Shell state: the four
+// buildPaletteItems assembles the palette from live Shell state: the five
 // pages plus sessions under Navigate, App-supplied actions under Actions,
 // then dispatch runs and pipeline gates. Empty groups drop out at render.
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   const pages: { page: Page; label: string; keywords: string }[] = [
     { page: "work", label: "Work", keywords: "chat conversations home" },
     { page: "agents", label: "Agents", keywords: "workers teams studio" },
+    { page: "dashboard", label: "Dashboard", keywords: "usage charts cost tasks overview" },
     { page: "pipeline", label: "Pipeline", keywords: "gates delivery stages" },
     { page: "setup", label: "Setup", keywords: "settings gateway models knowledge configuration" },
   ];

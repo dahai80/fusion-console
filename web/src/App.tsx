@@ -28,6 +28,7 @@ import {
   Network,
   Rocket,
   Paperclip,
+  LayoutDashboard,
   Pencil,
   Trash2,
   FileText,
@@ -38,7 +39,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, streamPOST, ApiError, type AgentInfo, type ChatDefault, type ChatTurn, type Conversation, type DispatchRun, type Message, type Provider, type UsageRange, type WorkerSettings, type WorkerStatus } from "./api";
+import { api, streamPOST, ApiError, type AgentInfo, type ChatDefault, type ChatTurn, type Conversation, type DispatchRun, type Message, type Provider, type WorkerSettings, type WorkerStatus } from "./api";
 import { applyAgentEvent, applyChatEvent, approvalAfter, createPacer, emptyTurn, followDelay, FOLLOW_MAX_FAILURES, isNetworkError, newTurnId, replayTurn, type TurnKind, type TurnView } from "./chatTurn";
 import { mergeEntries, supersedeWith } from "./chatTimeline";
 import { useStudio, StudioStatusCard } from "./StudioBootstrap";
@@ -49,7 +50,7 @@ import AgentsPage from "./agents/AgentsPage";
 import FeedbackPage, { type FeedbackEntry } from "./FeedbackPage";
 import { notifyFeedbackError, notifyFeedbackSuggestion } from "./feedbackBus";
 import type { FeedbackDraft } from "./api";
-import TaskOverview from "./dashboard/TaskOverview";
+import Dashboard from "./Dashboard";
 import TeamPage from "./TeamPage";
 import SetupPage from "./pages/SetupPage";
 import PipelinePage from "./pipeline/PipelinePage";
@@ -97,7 +98,7 @@ const chatMarkdownComponents: Components = {
   },
 };
 
-export type Page = "work" | "agents" | "pipeline" | "setup" | "onboard";
+export type Page = "work" | "agents" | "dashboard" | "pipeline" | "setup" | "onboard";
 type Navigation = { page: Page; feedbackOpen: boolean; feedbackEntry?: FeedbackEntry & { id: number } };
 
 // Palette chat bridge: the command palette asks ChatPage to open a
@@ -107,11 +108,11 @@ type Navigation = { page: Page; feedbackOpen: boolean; feedbackEntry?: FeedbackE
 type ChatPaletteAction = { kind: "open"; id: string } | { kind: "new" };
 let pendingChatAction: ChatPaletteAction | null = null;
 
-// Legacy tab values map onto the four-page IA on load (chat/dashboard → work,
+// Legacy tab values map onto the five-page IA on load (chat → work,
 // team → agents, gateway/rag → setup; feedback opens the overlay over work).
 const PAGE_ALIAS: Record<string, Page> = {
   chat: "work",
-  dashboard: "work",
+  dashboard: "dashboard",
   work: "work",
   team: "agents",
   agents: "agents",
@@ -146,7 +147,7 @@ function Shell() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [{ page, feedbackOpen, feedbackEntry }, setNavigation] = useState<Navigation>(initialNavigation);
   // One shared poll of the pipeline state proxy: drives the top-bar tab
-  // visibility and the Work strip open-gates figure (no second poll).
+  // visibility and the palette Gates group (no second poll).
   const pipelineTasks = usePipelineLive();
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Conversation titles for the palette, published by ChatPage over the
@@ -190,7 +191,7 @@ function Shell() {
     setPage("work");
     window.dispatchEvent(new CustomEvent("fc:chat-action", { detail: a }));
   }, [setPage]);
-  // Global keyboard map (Task 7): g-chords navigate the four pages, "n"
+  // Global keyboard map (Task 7): g-chords navigate the five pages, "n"
   // starts a new chat, mod+k toggles the palette, Escape closes the feedback
   // overlay (no-op when it is not open). The whole map is disabled while the
   // palette is open so palette typing never navigates; mod+k typed inside
@@ -200,6 +201,7 @@ function Shell() {
     "mod+k": () => setPaletteOpen((o) => !o),
     "g w": () => setPage("work"),
     "g a": () => setPage("agents"),
+    "g d": () => setPage("dashboard"),
     "g p": () => setPage("pipeline"),
     "g s": () => setPage("setup"),
     "n": () => requestChatAction({ kind: "new" }),
@@ -307,8 +309,9 @@ function Shell() {
         {page === "onboard" && (
           <Onboarding onExit={(to) => setPage(aliasPage(to) ?? "work")} />
         )}
-        {page === "work" && <WorkPage pipelineTasks={pipelineTasks} onOpenPipeline={() => setPage("pipeline")} />}
+        {page === "work" && <WorkPage />}
         {page === "agents" && <AgentsSurface />}
+        {page === "dashboard" && <Dashboard />}
         {page === "pipeline" && <PipelinePage gateKeys />}
         {page === "setup" && <SetupPage />}
         {feedbackOpen && (
@@ -428,6 +431,7 @@ function TopBar({
         <nav className="flex gap-1 overflow-x-auto">
           {tab("work", "Work", MessageSquare)}
           {tab("agents", "Agents", Bot)}
+          {tab("dashboard", "Dashboard", LayoutDashboard)}
           {/* Idle-hidden while the pipeline has nothing live; a ?tab=pipeline
               deep link keeps it visible via page === "pipeline". */}
           {(pipelineActive || page === "pipeline") && tab("pipeline", "Pipeline", Workflow)}
@@ -576,44 +580,21 @@ function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLo
   );
 }
 
-// Work = the home surface: chat + dispatch feed, a live counts strip folded
-// from the Dashboard (running agents / open gates / today cost), and the
-// usage charts (TaskOverview includes UsageCharts) as a collapsible bottom
-// panel.
-function WorkPage({ pipelineTasks, onOpenPipeline }: { pipelineTasks: PipelineTasks; onOpenPipeline: () => void }) {
-  const [range, setRange] = useState<UsageRange>("week");
-  const [usageOpen, setUsageOpen] = useState(true);
+// Work = the home surface: chat + dispatch feed. Live counts and usage
+// charts live on the Dashboard page (restored per the 2026-12-01 ruling).
+function WorkPage() {
   return (
-    <div className="flex h-full flex-col">
-      <WorkStrip pipelineTasks={pipelineTasks} onOpenPipeline={onOpenPipeline} />
-      <div className="min-h-0 flex-1">
-        <ChatPage />
-      </div>
-      <div className="shrink-0 border-t border-zinc-200/80 bg-zinc-50/60 dark:border-zinc-800 dark:bg-zinc-950/60">
-        <button
-          type="button"
-          aria-expanded={usageOpen}
-          onClick={() => setUsageOpen(!usageOpen)}
-          className="flex w-full items-center gap-2 px-4 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
-        >
-          {usageOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          Usage & tasks
-        </button>
-        {usageOpen && (
-          <div className="h-[42vh] overflow-y-auto border-t border-zinc-200/70 dark:border-zinc-800">
-            <TaskOverview range={range} onRange={setRange} />
-          </div>
-        )}
-      </div>
+    <div className="h-full">
+      <ChatPage />
     </div>
   );
 }
 
-// Minimal pipeline task shape shared by the idle-hide predicate, the gates
-// figure, and the palette Gates group (id/title ride along from the same
-// poll — no extra fields are fetched). null = degraded (daemon down /
-// disabled) — the poll lives in Shell so the top bar and this strip read one
-// source without a second interval.
+// Minimal pipeline task shape shared by the idle-hide predicate and the
+// palette Gates group (id/title ride along from the same poll — no extra
+// fields are fetched). null = degraded (daemon down / disabled) — the poll
+// lives in Shell so the top bar and the palette read one source without a
+// second interval.
 type PipelineTasks = { id?: string; title?: string; state?: string }[] | null;
 
 function usePipelineLive(): PipelineTasks {
@@ -631,49 +612,6 @@ function usePipelineLive(): PipelineTasks {
     return () => { stopped = true; clearInterval(t); };
   }, []);
   return tasks;
-}
-
-// Live counts for the Work strip. Gates come from the shared pipeline state
-// poll — degraded mode (daemon down) shows "—" instead of a fake zero, and
-// only then is the figure inert; live data makes it a button into Pipeline.
-function WorkStrip({ pipelineTasks, onOpenPipeline }: { pipelineTasks: PipelineTasks; onOpenPipeline: () => void }) {
-  const [busy, setBusy] = useState<number | null>(null);
-  useEffect(() => {
-    let stopped = false;
-    const tick = () => {
-      api.workersStatus().then((r) => {
-        if (!stopped) setBusy((r.workers ?? []).filter((w) => w.busy).length);
-      }).catch(() => { if (!stopped) setBusy(null); });
-    };
-    tick();
-    const t = setInterval(tick, 8000);
-    return () => { stopped = true; clearInterval(t); };
-  }, []);
-  const gates = pipelineTasks === null
-    ? null
-    : pipelineTasks.filter((t) => t.state === "gated" || t.state === "approval").length;
-  const figure = (value: number | null) => (
-    <span className="font-semibold text-zinc-700 dark:text-zinc-200">{value === null ? "—" : value}</span>
-  );
-  return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-zinc-200/80 px-4 py-1.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-      <span className="inline-flex items-center gap-1.5">
-        <Bot size={13} className="text-indigo-500" /> running agents {figure(busy)}
-      </span>
-      {gates === null ? (
-        <span className="inline-flex items-center gap-1.5">
-          <Workflow size={13} className="text-indigo-500" /> open gates {figure(null)}
-        </span>
-      ) : (
-        <button type="button" onClick={onOpenPipeline}
-          title="查看流水线闸门 Pipeline gates"
-          className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 -my-0.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-800/60">
-          <Workflow size={13} className="text-indigo-500" /> open gates {figure(gates)}
-        </button>
-      )}
-      <TodayCost />
-    </div>
-  );
 }
 
 // One compact figure: today's spend. GET /api/costs returns per-day rows with
