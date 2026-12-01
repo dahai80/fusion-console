@@ -21,9 +21,11 @@ import (
 )
 
 // DefaultBizplaneStartScriptPath resolves through expandSocketPath (leading
-// ~ against the user home). Override via the bizplane.start_script config
-// key when the bizplane checkout lives elsewhere.
-const DefaultBizplaneStartScriptPath = "~/.fusion/business/bizplane/scripts/start.sh"
+// ~ against the user home): the bizplane checkout's lifecycle script. Note
+// the distinction — the daemon's data dir is ~/.fusion/business, but the
+// checkout (and its scripts/) lives under ~/fusion/business. Override via
+// the bizplane.start_script config key when the checkout lives elsewhere.
+const DefaultBizplaneStartScriptPath = "~/fusion/business/bizplane/scripts/start.sh"
 
 // bizplaneStartScript resolves the lifecycle script path: config override
 // first, then the default checkout location.
