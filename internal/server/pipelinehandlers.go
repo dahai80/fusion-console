@@ -323,12 +323,43 @@ func stageGate(bp *bpConfig, stage bpStage) *pipelineGateOut {
 // approvalLegForStage returns the first hash-bound approval leg declared by
 // the stage (G0/G1/G1b/G5a bindings).
 func approvalLegForStage(stage bpStage) (gateSpec, string, bool) {
+	legs := approvalLegsForStage(stage)
+	if len(legs) == 0 {
+		return gateSpec{}, "", false
+	}
+	return legs[0].spec, legs[0].id, true
+}
+
+// approvalLegForStageEntry is one action-bearing gate binding: spec carries
+// the approval action/pattern, id the gate id (G1/G1b/...).
+type approvalLegForStageEntry struct {
+	spec gateSpec
+	id   string
+}
+
+// approvalLegsForStage returns EVERY action-bearing gate the stage binds, in
+// declared order (drill finding BP-10: a stage may bind more than one, e.g.
+// S1 binds G1 quote-approve + G1b award; filing only the first left the
+// transition blocked after partial success).
+func approvalLegsForStage(stage bpStage) []approvalLegForStageEntry {
+	var legs []approvalLegForStageEntry
 	for _, id := range stage.Gates {
 		if spec := pipelineGateSpecs[id]; spec.action != "" {
-			return spec, id, true
+			legs = append(legs, approvalLegForStageEntry{spec: spec, id: id})
 		}
 	}
-	return gateSpec{}, "", false
+	return legs
+}
+
+// firstActionGateID returns the first action-bearing gate id of the stage
+// ("" when none) — the leg that carries the operator-entered price.
+func firstActionGateID(stage bpStage) string {
+	for _, id := range stage.Gates {
+		if spec := pipelineGateSpecs[id]; spec.action != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 func stageHasHumanGate(bp *bpConfig, stage bpStage) bool {
@@ -1057,11 +1088,15 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// Approval leg: hash-bound approval requested and immediately
-		// approved (one atomic handler call, Ruling 4).
-		if spec, _, ok := approvalLegForStage(stage); ok {
+		// Approval leg(s): every hash-bound approval the stage binds is
+		// requested and immediately approved (one atomic handler call,
+		// Ruling 4). A stage may bind MORE than one action-bearing gate
+		// (S1 binds G1 quote-approve + G1b award) — approving only the
+		// first left the second unbound and the transition 502'd after
+		// partial success (drill finding BP-10), so file every leg.
+		for _, leg := range approvalLegsForStage(stage) {
 			leadID := projectLeadID(eventsRes.Events)
-			path, err := resolveGateArtifact(spec, proj.Code, leadID, req.Artifact)
+			path, err := resolveGateArtifact(leg.spec, proj.Code, leadID, req.Artifact)
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
@@ -1071,16 +1106,17 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 				pipelineMutationError(w, err)
 				return
 			}
-			approvalID, err := s.bizplane.approvalRequest(spec.action, hash, spec.action, proj.ID)
+			approvalID, err := s.bizplane.approvalRequest(leg.spec.action, hash, leg.spec.action, proj.ID)
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
 			}
 			// M3a: operator-entered price on the quote approval card —
 			// blank stays the legacy no-price decide (fail-open on blank,
-			// the commercial call is the operator's).
+			// the commercial call is the operator's). Only the first leg
+			// (the quote approval, G1) carries the operator-entered price.
 			var priceOverride *string
-			if trimmed := strings.TrimSpace(req.Price); trimmed != "" {
+			if trimmed := strings.TrimSpace(req.Price); trimmed != "" && leg.id == firstActionGateID(stage) {
 				priceOverride = &trimmed
 			}
 			if _, err := s.bizplane.approvalDecide(approvalID, "approve", priceOverride); err != nil {

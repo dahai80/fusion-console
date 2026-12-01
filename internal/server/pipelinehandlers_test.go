@@ -452,6 +452,12 @@ func TestPipelineLeadOpBareLeadReject(t *testing.T) {
 // gateTestDaemon wires a fake daemon for gate-handler tests: active project
 // ai-1001 sitting in S1 (G1 human gate, quote artifact on disk).
 func gateTestDaemon(t *testing.T, transitionResp string) (*fakeBizplane, string) {
+	return gateTestDaemonConfig(t, testBPConfigGet, transitionResp)
+}
+
+// gateTestDaemonConfig is gateTestDaemon with a caller-supplied config.get
+// payload (for multi-gate stage variants).
+func gateTestDaemonConfig(t *testing.T, configGet, transitionResp string) (*fakeBizplane, string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", root)
@@ -468,7 +474,7 @@ func gateTestDaemon(t *testing.T, transitionResp string) (*fakeBizplane, string)
 	fb := startFakeBizplane(t, func(method string) string {
 		switch method {
 		case "config.get":
-			return rpcResult(testBPConfigGet)
+			return rpcResult(configGet)
 		case "project.list":
 			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
 		case "audit.query":
@@ -588,6 +594,67 @@ func TestPipelineGatePriceOverride(t *testing.T) {
 	if _, present := got["price_override"]; present {
 		t.Fatalf("blank price must omit price_override, got %#v", got)
 	}
+}
+
+// TestPipelineGateMultiLegApprove pins BP-10: a stage binding TWO
+// action-bearing gates (S1 = G1 quote-approve + G1b award, the real
+// pipeline.yaml shape) must file BOTH approval legs in one approve call,
+// with the operator price riding only the first leg.
+func TestPipelineGateMultiLegApprove(t *testing.T) {
+	cfg := strings.Replace(testBPConfigGet,
+		`"ID":"S1","Role":"req","Gates":["G1"]`,
+		`"ID":"S1","Role":"req","Gates":["G1","G1b"]`, 1)
+	if cfg == testBPConfigGet {
+		t.Fatalf("multi-gate config substitution did not apply")
+	}
+	fb, hash := gateTestDaemonConfig(t, cfg, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
+	s := newPipelineTestServer(t, fb.sock)
+	rec := httptest.NewRecorder()
+	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve","price":" 9800.00 "}`))
+	gateReq.SetPathValue("id", "ai-1001")
+	s.handlePipelineGate(rec, gateReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var requests, decides []string
+	for _, line := range fb.requests() {
+		switch fakeRequestMethod(line) {
+		case "approval.request":
+			requests = append(requests, line)
+		case "approval.decide":
+			decides = append(decides, line)
+		}
+	}
+	if len(requests) != 2 || len(decides) != 2 {
+		t.Fatalf("got %d approval.request / %d approval.decide, want 2/2 (every action-bearing gate leg filed)", len(requests), len(decides))
+	}
+	first := fakeRequestParams(t, requests[0])
+	second := fakeRequestParams(t, requests[1])
+	if first["action"] != "quote-approve" || second["action"] != "award" {
+		t.Fatalf("actions = %v, %v; want quote-approve then award in declared gate order", first["action"], second["action"])
+	}
+	if first["subject_hash"] != hash || second["subject_hash"] != hash {
+		t.Fatalf("both legs must bind the quote artifact hash %s, got %v / %v", hash, first["subject_hash"], second["subject_hash"])
+	}
+	firstDecide := fakeRequestParams(t, decides[0])
+	secondDecide := fakeRequestParams(t, decides[1])
+	if firstDecide["price_override"] != "9800.00" {
+		t.Fatalf("first-leg decide = %#v, want price_override 9800.00", firstDecide)
+	}
+	if _, present := secondDecide["price_override"]; present {
+		t.Fatalf("second-leg decide = %#v, price must ride only the first leg", secondDecide)
+	}
+	if fakeRequestMethod(fb.requests()[len(fb.requests())-1]) != "project.transition" {
+		t.Fatalf("last call must be project.transition")
+	}
+}
+
+func fakeRequestMethod(line string) string {
+	var req struct {
+		Method string `json:"method"`
+	}
+	_ = json.Unmarshal([]byte(line), &req)
+	return req.Method
 }
 
 func TestPipelineGateTransitionFailureSurfaces(t *testing.T) {
