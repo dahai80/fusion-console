@@ -506,7 +506,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             {notice && (
                 <div className="rounded-xl border border-indigo-200/60 bg-indigo-50 px-3 py-2 text-xs text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300">{notice}</div>
             )}
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[240px_1fr_360px]">
+            <div className={`grid min-h-0 flex-1 grid-cols-1 gap-4 ${mode === "run" ? "lg:grid-cols-[240px_1fr_360px]" : "lg:grid-cols-[240px_1fr]"}`}>
                 {/* column 1: setup flow (prepare) / stage machine (run) */}
                 <Card className="min-h-0 overflow-y-auto p-3">
                     {mode === "prepare" ? (
@@ -577,32 +577,9 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                     )}
                 </Card>
 
-                {/* column 2: task list (run) / lead source preview (prepare) */}
+                {/* column 2: task list (run only — prepare mode drops the middle column) */}
+                {mode === "run" && (
                 <Card className="min-h-0 overflow-y-auto p-3">
-                    {mode === "prepare" ? (
-                        <>
-                            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">需求入口 · 探针门控</div>
-                            <div className={`rounded-xl border px-3 py-3 ${intakeOpen ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/30" : "border-dashed border-zinc-300 dark:border-zinc-700"}`}>
-                                <div className="flex items-center gap-2">
-                                    <Inbox size={16} className={intakeOpen ? "text-emerald-500" : "text-zinc-400"} />
-                                    <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{intakeOpen ? "统一需求队列已开通" : "需求入口未开通"}</span>
-                                    <button type="button" onClick={() => { setLeadForm(true); setSetupId(null); setSelectedLeadId(null); }}
-                                        disabled={!intakeOpen}
-                                        className={`rounded-lg px-2.5 py-1 text-xs font-medium ${intakeOpen ? "bg-indigo-600 text-white hover:bg-indigo-500" : "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
-                                        <Plus size={12} className="mr-1 inline" />录入需求
-                                    </button>
-                                </div>
-                                <div className="mt-1 text-xs leading-relaxed text-zinc-500">
-                                    {intakeOpen
-                                        ? "手动录入 / 客户上传即刻入队；邮箱与平台源由 adapter 轮询写入。"
-                                        : "P1-P4 全部就绪且探针通过后开通；开通前手动/上传也被拒收（fail-closed）。"}
-                                </div>
-                            </div>
-                            <div className="mt-3 rounded-xl border border-zinc-200/80 px-2.5 py-2 text-xs leading-relaxed text-zinc-500 dark:border-zinc-800">
-                                P1-P5 逐项状态与探针结果见左侧准备流程；点击任一项在右侧查看怎么做与最新探针详情。
-                            </div>
-                        </>
-                    ) : (
                         <>
                             <div className="mb-2 flex items-center gap-1">
                                 <button type="button" onClick={() => setCol2Tab("queue")}
@@ -713,13 +690,13 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 </ul>
                             )}
                         </>
-                    )}
                 </Card>
+                )}
 
-                {/* column 3: requirement detail */}
+                {/* column 3: requirement detail / prepare overview */}
                 <Card className="min-h-0 overflow-y-auto p-3">
                     <div className="mb-2 flex items-center justify-between">
-                        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">{leadForm ? "录入需求" : selectedLead ? `需求详情 · ${selectedLead.id}` : selectedSetup ? `准备详情 · ${selectedSetup.id}` : selectedStage ? `阶段详情 · ${selectedStage.id}` : selectedReportId ? `周报 · ${selectedReportId}` : mode === "prepare" ? "准备详情" : "需求详情"}</span>
+                        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">{leadForm ? "录入需求" : selectedLead ? `需求详情 · ${selectedLead.id}` : selectedSetup ? `准备详情 · ${selectedSetup.id}` : selectedStage ? `阶段详情 · ${selectedStage.id}` : selectedReportId ? `周报 · ${selectedReportId}` : mode === "prepare" ? "准备总览" : "需求详情"}</span>
                         {(leadForm || selectedLead) && (
                             <button type="button" onClick={() => { setLeadForm(false); setSelectedLeadId(null); }} className="text-xs text-indigo-500 hover:text-indigo-400">返回</button>
                         )}
@@ -862,7 +839,25 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                             </button>
                         </div>
                     ) : mode === "prepare" ? (
-                        <div className="text-sm text-zinc-500">从左侧选择准备项，查看怎么做</div>
+                        <>
+                            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">需求入口 · 探针门控</div>
+                            <div className={`rounded-xl border px-3 py-3 ${intakeOpen ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/30" : "border-dashed border-zinc-300 dark:border-zinc-700"}`}>
+                                <div className="flex items-center gap-2">
+                                    <Inbox size={16} className={intakeOpen ? "text-emerald-500" : "text-zinc-400"} />
+                                    <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{intakeOpen ? "统一需求队列已开通" : "需求入口未开通"}</span>
+                                    <button type="button" onClick={() => { setLeadForm(true); setSetupId(null); setSelectedLeadId(null); }}
+                                        disabled={!intakeOpen}
+                                        className={`rounded-lg px-2.5 py-1 text-xs font-medium ${intakeOpen ? "bg-indigo-600 text-white hover:bg-indigo-500" : "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
+                                        <Plus size={12} className="mr-1 inline" />录入需求
+                                    </button>
+                                </div>
+                                <div className="mt-1 text-xs leading-relaxed text-zinc-500">
+                                    {intakeOpen
+                                        ? "手动录入 / 客户上传即刻入队；邮箱与平台源由 adapter 轮询写入。"
+                                        : "P1-P4 全部就绪且探针通过后开通；开通前手动/上传也被拒收（fail-closed）。"}
+                                </div>
+                            </div>
+                        </>
                     ) : selectedStage ? (
                         <div className="space-y-3">
                             <div>
