@@ -259,6 +259,8 @@ export const api = {
     teamChatPoll: (id: number) =>
     req<{ messages: { role: string; content: string; meta?: string }[] }>(`/api/team/chat_poll?conversation_id=${id}`),
   teamTeams: () => req<{ teams: Record<string, any>[] }>("/api/team/teams"),
+  // Daemon registered agents for the add-member pick-list (real workers only).
+  teamAgents: () => req<{ agents: Record<string, any>[] }>("/api/team/agents"),
   // Run replay (issue #45 F2): read-only proxies over the daemon RPCs.
   teamRuns: (team: string | undefined, taskId: string) =>
     req<Record<string, any>>(`/api/team/runs?task_id=${encodeURIComponent(taskId)}${team ? `&team=${encodeURIComponent(team)}` : ""}`),
