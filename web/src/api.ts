@@ -326,6 +326,12 @@ export const api = {
     req<PipelineBrowseRes>(`/api/pipeline/source/${encodeURIComponent(id)}/browse${limit ? `?limit=${limit}` : ""}`),
   pipelineSourceIngest: (id: string, uid: number) =>
     req<PipelineIngestRes>(`/api/pipeline/source/${encodeURIComponent(id)}/ingest`, { method: "POST", body: JSON.stringify({ uid }) }),
+  pipelineSourceFeedback: (id: string, body: { external_ref: string; decision: "accept" | "reject"; ingest: boolean; snapshot: { subject: string; from_addr: string; excerpt: string } }) =>
+    req<PipelineFeedbackRes>(`/api/pipeline/source/${encodeURIComponent(id)}/feedback`, { method: "POST", body: JSON.stringify(body) }),
+  pipelineSourceRulesPropose: (id: string) =>
+    req<PipelineRulesProposeRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/propose`),
+  pipelineSourceRulesApply: (id: string, rules: { field: string; matches: string }[]) =>
+    req<PipelineRulesApplyRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/apply`, { method: "POST", body: JSON.stringify({ rules }) }),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -442,6 +448,26 @@ export type PipelineBrowseRes = {
 };
 
 export type PipelineIngestRes = { lead_id: string; created: boolean };
+
+// M4b feedback markup: external_ref = message_id (email rows), decision =
+// accept (ingest as lead) or reject (ignore). The proposal card re-fetches
+// propose after every feedback — the daemon re-inducts from the labeled rows.
+export type PipelineFeedbackRes = { feedback_id: number; lead_id: string; created: boolean };
+
+export type PipelineRulesProposal = {
+  field: string;
+  matches: string;
+  matched_accept: number;
+  matched_reject: number;
+};
+
+export type PipelineRulesProposeRes = {
+  source?: string;
+  rules?: PipelineRulesProposal[];
+  based_on?: { accept: number; reject: number };
+};
+
+export type PipelineRulesApplyRes = { applied: number };
 
 export type TeamSnapshot = {
   fetched_at: string;

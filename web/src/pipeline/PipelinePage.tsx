@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-    AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical,
+    AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Clock, Eye, EyeOff, FileBarChart, FileText, FlaskConical,
     FolderSync, GitBranch, Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck,
-    PauseCircle, Play, Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
+    PauseCircle, Play, Plus, Rocket, Send, Sparkles, Trash2, Upload, UserRound, WifiOff, XCircle,
 } from "lucide-react";
 import { Card, ConfirmDialog, type ConfirmRequest } from "../components/ui";
 import {
     ApiError, api, isBrowseEmailItem, type PipelineBrowseEmailItem, type PipelineBrowseItem,
-    type PipelineBrowseQueueItem, type PipelineRetro,
+    type PipelineBrowseQueueItem, type PipelineRetro, type PipelineRulesProposeRes,
 } from "../api";
 import {
     browseKindLabel, leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
@@ -306,6 +306,8 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [browseSeq, setBrowseSeq] = useState(0);
     const [expandedUid, setExpandedUid] = useState<number | null>(null);
     const [ingestErrs, setIngestErrs] = useState<Record<number, string>>({});
+const [fbIgnored, setFbIgnored] = useState<Record<number, string>>({});
+const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
     const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
     const [leadForm, setLeadForm] = useState(false);
@@ -434,6 +436,17 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                 setBrowseState("error");
                 setBrowseItems(null);
             });
+        return () => { alive = false; };
+    }, [col2Tab, browseTab, browseSeq]);
+    // M4b rules proposal: re-induct after every browse refresh of an email
+    // source (labels accumulate via feedback, so the proposal can change).
+    // Read leg — offline/404-transport degrade to "no proposal shown".
+    useEffect(() => {
+        if (col2Tab !== "browse" || !browseTab) return;
+        let alive = true;
+        api.pipelineSourceRulesPropose(browseTab)
+            .then((res) => { if (alive) setProposal(res.source === "offline" || res.rules == null ? null : res); })
+            .catch(() => { if (alive) setProposal(null); });
         return () => { alive = false; };
     }, [col2Tab, browseTab, browseSeq]);
     if (!config) {
@@ -671,6 +684,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         setBrowseTab(srcId);
         setExpandedUid(null);
         setIngestErrs({});
+        setFbIgnored({});
         if (srcId) setBrowseSeq((n) => n + 1);
     };
 
@@ -691,6 +705,52 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             .catch((err: unknown) => {
                 setNotice(null);
                 setIngestErrs((cur) => ({ ...cur, [item.uid]: failMsg(err) }));
+            })
+            .finally(() => setBusy(null));
+    };
+
+    // M4b: ignore one mailbox message (source.feedback reject — a mutation,
+    // never degraded). external_ref = message_id; the snapshot feeds the rule
+    // induction on the daemon side. The row flips to 已忽略 locally (the
+    // daemon keeps only the label, not a browse marker) and the proposal
+    // refreshes via browseSeq.
+    const ignoreEmail = (item: PipelineBrowseEmailItem) => {
+        if (!browseTab) return;
+        setBusy(`fb:${item.uid}`);
+        setIngestErrs((cur) => ({ ...cur, [item.uid]: "" }));
+        setNotice(`忽略处理中 · uid ${item.uid}…`);
+        api.pipelineSourceFeedback(browseTab, {
+            external_ref: item.message_id, decision: "reject", ingest: false,
+            snapshot: { subject: item.subject, from_addr: item.from_addr, excerpt: item.excerpt },
+        })
+            .then(() => {
+                setNotice(`uid ${item.uid} 已忽略 — 标记已记录，规则归纳随后更新`);
+                setFbIgnored((cur) => ({ ...cur, [item.uid]: item.message_id }));
+                setBrowseSeq((n) => n + 1);
+            })
+            .catch((err: unknown) => {
+                setNotice(null);
+                setIngestErrs((cur) => ({ ...cur, [item.uid]: failMsg(err) }));
+            })
+            .finally(() => setBusy(null));
+    };
+
+    // M4b: apply the proposed rules to the source config (source.rules.apply
+    // — a mutation). On success reload the pipeline config (the rules live in
+    // the source yaml) and drop the proposal card.
+    const applyRules = () => {
+        if (!browseTab || !proposal?.rules?.length) return;
+        setBusy("apply-rules");
+        setNotice("应用规则处理中…");
+        api.pipelineSourceRulesApply(browseTab, proposal.rules.map(({ field, matches }) => ({ field, matches })))
+            .then((res) => {
+                setNotice(`已应用 ${res.applied} 条规则到源配置 — 后续录取按新规则自动预筛`);
+                setProposal(null);
+                return refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(null);
+                setIngestErrs((cur) => ({ ...cur, [-1]: failMsg(err) }));
             })
             .finally(() => setBusy(null));
     };
@@ -956,6 +1016,30 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                                         <span>源浏览失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span>
                                                     </div>
                                                 )}
+                                                {browseState === "ok" && browseKind === "email" && proposal?.rules && proposal.rules.length > 0 && (
+                                                    <div className="rounded-xl border border-indigo-200/60 bg-indigo-50 px-3 py-2.5 text-xs dark:border-indigo-900 dark:bg-indigo-950/40">
+                                                        <div className="flex items-center gap-1.5 font-medium text-indigo-600 dark:text-indigo-300">
+                                                            <Sparkles size={13} />
+                                                            <span>规则建议 — 基于已标记样本自动归纳（接受 {proposal.based_on?.accept ?? 0} / 忽略 {proposal.based_on?.reject ?? 0}）</span>
+                                                        </div>
+                                                        <ul className="mt-1.5 space-y-1">
+                                                            {proposal.rules.map((r) => (
+                                                                <li key={`${r.field}:${r.matches}`} className="flex items-center gap-2 text-indigo-700 dark:text-indigo-200">
+                                                                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] dark:bg-zinc-900">
+                                                                        {r.field === "subject" ? "主题含" : r.field === "from" ? "发件人含" : "正文含"}
+                                                                    </span>
+                                                                    <span className="truncate font-medium">{r.matches}</span>
+                                                                    <span className="shrink-0 text-indigo-400">接受 {r.matched_accept} · 忽略 {r.matched_reject}</span>
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                        {ingestErrs[-1] && <div className="mt-1.5 font-medium text-red-600 dark:text-red-400">应用失败：{ingestErrs[-1]}</div>}
+                                                        <button type="button" onClick={applyRules} disabled={busy !== null}
+                                                            className="mt-2 rounded-lg bg-indigo-600 px-2.5 py-1 font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                                            应用规则到源配置
+                                                        </button>
+                                                    </div>
+                                                )}
                                                 {browseState === "ok" && browseItems && browseItems.length === 0 && (
                                                     <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
                                                         该源暂无待浏览数据{browseNote ? `（${browseNote}）` : ""}。
@@ -980,11 +1064,21 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                                                             className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs ${it.lead_id ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"}`}>
                                                                             <MailCheck size={11} />已入队
                                                                         </button>
+                                                                    ) : fbIgnored[it.uid] ? (
+                                                                        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500">
+                                                                            <EyeOff size={11} />已忽略
+                                                                        </span>
                                                                     ) : (
-                                                                        <button type="button" onClick={() => ingestEmail(it)} disabled={busy !== null}
-                                                                            className="shrink-0 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
-                                                                            录取
-                                                                        </button>
+                                                                        <>
+                                                                            <button type="button" onClick={() => ingestEmail(it)} disabled={busy !== null}
+                                                                                className="shrink-0 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                                                                录取
+                                                                            </button>
+                                                                            <button type="button" onClick={() => ignoreEmail(it)} disabled={busy !== null} title="忽略并标记为不要（用于规则归纳）"
+                                                                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs text-zinc-500 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800">
+                                                                                <EyeOff size={11} />忽略
+                                                                            </button>
+                                                                        </>
                                                                     )}
                                                                     <button type="button" onClick={() => setExpandedUid(expandedUid === it.uid ? null : it.uid)}
                                                                         title={expandedUid === it.uid ? "收起摘录" : "展开摘录"}

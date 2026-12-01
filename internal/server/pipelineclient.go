@@ -491,6 +491,73 @@ func (c *bizplaneClient) sourceIngest(source string, uid int64) (sourceIngestRes
 	return res, err
 }
 
+// sourceFeedback records one operator markup decision (M4b): accept/reject
+// on a browsed message, with the snapshot the induction learns from.
+type sourceFeedbackParams struct {
+	Source      string                 `json:"source"`
+	ExternalRef string                 `json:"external_ref"`
+	Decision    string                 `json:"decision"`
+	Snapshot    sourceFeedbackSnapshot `json:"snapshot"`
+	Ingest      bool                   `json:"ingest"`
+}
+
+type sourceFeedbackSnapshot struct {
+	Subject  string `json:"subject"`
+	FromAddr string `json:"from_addr"`
+	Excerpt  string `json:"excerpt"`
+}
+
+type sourceFeedbackResult struct {
+	FeedbackID int64  `json:"feedback_id"`
+	LeadID     string `json:"lead_id,omitempty"`
+	Created    bool   `json:"created"`
+}
+
+func (c *bizplaneClient) sourceFeedback(source, externalRef, decision string, snap sourceFeedbackSnapshot, ingest bool) (sourceFeedbackResult, error) {
+	var res sourceFeedbackResult
+	err := c.call("source.feedback", sourceFeedbackParams{
+		Source: source, ExternalRef: externalRef, Decision: decision,
+		Snapshot: snap, Ingest: ingest,
+	}, &res)
+	return res, err
+}
+
+// sourceRulesPropose reads the induced rule proposal for one source (read
+// leg). Rules ride as raw JSON (the shape is the browser's to render).
+type sourceRulesProposeResult struct {
+	Source  string          `json:"source"`
+	Rules   json.RawMessage `json:"rules"`
+	BasedOn json.RawMessage `json:"based_on"`
+}
+
+func (c *bizplaneClient) sourceRulesPropose(source string) (sourceRulesProposeResult, error) {
+	var res sourceRulesProposeResult
+	err := c.call("source.rules.propose", map[string]any{"source": source}, &res)
+	return res, err
+}
+
+// sourceRulesApply writes operator-approved rules back to the source yaml.
+type sourceRulesApplyParams struct {
+	Source string `json:"source"`
+	Rules  []struct {
+		Field   string `json:"field"`
+		Matches string `json:"matches"`
+	} `json:"rules"`
+}
+
+type sourceRulesApplyResult struct {
+	Applied int `json:"applied"`
+}
+
+func (c *bizplaneClient) sourceRulesApply(source string, rules []struct {
+	Field   string `json:"field"`
+	Matches string `json:"matches"`
+}) (sourceRulesApplyResult, error) {
+	var res sourceRulesApplyResult
+	err := c.call("source.rules.apply", sourceRulesApplyParams{Source: source, Rules: rules}, &res)
+	return res, err
+}
+
 // configGet returns the daemon's whole config (PascalCase keys — the
 // bizplane config struct has no json tags on the wire).
 func (c *bizplaneClient) configGet() (map[string]any, error) {

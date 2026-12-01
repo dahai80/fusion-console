@@ -267,6 +267,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/pipeline/report/{id}", s.auth.Require(s.handlePipelineReportGet))
 	m.HandleFunc("GET /api/pipeline/source/{id}/browse", s.auth.Require(s.handlePipelineSourceBrowse))
 	m.HandleFunc("POST /api/pipeline/source/{id}/ingest", s.auth.Require(s.handlePipelineSourceIngest))
+	m.HandleFunc("POST /api/pipeline/source/{id}/feedback", s.auth.Require(s.handlePipelineSourceFeedback))
+	m.HandleFunc("GET /api/pipeline/source/{id}/rules/propose", s.auth.Require(s.handlePipelineSourceRulesPropose))
+	m.HandleFunc("POST /api/pipeline/source/{id}/rules/apply", s.auth.Require(s.handlePipelineSourceRulesApply))
 
 	m.HandleFunc("GET /", s.handleStatic)
 }

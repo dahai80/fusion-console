@@ -135,7 +135,14 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   `GET /api/pipeline/project/{id}/retro` (`retro.get` — quote-vs-actual retro,
   read leg: -32000 no-retro → clean 404, transport down → offline envelope),
   `GET /api/pipeline/reports`, `GET /api/pipeline/report/{id}` (read leg
-  offline-degradable, get leg fail visible).
+  offline-degradable, get leg fail visible),
+  `GET /api/pipeline/source/{id}/browse` (M4a per-source browse),
+  `POST /api/pipeline/source/{id}/ingest` (M4a one-message ingest),
+  `POST /api/pipeline/source/{id}/feedback` (M4b accept/reject markup,
+  mutations never degrade), `GET /api/pipeline/source/{id}/rules/propose`
+  (M4b deterministic induction read, offline-degradable),
+  `POST /api/pipeline/source/{id}/rules/apply` (M4b persist rules into the
+  source yaml, fail visible).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
   project **code** (resolved to the bizplane project id server-side);
   `project/{id}/...` take the bizplane project id (emitted per task as

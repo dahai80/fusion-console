@@ -244,3 +244,167 @@ func TestPipelineSourceKindRaw(t *testing.T) {
 		t.Errorf("manual source = %#v", byID["manual-entry"])
 	}
 }
+
+// TestPipelineSourceFeedbackPassthrough pins the source.feedback proxy: the
+// markup rides the body verbatim, the result passes through, and a daemon
+// RPC error is a 502 with the daemon message (never degrades).
+func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method == "source.feedback" {
+			return rpcResult(`{"feedback_id":7,"lead_id":"lead-9","created":true}`)
+		}
+		return rpcErr(-32601, "method not found: "+method)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	req := httptest.NewRequest("POST", "/api/pipeline/source/client@example.com/feedback",
+		strings.NewReader(`{"external_ref":"<b@x>","decision":"accept","ingest":true,`+
+			`"snapshot":{"subject":"new inquiry","from_addr":"other@example.com","excerpt":"hello..."}}`))
+	req.SetPathValue("id", "client@example.com")
+	rec := httptest.NewRecorder()
+	s.handlePipelineSourceFeedback(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["feedback_id"] != float64(7) || body["lead_id"] != "lead-9" || body["created"] != true {
+		t.Errorf("body = %#v", body)
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if params["source"] != "client@example.com" || params["external_ref"] != "<b@x>" ||
+		params["decision"] != "accept" || params["ingest"] != true {
+		t.Errorf("upstream params = %#v", params)
+	}
+	snap, _ := params["snapshot"].(map[string]any)
+	if snap == nil || snap["subject"] != "new inquiry" || snap["from_addr"] != "other@example.com" {
+		t.Errorf("upstream snapshot = %#v", snap)
+	}
+
+	// Local input validation: bad decision and empty ref are 400s before the
+	// daemon is dialed.
+	fb2 := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	s2 := newPipelineTestServer(t, fb2.sock)
+	for _, body := range []string{
+		`{"external_ref":"<b@x>","decision":"maybe"}`,
+		`{"external_ref":"","decision":"accept"}`,
+		`{invalid`,
+	} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/pipeline/source/x/feedback", strings.NewReader(body))
+		r.SetPathValue("id", "x")
+		s2.handlePipelineSourceFeedback(rec, r)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body %q: status = %d, want 400", body, rec.Code)
+		}
+	}
+	if len(fb2.requests()) != 0 {
+		t.Fatalf("invalid feedback must not reach the daemon, got %d calls", len(fb2.requests()))
+	}
+
+	// Daemon RPC error -> 502 with the daemon message.
+	fb3 := startFakeBizplane(t, func(string) string {
+		return rpcErr(-32602, "rpc: source.feedback: decision must be accept or reject")
+	})
+	s3 := newPipelineTestServer(t, fb3.sock)
+	rec3 := httptest.NewRecorder()
+	r3 := httptest.NewRequest("POST", "/api/pipeline/source/x/feedback", strings.NewReader(`{"external_ref":"<b@x>","decision":"accept"}`))
+	r3.SetPathValue("id", "x")
+	s3.handlePipelineSourceFeedback(rec3, r3)
+	if rec3.Code != http.StatusBadGateway {
+		t.Errorf("rpc error status = %d, want 502", rec3.Code)
+	}
+}
+
+// TestPipelineSourceRulesProposeOfflineEnvelope pins the propose read leg:
+// transport failure -> offline envelope 200 (the proposal card simply does
+// not render); daemon payload passes through verbatim.
+func TestPipelineSourceRulesProposeOfflineEnvelope(t *testing.T) {
+	s := newPipelineTestServer(t, "/nonexistent/fc-biz/browse.sock")
+	req := httptest.NewRequest("GET", "/api/pipeline/source/email/rules/propose", nil)
+	req.SetPathValue("id", "email")
+	rec := httptest.NewRecorder()
+	s.handlePipelineSourceRulesPropose(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want offline envelope 200", rec.Code)
+	}
+	if decodeBody(t, rec)["source"] != "offline" {
+		t.Errorf("body = %s, want source=offline", rec.Body.String())
+	}
+
+	fb := startFakeBizplane(t, func(method string) string {
+		if method == "source.rules.propose" {
+			return rpcResult(`{"source":"email","rules":[{"field":"subject","matches":"quotation","matched_accept":3,"matched_reject":0}],"based_on":{"accept":3,"reject":2}}`)
+		}
+		return rpcErr(-32601, "method not found: "+method)
+	})
+	s2 := newPipelineTestServer(t, fb.sock)
+	rec2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest("GET", "/api/pipeline/source/email/rules/propose", nil)
+	r2.SetPathValue("id", "email")
+	s2.handlePipelineSourceRulesPropose(rec2, r2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("passthrough status = %d, body %s", rec2.Code, rec2.Body.String())
+	}
+	body := decodeBody(t, rec2)
+	rules, _ := body["rules"].([]any)
+	if len(rules) != 1 {
+		t.Fatalf("rules = %#v, want 1 verbatim rule", body["rules"])
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if params["source"] != "email" {
+		t.Errorf("upstream params = %#v, want source from the path value", params)
+	}
+}
+
+// TestPipelineSourceRulesApplyPassthrough pins the apply mutation leg: rules
+// ride the body, {applied} passes through, empty rules are a local 400,
+// daemon errors are 502s (never degrades).
+func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
+	fb := startFakeBizplane(t, func(method string) string {
+		if method == "source.rules.apply" {
+			return rpcResult(`{"applied":2}`)
+		}
+		return rpcErr(-32601, "method not found: "+method)
+	})
+	s := newPipelineTestServer(t, fb.sock)
+	req := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply",
+		strings.NewReader(`{"rules":[{"field":"subject","matches":"quotation"},{"field":"from","matches":"corp.com"}]}`))
+	req.SetPathValue("id", "email")
+	rec := httptest.NewRecorder()
+	s.handlePipelineSourceRulesApply(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if decodeBody(t, rec)["applied"] != float64(2) {
+		t.Errorf("body = %s, want applied=2", rec.Body.String())
+	}
+	params := fakeRequestParams(t, fb.requests()[0])
+	if params["source"] != "email" {
+		t.Errorf("upstream params = %#v", params)
+	}
+
+	fb2 := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	s2 := newPipelineTestServer(t, fb2.sock)
+	rec2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply", strings.NewReader(`{"rules":[]}`))
+	r2.SetPathValue("id", "email")
+	s2.handlePipelineSourceRulesApply(rec2, r2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Errorf("empty rules status = %d, want 400", rec2.Code)
+	}
+	if len(fb2.requests()) != 0 {
+		t.Fatalf("empty rules must not reach the daemon")
+	}
+
+	fb3 := startFakeBizplane(t, func(string) string {
+		return rpcErr(-32602, "rpc: source.rules.apply: rule 0 field must be subject, from, or body")
+	})
+	s3 := newPipelineTestServer(t, fb3.sock)
+	rec3 := httptest.NewRecorder()
+	r3 := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply",
+		strings.NewReader(`{"rules":[{"field":"sender","matches":"x"}]}`))
+	r3.SetPathValue("id", "email")
+	s3.handlePipelineSourceRulesApply(rec3, r3)
+	if rec3.Code != http.StatusBadGateway {
+		t.Errorf("daemon error status = %d, want 502", rec3.Code)
+	}
+}

@@ -1528,3 +1528,95 @@ func (s *Server) handlePipelineSourceIngest(w http.ResponseWriter, r *http.Reque
 	log.Printf("server: pipeline source ingested source=%s uid=%d lead=%s created=%t", id, req.UID, res.LeadID, res.Created)
 	writeJSON(w, http.StatusOK, res)
 }
+
+// handlePipelineSourceFeedback proxies source.feedback (M4b) — one operator
+// markup decision (accept/reject) on a browsed message. Mutation: never
+// degrades, same fail-visible contract as ingest.
+func (s *Server) handlePipelineSourceFeedback(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		ExternalRef string `json:"external_ref"`
+		Decision    string `json:"decision"`
+		Snapshot    struct {
+			Subject  string `json:"subject"`
+			FromAddr string `json:"from_addr"`
+			Excerpt  string `json:"excerpt"`
+		} `json:"snapshot"`
+		Ingest bool `json:"ingest"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if req.ExternalRef == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "external_ref must not be empty"})
+		return
+	}
+	if req.Decision != "accept" && req.Decision != "reject" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "decision must be accept or reject"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceFeedback(id, req.ExternalRef, req.Decision, sourceFeedbackSnapshot{
+		Subject: req.Snapshot.Subject, FromAddr: req.Snapshot.FromAddr, Excerpt: req.Snapshot.Excerpt,
+	}, req.Ingest)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline source feedback source=%s ref=%s decision=%s ingest=%t", id, req.ExternalRef, req.Decision, req.Ingest)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceRulesPropose proxies source.rules.propose (M4b read
+// leg) — the induced rule proposal for one source. Daemon RPC error -> 502,
+// transport failure -> offline envelope 200 (proposal card simply does not
+// render).
+func (s *Server) handlePipelineSourceRulesPropose(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceRulesPropose(id)
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceRulesApply proxies source.rules.apply (M4b) — write
+// the operator-approved rules into the source yaml. Mutation: never
+// degrades.
+func (s *Server) handlePipelineSourceRulesApply(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Rules []struct {
+			Field   string `json:"field"`
+			Matches string `json:"matches"`
+		} `json:"rules"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if len(req.Rules) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rules must not be empty"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceRulesApply(id, req.Rules)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline source rules applied source=%s rules=%d", id, res.Applied)
+	writeJSON(w, http.StatusOK, res)
+}
