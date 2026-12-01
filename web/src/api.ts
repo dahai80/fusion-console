@@ -259,6 +259,8 @@ export const api = {
     teamChatPoll: (id: number) =>
     req<{ messages: { role: string; content: string; meta?: string }[] }>(`/api/team/chat_poll?conversation_id=${id}`),
   teamTeams: () => req<{ teams: Record<string, any>[] }>("/api/team/teams"),
+  // Daemon registered agents for the add-member pick-list (real workers only).
+  teamAgents: () => req<{ agents: Record<string, any>[] }>("/api/team/agents"),
   // Run replay (issue #45 F2): read-only proxies over the daemon RPCs.
   teamRuns: (team: string | undefined, taskId: string) =>
     req<Record<string, any>>(`/api/team/runs?task_id=${encodeURIComponent(taskId)}${team ? `&team=${encodeURIComponent(team)}` : ""}`),
@@ -300,7 +302,7 @@ export const api = {
     req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
   pipelineLeadOp: (id: string, op: string) =>
     req<PipelineLeadOpRes>(`/api/pipeline/lead/${encodeURIComponent(id)}/op`, { method: "POST", body: JSON.stringify({ op }) }),
-  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string }) =>
+  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string; price?: string }) =>
     req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
   pipelineProjectAudit: (id: string) =>
     req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),
@@ -312,10 +314,28 @@ export const api = {
     req<PipelineAcceptRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/accept`, { method: "POST" }),
   pipelineTransmit: (projectId: string) =>
     req<PipelineTransmitRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/transmit`, { method: "POST", body: "{}" }),
+  pipelineProjectResume: (projectId: string) =>
+    req<PipelineResumeRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/resume`, { method: "POST", body: "{}" }),
   pipelineReports: () =>
     req<PipelineReportsRes>("/api/pipeline/reports"),
   pipelineReport: (id: string) =>
     req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
+  pipelineRetro: (projectId: string) =>
+    req<PipelineRetroRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/retro`),
+  pipelineSourceBrowse: (id: string, limit?: number) =>
+    req<PipelineBrowseRes>(`/api/pipeline/source/${encodeURIComponent(id)}/browse${limit ? `?limit=${limit}` : ""}`),
+  pipelineSourceIngest: (id: string, uid: number) =>
+    req<PipelineIngestRes>(`/api/pipeline/source/${encodeURIComponent(id)}/ingest`, { method: "POST", body: JSON.stringify({ uid }) }),
+  pipelineSourceFeedback: (id: string, body: { external_ref: string; decision: "accept" | "reject"; ingest: boolean; snapshot: { subject: string; from_addr: string; excerpt: string } }) =>
+    req<PipelineFeedbackRes>(`/api/pipeline/source/${encodeURIComponent(id)}/feedback`, { method: "POST", body: JSON.stringify(body) }),
+  pipelineSourceRulesPropose: (id: string) =>
+    req<PipelineRulesProposeRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/propose`),
+  pipelineSourceRulesApply: (id: string, rules: { field: string; matches: string }[]) =>
+    req<PipelineRulesApplyRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/apply`, { method: "POST", body: JSON.stringify({ rules }) }),
+  pipelineOutboundConfigGet: () =>
+    req<PipelineOutboundConfig>("/api/pipeline/outbound/config"),
+  pipelineOutboundConfigUpdate: (cfg: PipelineOutboundConfig) =>
+    req<PipelineOutboundConfig>("/api/pipeline/outbound/config", { method: "POST", body: JSON.stringify(cfg) }),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -351,6 +371,10 @@ export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [k
 // sidecar-unavailable fallback (nothing sent, no receipt) — not an error.
 export type PipelineTransmitRes = { delivery_id: string; message_id?: string; sent: boolean; draft_mode: boolean };
 
+// M3a project.resume: clears the paused overlay of the project's open stage
+// run after a budget cap trip (overlay only — no auto re-dispatch).
+export type PipelineResumeRes = { project_id: string; stage: string; state: string };
+
 // M2 weekly report proxies: sent_at is "" until the daemon's self-send to
 // the operator address actually completed (sidecar down = artifact-only).
 // The offline envelope ({"source": "offline"}, HTTP 200) carries no reports
@@ -367,6 +391,100 @@ export type PipelineReportRes = {
   generated_at: string;
   sent_at: string;
   markdown: string;
+};
+
+// M3a retro proxy: one archived project's quote-vs-actual retro. Missing-data
+// sentinels mirror the bizplane wire: quote_price "" = no approved price
+// recorded; actual_cost 0 = no money actual recorded; variance_pct null = not
+// computable; zero token actuals = token data missing upstream (#826). The
+// retro panel renders each as an explicit missing line, never as "0". The
+// offline envelope ({"source": "offline"}, HTTP 200) carries no retro field;
+// the -32000 no-retro case surfaces as HTTP 404.
+export type PipelineRetro = {
+  project_id: string;
+  code: string;
+  title: string;
+  quote_price: string;
+  actual_cost: number;
+  actual_spend: { tokens_in: number; tokens_out: number };
+  variance_pct: number | null;
+  generated_at: string;
+};
+
+export type PipelineRetroRes = {
+  source?: "api" | "offline";
+  retro?: PipelineRetro | null;
+};
+
+// M4 source browse proxies: one configured source's rows (email tab = mailbox
+// messages; other kinds = queue rows). The offline envelope ({"source":
+// "offline"}, HTTP 200) carries no items — the browse panel renders it as a
+// distinct degraded state, never as an empty-but-healthy mailbox. Ingest is a
+// mutation: errors surface as 502 with the daemon message (fail visible).
+export type PipelineBrowseEmailItem = {
+  uid: number;
+  message_id: string;
+  subject: string;
+  from_addr: string;
+  date: string;
+  excerpt: string;
+  ingested: boolean;
+  lead_id?: string;
+};
+
+export type PipelineBrowseQueueItem = {
+  lead_id: string;
+  title: string;
+  status: string;
+  received_at: string;
+};
+
+export type PipelineBrowseItem = PipelineBrowseEmailItem | PipelineBrowseQueueItem;
+
+export const isBrowseEmailItem = (item: PipelineBrowseItem): item is PipelineBrowseEmailItem =>
+  "uid" in item;
+
+export type PipelineBrowseRes = {
+  source?: string;
+  kind?: string;
+  items?: PipelineBrowseItem[];
+  note?: string;
+};
+
+export type PipelineIngestRes = { lead_id: string; created: boolean };
+
+// M4b feedback markup: external_ref = message_id (email rows), decision =
+// accept (ingest as lead) or reject (ignore). The proposal card re-fetches
+// propose after every feedback — the daemon re-inducts from the labeled rows.
+export type PipelineFeedbackRes = { feedback_id: number; lead_id: string; created: boolean };
+
+export type PipelineRulesProposal = {
+  field: string;
+  matches: string;
+  matched_accept: number;
+  matched_reject: number;
+};
+
+export type PipelineRulesProposeRes = {
+  source?: string;
+  rules?: PipelineRulesProposal[];
+  based_on?: { accept: number; reject: number };
+};
+
+export type PipelineRulesApplyRes = { applied: number };
+
+// P4 outbound editor proxy: the daemon's outbound.yaml editor payload.
+// Credentials travel as keychain REF strings only — no secret material.
+// The offline envelope ({"source":"offline"}, HTTP 200) carries no fields.
+export type PipelineOutboundConfig = {
+  source?: "offline";
+  smtp_host?: string;
+  smtp_port?: number;
+  from?: string;
+  username?: string;
+  credential?: string;
+  transmit?: { enabled: boolean; credential: string };
+  report?: { to: string; credential: string; interval: string };
 };
 
 export type TeamSnapshot = {

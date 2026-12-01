@@ -180,10 +180,25 @@ type projectTransitionResult struct {
 	Status       string `json:"status"`
 }
 
+// M3a per-task budget pause: project.resume clears the paused overlay of the
+// project's open stage run (overlay only — projects.status is untouched).
+type projectResumeParams struct {
+	ProjectID string `json:"project_id"`
+}
+
+type projectResumeResult struct {
+	ProjectID string `json:"project_id"`
+	Stage     string `json:"stage"`
+	State     string `json:"state"`
+}
+
 type approvalRequestParams struct {
 	SubjectType string `json:"subject_type"`
 	SubjectHash string `json:"subject_hash,omitempty"`
 	Action      string `json:"action"`
+	// M3a: optional project binding — the daemon validates existence
+	// (-32602 on unknown) and stores it on the approvals row.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 type approvalRequestResult struct {
@@ -193,6 +208,9 @@ type approvalRequestResult struct {
 type approvalDecideParams struct {
 	ID       int64  `json:"id"`
 	Decision string `json:"decision"`
+	// M3a quote price capture at G1: optional operator-entered price stored
+	// in the approval snapshot (nil = legacy decide without price).
+	PriceOverride *string `json:"price_override,omitempty"`
 }
 
 type approvalDecideResult struct {
@@ -350,6 +368,32 @@ type reportGetResult struct {
 	Markdown    string `json:"markdown"`
 }
 
+// M3a task 6: retro.get wire shapes. retroSpend mirrors the per-project
+// token actual (costs table sums); retroRow mirrors the bizplane retro.get
+// retro object. Missing-data sentinels: QuotePrice "" = no approved price
+// recorded, ActualCost 0 = no money actual recorded, VariancePct nil = not
+// computable, zero token actuals = token data missing upstream (#826) —
+// the console panel renders each as an explicit missing line, never "0".
+type retroSpend struct {
+	TokensIn  int64 `json:"tokens_in"`
+	TokensOut int64 `json:"tokens_out"`
+}
+
+type retroRow struct {
+	ProjectID   string     `json:"project_id"`
+	Code        string     `json:"code"`
+	Title       string     `json:"title"`
+	QuotePrice  string     `json:"quote_price"`
+	ActualCost  float64    `json:"actual_cost"`
+	ActualSpend retroSpend `json:"actual_spend"`
+	VariancePct *float64   `json:"variance_pct"`
+	GeneratedAt string     `json:"generated_at"`
+}
+
+type retroGetResult struct {
+	Retro *retroRow `json:"retro"`
+}
+
 func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
 	var res runDispatchResult
 	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
@@ -397,6 +441,156 @@ func (c *bizplaneClient) reportList() (reportListResult, error) {
 func (c *bizplaneClient) reportGet(id string) (reportGetResult, error) {
 	var res reportGetResult
 	err := c.call("report.get", map[string]any{"id": id}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) retroGet(projectID string) (retroGetResult, error) {
+	var res retroGetResult
+	err := c.call("retro.get", map[string]any{"project_id": projectID}, &res)
+	return res, err
+}
+
+// M4 source browse wire shapes. source.browse lists one configured source's
+// rows: kind=email items are mailbox messages ({uid, message_id, subject,
+// from_addr, date, excerpt, ingested, lead_id?}); every other kind returns
+// queue rows ({lead_id, title, status, received_at}) plus note "queue rows".
+// Items differ per kind, so they ride through as raw JSON — the console
+// proxies them verbatim to the browser. source.ingest promotes one mailbox
+// message into a lead.
+type sourceBrowseParams struct {
+	Source string `json:"source"`
+	Limit  int    `json:"limit"`
+}
+
+type sourceBrowseResult struct {
+	Source string          `json:"source"`
+	Kind   string          `json:"kind"`
+	Items  json.RawMessage `json:"items"`
+	Note   string          `json:"note,omitempty"`
+}
+
+type sourceIngestParams struct {
+	Source string `json:"source"`
+	UID    int64  `json:"uid"`
+}
+
+type sourceIngestResult struct {
+	LeadID  string `json:"lead_id"`
+	Created bool   `json:"created"`
+}
+
+func (c *bizplaneClient) sourceBrowse(source string, limit int) (sourceBrowseResult, error) {
+	var res sourceBrowseResult
+	err := c.call("source.browse", sourceBrowseParams{Source: source, Limit: limit}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) sourceIngest(source string, uid int64) (sourceIngestResult, error) {
+	var res sourceIngestResult
+	err := c.call("source.ingest", sourceIngestParams{Source: source, UID: uid}, &res)
+	return res, err
+}
+
+// sourceFeedback records one operator markup decision (M4b): accept/reject
+// on a browsed message, with the snapshot the induction learns from.
+type sourceFeedbackParams struct {
+	Source      string                 `json:"source"`
+	ExternalRef string                 `json:"external_ref"`
+	Decision    string                 `json:"decision"`
+	Snapshot    sourceFeedbackSnapshot `json:"snapshot"`
+	Ingest      bool                   `json:"ingest"`
+}
+
+type sourceFeedbackSnapshot struct {
+	Subject  string `json:"subject"`
+	FromAddr string `json:"from_addr"`
+	Excerpt  string `json:"excerpt"`
+}
+
+type sourceFeedbackResult struct {
+	FeedbackID int64  `json:"feedback_id"`
+	LeadID     string `json:"lead_id,omitempty"`
+	Created    bool   `json:"created"`
+}
+
+func (c *bizplaneClient) sourceFeedback(source, externalRef, decision string, snap sourceFeedbackSnapshot, ingest bool) (sourceFeedbackResult, error) {
+	var res sourceFeedbackResult
+	err := c.call("source.feedback", sourceFeedbackParams{
+		Source: source, ExternalRef: externalRef, Decision: decision,
+		Snapshot: snap, Ingest: ingest,
+	}, &res)
+	return res, err
+}
+
+// sourceRulesPropose reads the induced rule proposal for one source (read
+// leg). Rules ride as raw JSON (the shape is the browser's to render).
+type sourceRulesProposeResult struct {
+	Source  string          `json:"source"`
+	Rules   json.RawMessage `json:"rules"`
+	BasedOn json.RawMessage `json:"based_on"`
+}
+
+func (c *bizplaneClient) sourceRulesPropose(source string) (sourceRulesProposeResult, error) {
+	var res sourceRulesProposeResult
+	err := c.call("source.rules.propose", map[string]any{"source": source}, &res)
+	return res, err
+}
+
+// sourceRulesApply writes operator-approved rules back to the source yaml.
+type sourceRulesApplyParams struct {
+	Source string `json:"source"`
+	Rules  []struct {
+		Field   string `json:"field"`
+		Matches string `json:"matches"`
+	} `json:"rules"`
+}
+
+type sourceRulesApplyResult struct {
+	Applied int `json:"applied"`
+}
+
+func (c *bizplaneClient) sourceRulesApply(source string, rules []struct {
+	Field   string `json:"field"`
+	Matches string `json:"matches"`
+}) (sourceRulesApplyResult, error) {
+	var res sourceRulesApplyResult
+	err := c.call("source.rules.apply", sourceRulesApplyParams{Source: source, Rules: rules}, &res)
+	return res, err
+}
+
+// outboundConfigGet reads the outbound.yaml editor payload (read leg).
+type outboundConfigResult struct {
+	SMTPHost   string               `json:"smtp_host"`
+	SMTPPort   int                  `json:"smtp_port"`
+	From       string               `json:"from"`
+	Username   string               `json:"username"`
+	Credential string               `json:"credential"`
+	Transmit   outboundTransmitWire `json:"transmit"`
+	Report     outboundReportWire   `json:"report"`
+}
+
+type outboundTransmitWire struct {
+	Enabled    bool   `json:"enabled"`
+	Credential string `json:"credential"`
+}
+
+type outboundReportWire struct {
+	To         string `json:"to"`
+	Credential string `json:"credential"`
+	Interval   string `json:"interval"`
+}
+
+func (c *bizplaneClient) outboundConfigGet() (outboundConfigResult, error) {
+	var res outboundConfigResult
+	err := c.call("outbound.config.get", nil, &res)
+	return res, err
+}
+
+// outboundConfigUpdate posts the edited fields (validated server-side by
+// the daemon; a daemon validation error is a 502 fail-visible).
+func (c *bizplaneClient) outboundConfigUpdate(p outboundConfigResult) (outboundConfigResult, error) {
+	var res outboundConfigResult
+	err := c.call("outbound.config.update", p, &res)
 	return res, err
 }
 
@@ -450,17 +644,23 @@ func (c *bizplaneClient) projectTransition(projectID, toState, reason string) (p
 	return res, err
 }
 
-func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action string) (int64, error) {
+func (c *bizplaneClient) projectResume(projectID string) (projectResumeResult, error) {
+	var res projectResumeResult
+	err := c.call("project.resume", projectResumeParams{ProjectID: projectID}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action, projectID string) (int64, error) {
 	var res approvalRequestResult
 	err := c.call("approval.request", approvalRequestParams{
-		SubjectType: subjectType, SubjectHash: subjectHash, Action: action,
+		SubjectType: subjectType, SubjectHash: subjectHash, Action: action, ProjectID: projectID,
 	}, &res)
 	return res.ID, err
 }
 
-func (c *bizplaneClient) approvalDecide(id int64, decision string) (approvalDecideResult, error) {
+func (c *bizplaneClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
 	var res approvalDecideResult
-	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision}, &res)
+	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision, PriceOverride: priceOverride}, &res)
 	return res, err
 }
 

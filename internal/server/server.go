@@ -261,9 +261,18 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/pipeline/project/{id}/outbound", s.auth.Require(s.handlePipelineProjectOutbound))
 	m.HandleFunc("POST /api/pipeline/project/{id}/transmit", s.auth.Require(s.handlePipelineProjectTransmit))
 	m.HandleFunc("POST /api/pipeline/project/{id}/accept", s.auth.Require(s.handlePipelineProjectAccept))
+	m.HandleFunc("POST /api/pipeline/project/{id}/resume", s.auth.Require(s.handlePipelineProjectResume))
 	m.HandleFunc("GET /api/pipeline/project/{id}/audit", s.auth.Require(s.handlePipelineProjectAudit))
+	m.HandleFunc("GET /api/pipeline/project/{id}/retro", s.auth.Require(s.handlePipelineProjectRetro))
 	m.HandleFunc("GET /api/pipeline/reports", s.auth.Require(s.handlePipelineReports))
 	m.HandleFunc("GET /api/pipeline/report/{id}", s.auth.Require(s.handlePipelineReportGet))
+	m.HandleFunc("GET /api/pipeline/source/{id}/browse", s.auth.Require(s.handlePipelineSourceBrowse))
+	m.HandleFunc("POST /api/pipeline/source/{id}/ingest", s.auth.Require(s.handlePipelineSourceIngest))
+	m.HandleFunc("POST /api/pipeline/source/{id}/feedback", s.auth.Require(s.handlePipelineSourceFeedback))
+	m.HandleFunc("GET /api/pipeline/source/{id}/rules/propose", s.auth.Require(s.handlePipelineSourceRulesPropose))
+	m.HandleFunc("POST /api/pipeline/source/{id}/rules/apply", s.auth.Require(s.handlePipelineSourceRulesApply))
+	m.HandleFunc("GET /api/pipeline/outbound/config", s.auth.Require(s.handlePipelineOutboundConfigGet))
+	m.HandleFunc("POST /api/pipeline/outbound/config", s.auth.Require(s.handlePipelineOutboundConfigUpdate))
 
 	m.HandleFunc("GET /", s.handleStatic)
 }

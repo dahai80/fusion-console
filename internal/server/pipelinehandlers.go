@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -82,6 +83,11 @@ type pipelineSourceOut struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
+	// M4: the raw bizplane source kind (email|platform|upload|manual) kept
+	// beside the mapped prototype kind — the S0 browse tabs label tabs with
+	// the bizplane vocabulary (邮箱/平台/上传/录入), which the chat/upload
+	// mapping collapses.
+	KindRaw string `json:"kind_raw,omitempty"`
 }
 
 type pipelineGateOut struct {
@@ -108,6 +114,10 @@ type pipelineTaskOut struct {
 	Detail    string            `json:"detail,omitempty"`
 	Docs      map[string]string `json:"docs"`
 	ProjectID string            `json:"project_id,omitempty"`
+	// M3a per-task budget pause: true while the project's open stage run
+	// overlay is paused (stage.paused with no resume after it) — the resume
+	// button wires on this field alone.
+	Paused bool `json:"paused,omitempty"`
 	// M2 task 4: the actionable delivery row for the transmit button —
 	// delivery_id is set only while the latest delivery is still pending
 	// (not accepted, no transmit receipt yet); delivery_approved reports the
@@ -229,9 +239,10 @@ func parseBPConfig(raw map[string]any) *bpConfig {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		kind := bizplaneSourceKind(bpStr(bpMap(sources[name]), "Kind"))
+		rawKind := bpStr(bpMap(sources[name]), "Kind")
+		kind := bizplaneSourceKind(rawKind)
 		bp.Sources = append(bp.Sources, pipelineSourceOut{
-			ID: name, Kind: kind, Name: name, Status: "ok",
+			ID: name, Kind: kind, Name: name, Status: "ok", KindRaw: rawKind,
 			Detail: "registered in bizplane config (read-only until M2 runtime registration)",
 		})
 	}
@@ -312,12 +323,43 @@ func stageGate(bp *bpConfig, stage bpStage) *pipelineGateOut {
 // approvalLegForStage returns the first hash-bound approval leg declared by
 // the stage (G0/G1/G1b/G5a bindings).
 func approvalLegForStage(stage bpStage) (gateSpec, string, bool) {
+	legs := approvalLegsForStage(stage)
+	if len(legs) == 0 {
+		return gateSpec{}, "", false
+	}
+	return legs[0].spec, legs[0].id, true
+}
+
+// approvalLegForStageEntry is one action-bearing gate binding: spec carries
+// the approval action/pattern, id the gate id (G1/G1b/...).
+type approvalLegForStageEntry struct {
+	spec gateSpec
+	id   string
+}
+
+// approvalLegsForStage returns EVERY action-bearing gate the stage binds, in
+// declared order (drill finding BP-10: a stage may bind more than one, e.g.
+// S1 binds G1 quote-approve + G1b award; filing only the first left the
+// transition blocked after partial success).
+func approvalLegsForStage(stage bpStage) []approvalLegForStageEntry {
+	var legs []approvalLegForStageEntry
 	for _, id := range stage.Gates {
 		if spec := pipelineGateSpecs[id]; spec.action != "" {
-			return spec, id, true
+			legs = append(legs, approvalLegForStageEntry{spec: spec, id: id})
 		}
 	}
-	return gateSpec{}, "", false
+	return legs
+}
+
+// firstActionGateID returns the first action-bearing gate id of the stage
+// ("" when none) — the leg that carries the operator-entered price.
+func firstActionGateID(stage bpStage) string {
+	for _, id := range stage.Gates {
+		if spec := pipelineGateSpecs[id]; spec.action != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 func stageHasHumanGate(bp *bpConfig, stage bpStage) bool {
@@ -512,6 +554,23 @@ func openStageFromEvents(events []auditEvent) (stage string, gateFailed bool) {
 	return stage, gateFailed
 }
 
+// stagePausedFromEvents reports whether the project's open stage overlay is
+// paused: the newest pause/resume event in the trail is a stage.paused with
+// no stage.resumed after it (M3a per-task budget pause). Only meaningful for
+// active projects with an open stage — the caller gates on that.
+func stagePausedFromEvents(events []auditEvent) bool {
+	paused := false
+	for _, ev := range events {
+		switch ev.Type {
+		case "stage.paused":
+			paused = true
+		case "stage.resumed":
+			paused = false
+		}
+	}
+	return paused
+}
+
 // lastEventStage is the most recent stage id mentioned in the trail (used
 // for archived/terminal projects whose runs are closed).
 func lastEventStage(events []auditEvent) string {
@@ -699,6 +758,13 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		default:
 			open, gateFailed := openStageFromEvents(evs)
 			task.StageID = open
+			// M3a: the budget pause overlay is the resume button's only
+			// trigger — an open stage whose newest pause/resume event is a
+			// pause (gate-blocked runs are a different overlay the daemon
+			// refuses to resume).
+			if !gateFailed && open != "" && stagePausedFromEvents(evs) {
+				task.Paused = true
+			}
 			switch {
 			case gateFailed:
 				task.State = "gated"
@@ -962,6 +1028,9 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		Action   string `json:"action"`
 		Artifact string `json:"artifact"`
 		Verdict  string `json:"verdict"`
+		// M3a quote price capture at G1: optional operator-entered price
+		// from the quote approval card; blank means decide without price.
+		Price string `json:"price"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -1019,11 +1088,16 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// Approval leg: hash-bound approval requested and immediately
-		// approved (one atomic handler call, Ruling 4).
-		if spec, _, ok := approvalLegForStage(stage); ok {
+		// Approval leg(s): every hash-bound approval the stage binds is
+		// requested and immediately approved (one atomic handler call,
+		// Ruling 4). A stage may bind MORE than one action-bearing gate
+		// (S1 binds G1 quote-approve + G1b award) — approving only the
+		// first left the second unbound and the transition 502'd after
+		// partial success (drill finding BP-10), so file every leg.
+		bound := make([]string, 0, len(approvalLegsForStage(stage)))
+		for _, leg := range approvalLegsForStage(stage) {
 			leadID := projectLeadID(eventsRes.Events)
-			path, err := resolveGateArtifact(spec, proj.Code, leadID, req.Artifact)
+			path, err := resolveGateArtifact(leg.spec, proj.Code, leadID, req.Artifact)
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
@@ -1033,12 +1107,26 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 				pipelineMutationError(w, err)
 				return
 			}
-			approvalID, err := s.bizplane.approvalRequest(spec.action, hash, spec.action)
+			// BP-14: the operator must see WHICH output each approval binds
+			// (drill finding: G5a binds delivery-package.md, not the
+			// launch-checklist the same stage also outputs; a binding
+			// mismatch on the wrong output was a bare "binding mismatch"
+			// with no pointer).
+			bound = append(bound, fmt.Sprintf("%s -> %s", leg.spec.action, filepath.Base(path)))
+			approvalID, err := s.bizplane.approvalRequest(leg.spec.action, hash, leg.spec.action, proj.ID)
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
 			}
-			if _, err := s.bizplane.approvalDecide(approvalID, "approve"); err != nil {
+			// M3a: operator-entered price on the quote approval card —
+			// blank stays the legacy no-price decide (fail-open on blank,
+			// the commercial call is the operator's). Only the first leg
+			// (the quote approval, G1) carries the operator-entered price.
+			var priceOverride *string
+			if trimmed := strings.TrimSpace(req.Price); trimmed != "" && leg.id == firstActionGateID(stage) {
+				priceOverride = &trimmed
+			}
+			if _, err := s.bizplane.approvalDecide(approvalID, "approve", priceOverride); err != nil {
 				pipelineMutationError(w, err)
 				return
 			}
@@ -1052,9 +1140,13 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("server: pipeline gate approved project=%s stage=%s -> %s", code, openStage, tr.CurrentStage)
+		notice := fmt.Sprintf("gate approved: %s -> %s", openStage, tr.CurrentStage)
+		if len(bound) > 0 {
+			notice += fmt.Sprintf(" (approval bound to: %s)", strings.Join(bound, ", "))
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
-			"notice": fmt.Sprintf("gate approved: %s -> %s", openStage, tr.CurrentStage),
+			"notice": notice,
 		})
 	case "reject":
 		if _, err := s.bizplane.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
@@ -1276,6 +1368,27 @@ func (s *Server) handlePipelineProjectTransmit(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, res)
 }
 
+// handlePipelineProjectResume proxies project.resume (M3a): clears the
+// paused overlay of the project's open stage run after a budget cap trip
+// (overlay only — projects.status untouched, no auto re-dispatch). Route id
+// is the bizplane project id; body is empty. Refusals (unknown project, run
+// not paused, inactive project) are daemon RPC errors surfaced as 502, fail
+// visible.
+func (s *Server) handlePipelineProjectResume(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.projectResume(id)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline project resumed project=%s stage=%s state=%s", id, res.Stage, res.State)
+	writeJSON(w, http.StatusOK, res)
+}
+
 // M2 TASK 10: WEEKLY REPORT HANDLERS
 
 // handlePipelineReports proxies report.list — the report ledger rows (id,
@@ -1310,5 +1423,239 @@ func (s *Server) handlePipelineReportGet(w http.ResponseWriter, r *http.Request)
 		pipelineMutationError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// M3a TASK 6: PROJECT RETRO
+
+// handlePipelineProjectRetro proxies retro.get — one archived project's
+// quote-vs-actual retro. Route id is the bizplane project id (same
+// convention as the audit/outbound routes). Read leg shaped like the reports
+// read leg, with one difference: the -32000 business code means "no retro
+// for this project" (only archived projects record one) — a clean 404-style
+// response for the frontend's "no retro yet" state, never a scary 502.
+// Other daemon RPC errors are 502 fail visible; a transport failure is the
+// offline envelope 200 (the panel must never show API data for demo data).
+func (s *Server) handlePipelineProjectRetro(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.retroGet(id)
+	if err != nil {
+		var rpcErr *pipelineRPCError
+		if !errors.As(err, &rpcErr) {
+			log.Printf("server: bizplane unreachable, serving offline pipeline retro: %v", err)
+			writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+			return
+		}
+		if rpcErr.Code == -32000 {
+			log.Printf("server: pipeline retro unavailable project=%s: %v", id, err)
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": rpcErr.Message})
+			return
+		}
+		log.Printf("server: bizplane retro rpc failed: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// M4 TASK 3: PER-SOURCE BROWSE (S0)
+
+// pipelineBrowseLimitDefault / Max bound the operator-facing row cap: absent
+// query param = 20, anything above the cap clamps to it, garbage is a 400.
+const (
+	pipelineBrowseLimitDefault = 20
+	pipelineBrowseLimitMax     = 200
+)
+
+// handlePipelineSourceBrowse proxies source.browse — one configured source's
+// rows (email tab = mailbox messages, other kinds = queue rows). Route id is
+// the config source NAME (rpc-sheet §4; the same string the state snapshot
+// emits as sources[].id — bizplane keys its Sources map by name). Read leg
+// shaped like the state snapshot: daemon RPC error -> 502 with the daemon
+// message, transport failure -> offline envelope 200 (never demo data as API).
+func (s *Server) handlePipelineSourceBrowse(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	limit := pipelineBrowseLimitDefault
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be a positive integer"})
+			return
+		}
+		limit = n
+	}
+	if limit > pipelineBrowseLimitMax {
+		limit = pipelineBrowseLimitMax
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceBrowse(id, limit)
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceIngest proxies source.ingest (M4) — promote one mailbox
+// message ({uid}) into a lead. Mutation: never degrades — disabled integration,
+// bad body and daemon RPC errors all fail visible (400/502), transport failure
+// included, so the 录取 button can never look like a silent success.
+func (s *Server) handlePipelineSourceIngest(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		UID int64 `json:"uid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceIngest(id, req.UID)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline source ingested source=%s uid=%d lead=%s created=%t", id, req.UID, res.LeadID, res.Created)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceFeedback proxies source.feedback (M4b) — one operator
+// markup decision (accept/reject) on a browsed message. Mutation: never
+// degrades, same fail-visible contract as ingest.
+func (s *Server) handlePipelineSourceFeedback(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		ExternalRef string `json:"external_ref"`
+		Decision    string `json:"decision"`
+		Snapshot    struct {
+			Subject  string `json:"subject"`
+			FromAddr string `json:"from_addr"`
+			Excerpt  string `json:"excerpt"`
+		} `json:"snapshot"`
+		Ingest bool `json:"ingest"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if req.ExternalRef == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "external_ref must not be empty"})
+		return
+	}
+	if req.Decision != "accept" && req.Decision != "reject" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "decision must be accept or reject"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceFeedback(id, req.ExternalRef, req.Decision, sourceFeedbackSnapshot{
+		Subject: req.Snapshot.Subject, FromAddr: req.Snapshot.FromAddr, Excerpt: req.Snapshot.Excerpt,
+	}, req.Ingest)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline source feedback source=%s ref=%s decision=%s ingest=%t", id, req.ExternalRef, req.Decision, req.Ingest)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceRulesPropose proxies source.rules.propose (M4b read
+// leg) — the induced rule proposal for one source. Daemon RPC error -> 502,
+// transport failure -> offline envelope 200 (proposal card simply does not
+// render).
+func (s *Server) handlePipelineSourceRulesPropose(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceRulesPropose(id)
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceRulesApply proxies source.rules.apply (M4b) — write
+// the operator-approved rules into the source yaml. Mutation: never
+// degrades.
+func (s *Server) handlePipelineSourceRulesApply(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		Rules []struct {
+			Field   string `json:"field"`
+			Matches string `json:"matches"`
+		} `json:"rules"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if len(req.Rules) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rules must not be empty"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceRulesApply(id, req.Rules)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline source rules applied source=%s rules=%d", id, res.Applied)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineOutboundConfigGet proxies outbound.config.get (Task 9 read
+// leg) — the P4 editor payload. Read leg: transport failure -> offline
+// envelope 200, daemon error -> 502 via pipelineStateFailure.
+func (s *Server) handlePipelineOutboundConfigGet(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	res, err := s.bizplane.outboundConfigGet()
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineOutboundConfigUpdate proxies outbound.config.update (Task 9
+// mutation) — the P4 editor save. Validation lives daemon-side; anything
+// that fails surfaces as 400/502, never degraded.
+func (s *Server) handlePipelineOutboundConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req outboundConfigResult
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	res, err := s.bizplane.outboundConfigUpdate(req)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline outbound config updated host=%s port=%d transmit=%v",
+		res.SMTPHost, res.SMTPPort, res.Transmit.Enabled)
 	writeJSON(w, http.StatusOK, res)
 }
