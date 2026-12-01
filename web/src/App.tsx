@@ -9,7 +9,6 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
-  LayoutDashboard,
   LogOut,
   MessageSquare,
   Moon,
@@ -17,6 +16,7 @@ import {
   CirclePause,
 
   Send,
+  Settings,
   Sparkles,
   Sun,
   Terminal,
@@ -33,7 +33,6 @@ import {
   Trash2,
   Download,
   ExternalLink,
-  Database,
   FileText,
   Gauge,
   Users,
@@ -42,7 +41,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, streamPOST, ApiError, type AgentInfo, type ChatDefault, type ChatTurn, type Conversation, type DispatchRun, type Message, type GatewayKey, type GatewayModelItem, type Provider, type WorkerSettings, type WorkerStatus } from "./api";
+import { api, streamPOST, ApiError, type AgentInfo, type ChatDefault, type ChatTurn, type Conversation, type DispatchRun, type Message, type GatewayKey, type GatewayModelItem, type Provider, type UsageRange, type WorkerSettings, type WorkerStatus } from "./api";
 import { applyAgentEvent, applyChatEvent, approvalAfter, createPacer, emptyTurn, followDelay, FOLLOW_MAX_FAILURES, isNetworkError, newTurnId, replayTurn, type TurnKind, type TurnView } from "./chatTurn";
 import { mergeEntries, supersedeWith } from "./chatTimeline";
 import { useStudio, StudioStatusCard } from "./StudioBootstrap";
@@ -54,7 +53,7 @@ import AgentsPage from "./agents/AgentsPage";
 import FeedbackPage, { type FeedbackEntry } from "./FeedbackPage";
 import { notifyFeedbackError, notifyFeedbackSuggestion } from "./feedbackBus";
 import type { FeedbackDraft } from "./api";
-import Dashboard from "./Dashboard";
+import TaskOverview from "./dashboard/TaskOverview";
 import { RagPage } from "./RagPage";
 import { ModelsPage } from "./ModelsPage";
 import TeamPage from "./TeamPage";
@@ -100,8 +99,34 @@ const chatMarkdownComponents: Components = {
   },
 };
 
-type Page = "dashboard" | "chat" | "agents" | "gateway" | "rag" | "team" | "pipeline" | "feedback" | "onboard";
-type Navigation = { page: Page; feedbackEntry?: FeedbackEntry & { id: number } };
+type Page = "work" | "agents" | "pipeline" | "setup" | "onboard";
+type Navigation = { page: Page; feedbackOpen: boolean; feedbackEntry?: FeedbackEntry & { id: number } };
+
+// Legacy tab values map onto the four-page IA on load (chat/dashboard → work,
+// team → agents, gateway/rag → setup; feedback opens the overlay over work).
+const PAGE_ALIAS: Record<string, Page> = {
+  chat: "work",
+  dashboard: "work",
+  work: "work",
+  team: "agents",
+  agents: "agents",
+  pipeline: "pipeline",
+  gateway: "setup",
+  rag: "setup",
+  setup: "setup",
+};
+function aliasPage(raw: string | null): Page | null {
+  return (raw && PAGE_ALIAS[raw]) || null;
+}
+function initialNavigation(): Navigation {
+  const q = new URLSearchParams(window.location.search);
+  const tab = q.get("tab");
+  // Legacy feedback deep link reopens as the overlay on the Work page.
+  if (tab === "feedback") return { page: "work", feedbackOpen: true };
+  // ?team=<name> deep links straight into the Agents surface, teams tab.
+  if (q.has("team")) return { page: "agents", feedbackOpen: false };
+  return { page: aliasPage(tab) ?? "work", feedbackOpen: false };
+}
 
 export default function App() {
   return (
@@ -114,28 +139,33 @@ export default function App() {
 function Shell() {
   // undefined = session check in flight, null = logged out, string = logged in
   const [user, setUser] = useState<string | null | undefined>(undefined);
-  const [{ page, feedbackEntry }, setNavigation] = useState<Navigation>(() => ({
-    page: new URLSearchParams(window.location.search).has("dashboard") ? "dashboard" : "chat",
-  }));
+  const [{ page, feedbackOpen, feedbackEntry }, setNavigation] = useState<Navigation>(initialNavigation);
   const setPage = useCallback((page: Page) => {
-    setNavigation((current) => current.page === page ? current : { page });
+    setNavigation((current) => current.page === page && !current.feedbackOpen ? current : { page, feedbackOpen: false });
   }, []);
   const openFeedback = (entry: FeedbackEntry) => {
     setNavigation((current) => ({
-      page: "feedback",
+      page: current.page,
+      feedbackOpen: true,
       feedbackEntry: { ...entry, id: (current.feedbackEntry?.id ?? 0) + 1 },
     }));
   };
+  const openFeedbackOverlay = useCallback(() => {
+    setNavigation((current) => current.feedbackOpen ? current : { ...current, feedbackOpen: true });
+  }, []);
+  const closeFeedback = useCallback(() => {
+    setNavigation((current) => current.feedbackOpen ? { ...current, feedbackOpen: false } : current);
+  }, []);
   const clearSession = useCallback(() => {
     setUser(null);
-    setNavigation(({ page }) => ({ page }));
+    setNavigation(({ page }) => ({ page, feedbackOpen: false }));
   }, []);
   const shellRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const shell = shellRef.current;
     const viewport = window.visualViewport;
-    if (!shell || page !== "chat" || !viewport || !matchMedia("(pointer: coarse)").matches) return;
+    if (!shell || page !== "work" || !viewport || !matchMedia("(pointer: coarse)").matches) return;
 
     // iOS shrinks and can pan the visual viewport while its keyboard is open.
     const fitChat = () => {
@@ -196,20 +226,21 @@ function Shell() {
   if (!user) return <Login onDone={setUser} />;
 
   return (
-    <div ref={shellRef} className={`flex h-dvh flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${page === "chat" ? "pointer-coarse:fixed pointer-coarse:inset-x-0 pointer-coarse:top-0" : ""}`}>
-      <TopBar user={user} page={page} setPage={setPage} onLogout={async () => { await api.logout(); clearSession(); }} onWizard={() => setPage("onboard")} />
+    <div ref={shellRef} className={`flex h-dvh flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${page === "work" ? "pointer-coarse:fixed pointer-coarse:inset-x-0 pointer-coarse:top-0" : ""}`}>
+      <TopBar user={user} page={page} setPage={setPage} onLogout={async () => { await api.logout(); clearSession(); }} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
       <main className="flex-1 min-h-0">
         {page === "onboard" && (
-          <Onboarding onExit={(to) => setPage(to)} />
+          <Onboarding onExit={(to) => setPage(aliasPage(to) ?? "work")} />
         )}
-        {page === "dashboard" && <Dashboard />}
-        {page === "chat" && <ChatPage onPage={setPage} />}
-        {page === "agents" && <AgentsPage />}
-        {page === "gateway" && <GatewayPage />}
-        {page === "rag" && <RagPage />}
-        {page === "team" && <TeamPage />}
-{page === "pipeline" && <PipelinePage />}
-        {page === "feedback" && <FeedbackPage key={feedbackEntry?.id} entry={feedbackEntry} />}
+        {page === "work" && <WorkPage />}
+        {page === "agents" && <AgentsSurface />}
+        {page === "pipeline" && <PipelinePage />}
+        {page === "setup" && <GatewayPage />}
+        {feedbackOpen && (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-zinc-50 dark:bg-zinc-950">
+            <FeedbackPage key={feedbackEntry?.id} entry={feedbackEntry} onClose={closeFeedback} />
+          </div>
+        )}
         <FeedbackToastHost openFeedback={openFeedback} />
       </main>
     </div>
@@ -285,9 +316,9 @@ function FeedbackToastHost({ openFeedback }: { openFeedback: (entry: FeedbackEnt
 }
 
 function TopBar({
-  user, page, setPage, onLogout, onWizard,
+  user, page, setPage, onLogout, onWizard, onFeedback,
 }: {
-  user: string; page: Page; setPage: (p: Page) => void; onLogout: () => void; onWizard: () => void;
+  user: string; page: Page; setPage: (p: Page) => void; onLogout: () => void; onWizard: () => void; onFeedback: () => void;
 }) {
   const { mode, setMode } = useTheme();
   const nextMode = nextThemeMode(mode);
@@ -319,14 +350,10 @@ function TopBar({
       <div className="flex min-w-0 items-center gap-4">
         <span className="hidden shrink-0 font-semibold tracking-tight sm:inline">fusion-console</span>
         <nav className="flex gap-1 overflow-x-auto">
-          {tab("chat", "Chat", MessageSquare)}
+          {tab("work", "Work", MessageSquare)}
           {tab("agents", "Agents", Bot)}
-          {tab("dashboard", "Dashboard", LayoutDashboard)}
-          {tab("gateway", "Gateway", Network)}
-          {tab("rag", "Knowledge Base", Database)}
-          {tab("team", "Team", Users)}
           {tab("pipeline", "Pipeline", Workflow)}
-          {tab("feedback", "Feedback", Megaphone)}
+          {tab("setup", "Setup", Settings)}
         </nav>
       </div>
       <div className="flex items-center gap-2 text-sm text-zinc-500">
@@ -340,7 +367,7 @@ function TopBar({
             </span>
           )}
         </button>
-        <UserMenu user={user} onLogout={onLogout} onWizard={onWizard} />
+        <UserMenu user={user} onLogout={onLogout} onWizard={onWizard} onFeedback={onFeedback} />
       </div>
     </header>
   );
@@ -349,7 +376,7 @@ function TopBar({
 // UserMenu is the top-right account dropdown: avatar trigger, live setup
 // progress with a one-click way back into the onboarding wizard, the
 // one-click gateway API key (for users who skipped the wizard), and logout.
-function UserMenu({ user, onLogout, onWizard }: { user: string; onLogout: () => void; onWizard: () => void }) {
+function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLogout: () => void; onWizard: () => void; onFeedback: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rawKey, setRawKey] = useState("");
@@ -453,6 +480,12 @@ function UserMenu({ user, onLogout, onWizard }: { user: string; onLogout: () => 
             )}
             {err && <p className="text-xs text-red-500">{err}</p>}
             <button
+              onClick={() => { setOpen(false); onFeedback(); }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              <Megaphone size={14} /> 反馈 Feedback
+            </button>
+            <button
               onClick={onLogout}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
@@ -461,6 +494,135 @@ function UserMenu({ user, onLogout, onWizard }: { user: string; onLogout: () => 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// Work = the home surface: chat + dispatch feed, a live counts strip folded
+// from the Dashboard (running agents / open gates / today cost), and the
+// usage charts (TaskOverview includes UsageCharts) as a collapsible bottom
+// panel.
+function WorkPage() {
+  const [range, setRange] = useState<UsageRange>("week");
+  const [usageOpen, setUsageOpen] = useState(true);
+  return (
+    <div className="flex h-full flex-col">
+      <WorkStrip />
+      <div className="min-h-0 flex-1">
+        <ChatPage />
+      </div>
+      <div className="shrink-0 border-t border-zinc-200/80 bg-zinc-50/60 dark:border-zinc-800 dark:bg-zinc-950/60">
+        <button
+          type="button"
+          aria-expanded={usageOpen}
+          onClick={() => setUsageOpen(!usageOpen)}
+          className="flex w-full items-center gap-2 px-4 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
+        >
+          {usageOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          Usage & tasks
+        </button>
+        {usageOpen && (
+          <div className="h-[42vh] overflow-y-auto border-t border-zinc-200/70 dark:border-zinc-800">
+            <TaskOverview range={range} onRange={setRange} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Live counts for the Work strip. Gates come from the pipeline state proxy —
+// degraded mode (daemon down) shows "—" instead of a fake zero.
+function WorkStrip() {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [gates, setGates] = useState<number | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    const tick = () => {
+      api.workersStatus().then((r) => {
+        if (!stopped) setBusy((r.workers ?? []).filter((w) => w.busy).length);
+      }).catch(() => { if (!stopped) setBusy(null); });
+      api.pipelineState().then((r) => {
+        if (stopped) return;
+        const tasks = (r.config?.tasks as { state?: string }[] | undefined) ?? [];
+        setGates(r.source === "api" ? tasks.filter((t) => t.state === "gated" || t.state === "approval").length : null);
+      }).catch(() => { if (!stopped) setGates(null); });
+    };
+    tick();
+    const t = setInterval(tick, 8000);
+    return () => { stopped = true; clearInterval(t); };
+  }, []);
+  const figure = (value: number | null) => (
+    <span className="font-semibold text-zinc-700 dark:text-zinc-200">{value === null ? "—" : value}</span>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-zinc-200/80 px-4 py-1.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+      <span className="inline-flex items-center gap-1.5">
+        <Bot size={13} className="text-indigo-500" /> running agents {figure(busy)}
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <Workflow size={13} className="text-indigo-500" /> open gates {figure(gates)}
+      </span>
+      <TodayCost />
+    </div>
+  );
+}
+
+// One compact figure: today's spend. GET /api/costs returns per-day rows with
+// no server-side today aggregate, so bucket client-side on the local day.
+function TodayCost() {
+  const [usd, setUsd] = useState<number | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    const load = () => api.costs().then((r) => {
+      if (stopped) return;
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const rows = (r.report ?? []) as { day?: string; cost_usd?: number }[];
+      setUsd(rows.filter((c) => c.day === today).reduce((s, c) => s + (c.cost_usd ?? 0), 0));
+    }).catch(() => { if (!stopped) setUsd(null); });
+    load();
+    const t = setInterval(load, 60000);
+    return () => { stopped = true; clearInterval(t); };
+  }, []);
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Gauge size={13} className="text-indigo-500" /> today cost{" "}
+      <span className="font-semibold text-zinc-700 dark:text-zinc-200">{usd === null ? "…" : `$${usd.toFixed(2)}`}</span>
+    </span>
+  );
+}
+
+// Agents surface: worker/brain config plus the studio teams view (folded
+// Team page) as inner tabs. A ?team=<name> deep link lands on the teams tab
+// with that team selected (TeamPage reads the param itself on mount).
+function AgentsSurface() {
+  const [tab, setTab] = useState<"workers" | "teams">(() =>
+    new URLSearchParams(window.location.search).has("team") ? "teams" : "workers");
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 px-4 pt-2 dark:border-zinc-800">
+        <div className="flex">
+          {([["workers", "Workers", Bot], ["teams", "Teams", Users]] as const).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              aria-pressed={tab === id}
+              onClick={() => setTab(id)}
+              className={`inline-flex items-center gap-2 rounded-t-xl px-4 py-2 text-sm font-medium transition-colors ${
+                tab === id
+                  ? "border border-b-0 border-zinc-200/80 bg-white text-indigo-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-indigo-400"
+                  : "text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
+              }`}
+            >
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+        </div>
+        <TodayCost />
+      </div>
+      <div className="min-h-0 flex-1">
+        {tab === "workers" ? <AgentsPage /> : <div className="h-full overflow-y-auto"><TeamPage /></div>}
+      </div>
     </div>
   );
 }
@@ -523,7 +685,7 @@ const RESUME_FOLLOWING = "已重新连上，回复还在后台生成";
 const NETWORK_DOWN = "连不上 console，请检查网络后重试";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-function ChatPage({ onPage }: { onPage: (p: Page) => void }) {
+function ChatPage() {
   const [convs, setConvs] = useState<Conversation[]>([]);
   // Sidebar history tabs: chats vs teams. The Teams tab bootstraps the
   // agent-studio integration (status + consented install) and lists live
