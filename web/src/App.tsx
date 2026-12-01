@@ -146,20 +146,14 @@ function Shell() {
   // undefined = session check in flight, null = logged out, string = logged in
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [{ page, feedbackOpen, feedbackEntry }, setNavigation] = useState<Navigation>(initialNavigation);
-  // One shared poll of the pipeline state proxy: drives the top-bar tab
-  // visibility and the palette Gates group (no second poll).
+  // One shared poll of the pipeline state proxy: drives the palette Gates
+  // group (no second poll).
   const pipelineTasks = usePipelineLive();
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Conversation titles for the palette, published by ChatPage over the
   // fc:chat-sessions window event — reads the existing poll, no new fetch.
   const [sessions, setSessions] = useState<{ id: string; title: string }[]>([]);
   const { mode, setMode } = useTheme();
-  // Idle-hide: the Pipeline tab shows only while the pipeline has something
-  // live. One predicate covers both conditions — any task not in a terminal
-  // state is either an active project or a pending gate (gated / approval are
-  // non-terminal). null (degraded / daemon down) counts as idle;
-  // ?tab=pipeline still force-opens the tab via page === "pipeline".
-  const pipelineActive = !!pipelineTasks?.some((t) => t.state !== "done" && t.state !== "rejected");
   const setPage = useCallback((page: Page) => {
     setNavigation((current) => current.page === page && !current.feedbackOpen ? current : { page, feedbackOpen: false });
   }, []);
@@ -304,7 +298,7 @@ function Shell() {
 
   return (
     <div ref={shellRef} className={`flex h-dvh flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${page === "work" ? "pointer-coarse:fixed pointer-coarse:inset-x-0 pointer-coarse:top-0" : ""}`}>
-      <TopBar user={user} page={page} setPage={setPage} pipelineActive={pipelineActive} onLogout={onLogout} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
+      <TopBar user={user} page={page} setPage={setPage} onLogout={onLogout} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
       <main className="flex-1 min-h-0">
         {page === "onboard" && (
           <Onboarding onExit={(to) => setPage(aliasPage(to) ?? "work")} />
@@ -395,9 +389,9 @@ function FeedbackToastHost({ openFeedback }: { openFeedback: (entry: FeedbackEnt
 }
 
 function TopBar({
-  user, page, setPage, pipelineActive, onLogout, onWizard, onFeedback,
+  user, page, setPage, onLogout, onWizard, onFeedback,
 }: {
-  user: string; page: Page; setPage: (p: Page) => void; pipelineActive: boolean; onLogout: () => void; onWizard: () => void; onFeedback: () => void;
+  user: string; page: Page; setPage: (p: Page) => void; onLogout: () => void; onWizard: () => void; onFeedback: () => void;
 }) {
   const { mode, setMode } = useTheme();
   const nextMode = nextThemeMode(mode);
@@ -432,9 +426,7 @@ function TopBar({
           {tab("work", "Work", MessageSquare)}
           {tab("agents", "Agents", Bot)}
           {tab("dashboard", "Dashboard", LayoutDashboard)}
-          {/* Idle-hidden while the pipeline has nothing live; a ?tab=pipeline
-              deep link keeps it visible via page === "pipeline". */}
-          {(pipelineActive || page === "pipeline") && tab("pipeline", "Pipeline", Workflow)}
+          {tab("pipeline", "Pipeline", Workflow)}
           {tab("setup", "Setup", Settings)}
         </nav>
       </div>
