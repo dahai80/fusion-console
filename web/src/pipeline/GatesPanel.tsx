@@ -13,8 +13,9 @@ type GatesPanelProps = {
 
 // GatesPanel: the 项目任务 list. Carries the Task 7 gate-list keyboard keys —
 // focus flag + roving selection index over the task list. Buttons stay the
-// source of truth — j/k only move the highlight; Enter/a/r call the same
-// openTask / act handlers the rows and approval buttons call.
+// source of truth — j/k move the highlight AND open the row (ring == detail
+// selection); Enter/a/r act on the currently selected task so the keyboard
+// and the detail pane can never disagree.
 export default function GatesPanel({ tasks, stageMap, selectedId, gateKeys, openTask, act }: GatesPanelProps) {
     const [gateFocus, setGateFocus] = useState(false);
     const [gateIdx, setGateIdx] = useState(0);
@@ -23,10 +24,14 @@ export default function GatesPanel({ tasks, stageMap, selectedId, gateKeys, open
         const k = e.key.toLowerCase();
         if (k !== "j" && k !== "k" && e.key !== "Enter" && k !== "a" && k !== "r") return;
         if (tasks.length === 0) return;
-        const task = tasks[gateIdxClamped];
+        // a/r target: the task shown in the detail pane (selectedId), falling
+        // back to the ring position when the selection is not a task row.
+        const task = tasks.find((t) => t.id === selectedId) ?? tasks[gateIdxClamped];
         if (k === "j" || k === "k") {
             e.preventDefault();
-            setGateIdx(Math.min(tasks.length - 1, Math.max(0, gateIdxClamped + (k === "j" ? 1 : -1))));
+            const nextIdx = Math.min(tasks.length - 1, Math.max(0, gateIdxClamped + (k === "j" ? 1 : -1)));
+            setGateIdx(nextIdx);
+            openTask(tasks[nextIdx].id);
             return;
         }
         if (e.key === "Enter") {

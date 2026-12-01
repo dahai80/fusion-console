@@ -41,6 +41,8 @@ function initialNavigation(): Navigation {
   if (tab === "feedback") return { page: "work", feedbackOpen: true };
   // ?team=<name> deep links straight into the Agents surface, teams tab.
   if (q.has("team")) return { page: "agents", feedbackOpen: false };
+  // Legacy bare ?dashboard deep link (old App read q.has("dashboard")).
+  if (q.has("dashboard")) return { page: "dashboard", feedbackOpen: false };
   return { page: aliasPage(tab) ?? "work", feedbackOpen: false };
 }
 
@@ -57,8 +59,9 @@ function Shell() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [{ page, feedbackOpen, feedbackEntry }, setNavigation] = useState<Navigation>(initialNavigation);
   // One shared poll of the pipeline state proxy: drives the palette Gates
-  // group (no second poll).
-  const pipelineTasks = usePipelineLive();
+  // group (no second poll). Login-gated: no 401 spam from the splash/login
+  // screens before a session exists.
+  const pipelineTasks = usePipelineLive(!!user);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Session list (Task 8): the conversation rows live here in Shell — ChatPage
   // renders them through props and keeps them fresh via its existing 4s poll,
@@ -254,9 +257,10 @@ function Splash() {
 // second interval.
 type PipelineTasks = { id?: string; title?: string; state?: string }[] | null;
 
-function usePipelineLive(): PipelineTasks {
+function usePipelineLive(enabled: boolean): PipelineTasks {
   const [tasks, setTasks] = useState<PipelineTasks>(null);
   useEffect(() => {
+    if (!enabled) return;
     let stopped = false;
     const tick = () => {
       api.pipelineState().then((r) => {
@@ -267,6 +271,6 @@ function usePipelineLive(): PipelineTasks {
     tick();
     const t = setInterval(tick, 8000);
     return () => { stopped = true; clearInterval(t); };
-  }, []);
+  }, [enabled]);
   return tasks;
 }

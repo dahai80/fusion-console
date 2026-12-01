@@ -33,6 +33,11 @@ export default function CommandPalette({ open, onClose, items }: { open: boolean
   }, [open]);
 
   useEffect(() => { setSelected(0); }, [query]);
+  // The 4s convs poll can swap rows mid-search; clamp so `selected` never
+  // points past the list (Enter would silently no-op).
+  useEffect(() => {
+    setSelected((s) => Math.min(s, Math.max(0, rows.length - 1)));
+  }, [rows.length]);
 
   // Keep the arrow-key selection visible without jumping the scroll on hover.
   useEffect(() => {
