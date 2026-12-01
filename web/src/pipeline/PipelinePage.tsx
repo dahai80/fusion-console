@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Inbox, ListChecks, Loader2, Rocket } from "lucide-react";
+import { Inbox, ListChecks, Loader2, Play, Rocket, Square } from "lucide-react";
 import { Card, ConfirmDialog } from "../components/ui";
 import { api } from "../api";
 import {
@@ -47,6 +47,44 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
     // SourceBrowsePanel (Task 8 extraction).
     const [browseTab, setBrowseTab] = useState<string | null>(null);
     const [browseTick, setBrowseTick] = useState(0);
+    // Daemon lifecycle controls: daemonDown = integration enabled but the
+    // UDS socket does not answer (start button shows); busy while a start/
+    // stop round trip is in flight; daemonError surfaces a failed start/stop
+    // verbatim — never a silent no-op.
+    const [daemonDown, setDaemonDown] = useState(false);
+    const [daemonBusy, setDaemonBusy] = useState(false);
+    const [daemonError, setDaemonError] = useState<string | null>(null);
+
+    const checkDaemon = () => {
+        api.pipelineDaemonStatus()
+            .then((res) => setDaemonDown(res.enabled && !res.running))
+            .catch(() => setDaemonDown(false));
+    };
+
+    const startDaemon = () => {
+        setDaemonBusy(true);
+        setDaemonError(null);
+        api.pipelineDaemonStart()
+            .then(() => {
+                refresh();
+                checkDaemon();
+            })
+            .catch((err) => setDaemonError(failMsg(err)))
+            .finally(() => setDaemonBusy(false));
+    };
+
+    const stopDaemon = () => {
+        if (!window.confirm("停止 bizplane daemon？运行中的流水线状态保留，但轮询和探针暂停。")) return;
+        setDaemonBusy(true);
+        setDaemonError(null);
+        api.pipelineDaemonStop()
+            .then(() => {
+                refresh();
+                checkDaemon();
+            })
+            .catch((err) => setDaemonError(failMsg(err)))
+            .finally(() => setDaemonBusy(false));
+    };
 
     useEffect(() => {
         void loadPipelineConfig().then(({ config: cfg, source: src }) => {
@@ -55,6 +93,7 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
             setSelectedId(cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null);
         });
         refreshReports();
+        checkDaemon();
     }, []);
 
     // M2 task 10: refresh the report ledger (sent_at flips once the daemon's
@@ -88,6 +127,7 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
                 : cfg.tasks.find((t) => t.state === "approval")?.id ?? cfg.tasks[0]?.id ?? null));
         });
         refreshReports();
+        checkDaemon();
     };
 
     const {
@@ -240,6 +280,26 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
                 <span className="rounded-full border border-zinc-200/80 bg-white px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
                     {source === "api" ? "API · bizplane 控制面" : "离线 · 内置 demo 配置"}
                 </span>
+                {source === "api" && !daemonDown && (
+                    <button type="button" onClick={stopDaemon} disabled={daemonBusy} title="停止 bizplane daemon"
+                        className="flex items-center gap-1 rounded-lg border border-zinc-200/80 px-2 py-1 text-xs text-zinc-500 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800">
+                        {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />}停止 daemon
+                    </button>
+                )}
+                {source === "offline" && daemonDown && (
+                    <span className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+                        bizplane daemon 未运行
+                        <button type="button" onClick={startDaemon} disabled={daemonBusy}
+                            className="flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50">
+                            {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} />}启动
+                        </button>
+                    </span>
+                )}
+                {daemonError && (
+                    <span className="rounded-xl border border-red-300 bg-red-50 px-2.5 py-1 text-xs text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+                        {daemonError}
+                    </span>
+                )}
                 <div className="flex overflow-hidden rounded-xl border border-zinc-200/80 text-xs dark:border-zinc-800">
                     <button type="button" onClick={() => { setMode("prepare"); setStageId(null); setLeadForm(false); setSelectedLeadId(null); setSelectedReportId(null); setCol2Tab("queue"); }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 transition ${mode === "prepare" ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>

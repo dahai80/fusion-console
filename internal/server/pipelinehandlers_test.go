@@ -1450,3 +1450,52 @@ func TestPipelineStateSkipsStalePendingDelivery(t *testing.T) {
 		t.Errorf("stale pending delivery must not wire a transmit button (latest row is accepted), got %#v", task)
 	}
 }
+
+// TestPipelineDaemonStatusDisabled pins the disabled-integration leg: no
+// bizplane section in config means enabled=false, running=false — the
+// frontend must render no daemon controls at all.
+func TestPipelineDaemonStatusDisabled(t *testing.T) {
+	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
+	s := &Server{cfg: &config.Config{Bizplane: config.BizplaneConfig{Enabled: false}}}
+	rec := httptest.NewRecorder()
+	s.handlePipelineDaemonStatus(rec, httptest.NewRequest("GET", "/api/pipeline/daemon/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["enabled"] != false || body["running"] != false {
+		t.Fatalf("body = %#v, want enabled=false running=false", body)
+	}
+}
+
+// TestPipelineDaemonStartDisabled pins fail-visible on a start attempt with
+// the integration off: 400-class error, never a silent OK.
+func TestPipelineDaemonStartDisabled(t *testing.T) {
+	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
+	s := &Server{cfg: &config.Config{Bizplane: config.BizplaneConfig{Enabled: false}}}
+	rec := httptest.NewRecorder()
+	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
+	if rec.Code == http.StatusOK {
+		t.Fatalf("start with integration disabled must not succeed, body %s", rec.Body.String())
+	}
+}
+
+// TestPipelineDaemonStartAlreadyRunning pins the idempotent leg: when the
+// socket already answers, start reports already=true without touching the
+// lifecycle script (the script path points at a nonexistent file — an
+// invocation would fail).
+func TestPipelineDaemonStartAlreadyRunning(t *testing.T) {
+	fb := startFakeBizplane(t, func(string) string { return "" })
+	s := newPipelineTestServer(t, fb.sock)
+	// fakeBizplane serves the same UDS socket, so the dial probe answers.
+	s.cfg.Bizplane.StartScript = t.TempDir() + "/definitely-missing-start.sh"
+	rec := httptest.NewRecorder()
+	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if body["already"] != true || body["running"] != true {
+		t.Fatalf("body = %#v, want already=true running=true", body)
+	}
+}
