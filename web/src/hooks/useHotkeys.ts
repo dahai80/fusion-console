@@ -13,9 +13,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 // Global keyboard hotkeys. Map keys are single keys ("n"), space-separated
-// sequences ("g w"), or "mod+<key>" combos ("mod+k"). The listener skips
-// events from typing targets and plain modifier chords (meta/ctrl) unless
-// the map itself registers a mod combo; sequence buffers expire after 1s.
+// sequences ("g w"), or "mod+<key>" combos ("mod+k"). Plain-key events from
+// typing targets are skipped; mod chords fire anywhere. Sequence buffers
+// expire after 1s.
 export function useHotkeys(map: HotkeyMap, opts?: { enabled?: () => boolean }) {
   const mapRef = useRef(map);
   const enabledRef = useRef(opts?.enabled);
@@ -37,12 +37,14 @@ export function useHotkeys(map: HotkeyMap, opts?: { enabled?: () => boolean }) {
 
     const handler = (e: KeyboardEvent) => {
       if (enabledRef.current && !enabledRef.current()) return;
-      if (isEditableTarget(e.target)) return;
 
       const key = e.key.toLowerCase();
       const entries = Object.entries(mapRef.current);
 
       // Modifier chords: only match explicit "mod+<key>" registrations.
+      // Chords also fire from typing targets (Cmd+K must open the palette
+      // while the chat composer is focused); plain-key sequences below
+      // still skip editable targets.
       if (e.metaKey || e.ctrlKey) {
         for (const [combo, fn] of entries) {
           const parts = combo.split("+");
@@ -54,6 +56,7 @@ export function useHotkeys(map: HotkeyMap, opts?: { enabled?: () => boolean }) {
         }
         return;
       }
+      if (isEditableTarget(e.target)) return;
       if (MODIFIER_KEYS.has(key)) return;
 
       // Stale buffer from a paused-typing gap: start over.

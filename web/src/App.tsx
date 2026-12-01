@@ -55,6 +55,9 @@ import SetupPage from "./pages/SetupPage";
 import PipelinePage from "./pipeline/PipelinePage";
 import { Badge, Button, Card, ConfirmDialog, Input, PromptDialog, Select, Textarea, THEME_LABELS, ThemeProvider, nextThemeMode, useTheme, type ConfirmRequest, type PromptRequest } from "./components/ui";
 import RunDrawer from "./components/RunDrawer";
+import CommandPalette from "./components/CommandPalette";
+import { buildPaletteItems } from "./lib/palette";
+import { useHotkeys } from "./hooks/useHotkeys";
 import { beginBrainTurn, brainEvent, endBrainTurn, type BrainActivity } from "./components/brainActivity";
 import { BrainCard, DispatchCard, DispatchDetails } from "./components/DispatchCard";
 import { DispatchRail, DispatchReopen, useDispatchRail } from "./components/DispatchStatus";
@@ -94,8 +97,15 @@ const chatMarkdownComponents: Components = {
   },
 };
 
-type Page = "work" | "agents" | "pipeline" | "setup" | "onboard";
+export type Page = "work" | "agents" | "pipeline" | "setup" | "onboard";
 type Navigation = { page: Page; feedbackOpen: boolean; feedbackEntry?: FeedbackEntry & { id: number } };
+
+// Palette chat bridge: the command palette asks ChatPage to open a
+// conversation or start a new chat through the fc:chat-action window event
+// (same idiom as the feedback bus). When the palette runs while ChatPage is
+// unmounted, the request parks here and ChatPage consumes it on mount.
+type ChatPaletteAction = { kind: "open"; id: string } | { kind: "new" };
+let pendingChatAction: ChatPaletteAction | null = null;
 
 // Legacy tab values map onto the four-page IA on load (chat/dashboard → work,
 // team → agents, gateway/rag → setup; feedback opens the overlay over work).
@@ -138,6 +148,15 @@ function Shell() {
   // One shared poll of the pipeline state proxy: drives the top-bar tab
   // visibility and the Work strip open-gates figure (no second poll).
   const pipelineTasks = usePipelineLive();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Conversation titles for the palette, published by ChatPage over the
+  // fc:chat-sessions window event — reads the existing poll, no new fetch.
+  const [sessions, setSessions] = useState<{ id: string; title: string }[]>([]);
+  const { mode, setMode } = useTheme();
+  // Cmd+K toggles the palette. Task 7 (global hotkeys) must register the
+  // rest of its map with enabled: () => !paletteOpen so nothing else fires
+  // while the palette is open.
+  useHotkeys({ "mod+k": () => setPaletteOpen((o) => !o) });
   // Idle-hide: the Pipeline tab shows only while the pipeline has something
   // live. One predicate covers both conditions — any task not in a terminal
   // state is either an active project or a pending gate (gated / approval are
@@ -163,6 +182,22 @@ function Shell() {
   const clearSession = useCallback(() => {
     setUser(null);
     setNavigation(({ page }) => ({ page, feedbackOpen: false }));
+  }, []);
+  const onLogout = useCallback(async () => {
+    await api.logout();
+    clearSession();
+  }, [clearSession]);
+  // Palette -> ChatPage requests: dispatch over the window; when ChatPage is
+  // unmounted the action parks in pendingChatAction for its mount to consume.
+  const requestChatAction = useCallback((a: ChatPaletteAction) => {
+    pendingChatAction = a;
+    setPage("work");
+    window.dispatchEvent(new CustomEvent("fc:chat-action", { detail: a }));
+  }, [setPage]);
+  useEffect(() => {
+    const onSessions = (e: Event) => setSessions(((e as CustomEvent).detail ?? []) as { id: string; title: string }[]);
+    window.addEventListener("fc:chat-sessions", onSessions);
+    return () => window.removeEventListener("fc:chat-sessions", onSessions);
   }, []);
   const shellRef = useRef<HTMLDivElement>(null);
 
@@ -226,12 +261,37 @@ function Shell() {
     }).catch(() => {});
   }, [user, setPage]);
 
+  // Pending pipeline gates for the palette (gated / approval are
+  // non-terminal). There is a single pipeline page — openGate navigates
+  // there; no per-gate deep link exists.
+  const paletteGates = (pipelineTasks ?? [])
+    .filter((t) => t.state === "gated" || t.state === "approval")
+    .map((t, i) => ({ id: t.id || String(i), label: t.title || t.id || `task ${i + 1}` }));
+  const paletteItems = buildPaletteItems({
+    navigate: setPage,
+    sessions,
+    openSession: (id) => requestChatAction({ kind: "open", id }),
+    // Runs group intentionally empty: the dispatch run list lives in
+    // ChatPage state and a second bridge was not worth the wiring — the
+    // palette adds no poll of its own.
+    runs: [],
+    openRun: () => {},
+    gates: paletteGates,
+    openGate: () => setPage("pipeline"),
+    actions: [
+      { id: "action.new-chat", group: "Actions", label: "New chat", keywords: "conversation compose start", run: () => requestChatAction({ kind: "new" }) },
+      { id: "action.theme", group: "Actions", label: `Appearance: ${THEME_LABELS[nextThemeMode(mode)]}`, keywords: "theme dark light toggle appearance", run: () => setMode(nextThemeMode(mode)) },
+      { id: "action.feedback", group: "Actions", label: "Give feedback", keywords: "feedback issue report bug", run: openFeedbackOverlay },
+      { id: "action.logout", group: "Actions", label: "Log out", keywords: "signout logout session", run: () => void onLogout() },
+    ],
+  });
+
   if (user === undefined) return <Splash />;
   if (!user) return <Login onDone={setUser} />;
 
   return (
     <div ref={shellRef} className={`flex h-dvh flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${page === "work" ? "pointer-coarse:fixed pointer-coarse:inset-x-0 pointer-coarse:top-0" : ""}`}>
-      <TopBar user={user} page={page} setPage={setPage} pipelineActive={pipelineActive} onLogout={async () => { await api.logout(); clearSession(); }} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
+      <TopBar user={user} page={page} setPage={setPage} pipelineActive={pipelineActive} onLogout={onLogout} onWizard={() => setPage("onboard")} onFeedback={openFeedbackOverlay} />
       <main className="flex-1 min-h-0">
         {page === "onboard" && (
           <Onboarding onExit={(to) => setPage(aliasPage(to) ?? "work")} />
@@ -247,6 +307,7 @@ function Shell() {
         )}
         <FeedbackToastHost openFeedback={openFeedback} />
       </main>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
     </div>
   );
 }
@@ -537,10 +598,12 @@ function WorkPage({ pipelineTasks, onOpenPipeline }: { pipelineTasks: PipelineTa
   );
 }
 
-// Minimal pipeline task shape shared by the idle-hide predicate and the gates
-// figure. null = degraded (daemon down / disabled) — the poll lives in Shell
-// so the top bar and this strip read one source without a second interval.
-type PipelineTasks = { state?: string }[] | null;
+// Minimal pipeline task shape shared by the idle-hide predicate, the gates
+// figure, and the palette Gates group (id/title ride along from the same
+// poll — no extra fields are fetched). null = degraded (daemon down /
+// disabled) — the poll lives in Shell so the top bar and this strip read one
+// source without a second interval.
+type PipelineTasks = { id?: string; title?: string; state?: string }[] | null;
 
 function usePipelineLive(): PipelineTasks {
   const [tasks, setTasks] = useState<PipelineTasks>(null);
@@ -549,7 +612,7 @@ function usePipelineLive(): PipelineTasks {
     const tick = () => {
       api.pipelineState().then((r) => {
         if (stopped) return;
-        setTasks(r.source === "api" ? ((r.config?.tasks as { state?: string }[] | undefined) ?? []) : null);
+        setTasks(r.source === "api" ? ((r.config?.tasks as { id?: string; title?: string; state?: string }[] | undefined) ?? []) : null);
       }).catch(() => { if (!stopped) setTasks(null); });
     };
     tick();
@@ -825,6 +888,36 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     };
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
+  }, []);
+
+  // Palette bridge (Task 6): the Shell command palette reads the conversation
+  // list through the fc:chat-sessions window event (same idiom as the
+  // feedback bus) — published only when the lightweight list changes, no
+  // extra fetch. fc:chat-action carries "open conversation" / "new chat"
+  // requests back; when this page is unmounted the request parks in
+  // pendingChatAction (module scope) and is consumed on mount/load here.
+  const chatActionRef = useRef<(a: ChatPaletteAction) => void>(() => {});
+  chatActionRef.current = (a) => {
+    pendingChatAction = null;
+    if (a.kind === "new") { void newChat(); return; }
+    const c = convs.find((x) => String(x.ID) === a.id);
+    if (c) void openConv(c);
+  };
+  const lastSessionsSig = useRef("");
+  useEffect(() => {
+    const list = convs.map((c) => ({ id: String(c.ID), title: c.Title || `#${c.ID}` }));
+    const sig = list.map((s) => `${s.id}:${s.title}`).join("|");
+    if (sig === lastSessionsSig.current) return;
+    lastSessionsSig.current = sig;
+    window.dispatchEvent(new CustomEvent("fc:chat-sessions", { detail: list }));
+    const pending = pendingChatAction;
+    if (pending?.kind === "open" && list.some((s) => s.id === pending.id)) chatActionRef.current(pending);
+  }, [convs]);
+  useEffect(() => {
+    if (pendingChatAction?.kind === "new") chatActionRef.current(pendingChatAction);
+    const onAction = (e: Event) => chatActionRef.current((e as CustomEvent).detail as ChatPaletteAction);
+    window.addEventListener("fc:chat-action", onAction);
+    return () => window.removeEventListener("fc:chat-action", onAction);
   }, []);
 
   // Completed runs post a receipt into their originating conversation.
