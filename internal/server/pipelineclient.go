@@ -450,6 +450,47 @@ func (c *bizplaneClient) retroGet(projectID string) (retroGetResult, error) {
 	return res, err
 }
 
+// M4 source browse wire shapes. source.browse lists one configured source's
+// rows: kind=email items are mailbox messages ({uid, message_id, subject,
+// from_addr, date, excerpt, ingested, lead_id?}); every other kind returns
+// queue rows ({lead_id, title, status, received_at}) plus note "queue rows".
+// Items differ per kind, so they ride through as raw JSON — the console
+// proxies them verbatim to the browser. source.ingest promotes one mailbox
+// message into a lead.
+type sourceBrowseParams struct {
+	Source string `json:"source"`
+	Limit  int    `json:"limit"`
+}
+
+type sourceBrowseResult struct {
+	Source string          `json:"source"`
+	Kind   string          `json:"kind"`
+	Items  json.RawMessage `json:"items"`
+	Note   string          `json:"note,omitempty"`
+}
+
+type sourceIngestParams struct {
+	Source string `json:"source"`
+	UID    int64  `json:"uid"`
+}
+
+type sourceIngestResult struct {
+	LeadID  string `json:"lead_id"`
+	Created bool   `json:"created"`
+}
+
+func (c *bizplaneClient) sourceBrowse(source string, limit int) (sourceBrowseResult, error) {
+	var res sourceBrowseResult
+	err := c.call("source.browse", sourceBrowseParams{Source: source, Limit: limit}, &res)
+	return res, err
+}
+
+func (c *bizplaneClient) sourceIngest(source string, uid int64) (sourceIngestResult, error) {
+	var res sourceIngestResult
+	err := c.call("source.ingest", sourceIngestParams{Source: source, UID: uid}, &res)
+	return res, err
+}
+
 // configGet returns the daemon's whole config (PascalCase keys — the
 // bizplane config struct has no json tags on the wire).
 func (c *bizplaneClient) configGet() (map[string]any, error) {

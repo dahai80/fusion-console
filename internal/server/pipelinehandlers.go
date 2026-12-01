@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -82,6 +83,11 @@ type pipelineSourceOut struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
+	// M4: the raw bizplane source kind (email|platform|upload|manual) kept
+	// beside the mapped prototype kind — the S0 browse tabs label tabs with
+	// the bizplane vocabulary (邮箱/平台/上传/录入), which the chat/upload
+	// mapping collapses.
+	KindRaw string `json:"kind_raw,omitempty"`
 }
 
 type pipelineGateOut struct {
@@ -233,9 +239,10 @@ func parseBPConfig(raw map[string]any) *bpConfig {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		kind := bizplaneSourceKind(bpStr(bpMap(sources[name]), "Kind"))
+		rawKind := bpStr(bpMap(sources[name]), "Kind")
+		kind := bizplaneSourceKind(rawKind)
 		bp.Sources = append(bp.Sources, pipelineSourceOut{
-			ID: name, Kind: kind, Name: name, Status: "ok",
+			ID: name, Kind: kind, Name: name, Status: "ok", KindRaw: rawKind,
 			Detail: "registered in bizplane config (read-only until M2 runtime registration)",
 		})
 	}
@@ -1405,5 +1412,72 @@ func (s *Server) handlePipelineProjectRetro(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
 		return
 	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// M4 TASK 3: PER-SOURCE BROWSE (S0)
+
+// pipelineBrowseLimitDefault / Max bound the operator-facing row cap: absent
+// query param = 20, anything above the cap clamps to it, garbage is a 400.
+const (
+	pipelineBrowseLimitDefault = 20
+	pipelineBrowseLimitMax     = 200
+)
+
+// handlePipelineSourceBrowse proxies source.browse — one configured source's
+// rows (email tab = mailbox messages, other kinds = queue rows). Route id is
+// the config source NAME (rpc-sheet §4; the same string the state snapshot
+// emits as sources[].id — bizplane keys its Sources map by name). Read leg
+// shaped like the state snapshot: daemon RPC error -> 502 with the daemon
+// message, transport failure -> offline envelope 200 (never demo data as API).
+func (s *Server) handlePipelineSourceBrowse(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
+		return
+	}
+	limit := pipelineBrowseLimitDefault
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be a positive integer"})
+			return
+		}
+		limit = n
+	}
+	if limit > pipelineBrowseLimitMax {
+		limit = pipelineBrowseLimitMax
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceBrowse(id, limit)
+	if err != nil {
+		pipelineStateFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePipelineSourceIngest proxies source.ingest (M4) — promote one mailbox
+// message ({uid}) into a lead. Mutation: never degrades — disabled integration,
+// bad body and daemon RPC errors all fail visible (400/502), transport failure
+// included, so the 录取 button can never look like a silent success.
+func (s *Server) handlePipelineSourceIngest(w http.ResponseWriter, r *http.Request) {
+	if !s.bizplaneEnabled() {
+		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+		return
+	}
+	var req struct {
+		UID int64 `json:"uid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.bizplane.sourceIngest(id, req.UID)
+	if err != nil {
+		pipelineMutationError(w, err)
+		return
+	}
+	log.Printf("server: pipeline source ingested source=%s uid=%d lead=%s created=%t", id, req.UID, res.LeadID, res.Created)
 	writeJSON(w, http.StatusOK, res)
 }

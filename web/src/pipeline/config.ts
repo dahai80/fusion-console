@@ -128,6 +128,10 @@ export type SourceConfig = {
     name: string;
     status: "ok" | "fail" | "pending";
     detail?: string;
+    // M4: raw bizplane source kind (email|platform|upload|manual) kept beside
+    // the mapped prototype kind — the S0 browse tabs label with the bizplane
+    // vocabulary (邮箱/平台/上传/录入), which the chat/upload mapping collapses.
+    kind_raw?: string;
 };
 
 export const sourceKindMeta: Record<SourceKind, { label: string; cls: string }> = {
@@ -135,6 +139,15 @@ export const sourceKindMeta: Record<SourceKind, { label: string; cls: string }> 
     upload: { label: "文件上传", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
     email: { label: "邮箱接入", cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
     folder: { label: "文件夹同步", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
+};
+
+// M4 S0 browse tab labels: bizplane source kind vocabulary (rpc-sheet §4).
+// Falls back to sourceKindMeta labels for demo sources without kind_raw.
+export const browseKindLabel: Record<string, string> = {
+    email: "邮箱",
+    manual: "录入",
+    platform: "平台",
+    upload: "上传",
 };
 
 export const demoConfig: PipelineConfig = {

@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-    AlertTriangle, CheckCircle2, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical, FolderSync, GitBranch,
-    Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck, PauseCircle, Play,
-    Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
+    AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Clock, Eye, FileBarChart, FileText, FlaskConical,
+    FolderSync, GitBranch, Hourglass, Inbox, Loader2, ListChecks, Mail, MailCheck, MessageSquare, PackageCheck,
+    PauseCircle, Play, Plus, Rocket, Send, Trash2, Upload, UserRound, WifiOff, XCircle,
 } from "lucide-react";
 import { Card, ConfirmDialog, type ConfirmRequest } from "../components/ui";
-import { ApiError, api, type PipelineRetro } from "../api";
 import {
-    leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
+    ApiError, api, isBrowseEmailItem, type PipelineBrowseEmailItem, type PipelineBrowseItem,
+    type PipelineBrowseQueueItem, type PipelineRetro,
+} from "../api";
+import {
+    browseKindLabel, leadSourceMeta, leadStateMeta, loadPipelineConfig, sourceKindMeta, type DocState,
     type LeadSource, type PipelineConfig, type PipelineReport, type PipelineSource, type PipelineTask,
     type PipelineTaskState, type SetupItem, type SourceConfig, type SourceKind,
 } from "./config";
@@ -144,7 +147,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [source, setSource] = useState<PipelineSource>("offline");
     const [mode, setMode] = useState<"prepare" | "run">("prepare");
     const [setupId, setSetupId] = useState<string | null>(null);
-    const [col2Tab, setCol2Tab] = useState<"queue" | "tasks" | "reports">("queue");
+    const [col2Tab, setCol2Tab] = useState<"queue" | "tasks" | "reports" | "browse">("queue");
     // M2 task 10: weekly report ledger + the opened report's markdown.
     const [reports, setReports] = useState<PipelineReport[]>([]);
     // Reports fetch health: "offline" = bizplane integration disabled
@@ -153,6 +156,18 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     // an empty ledger.
     const [reportsState, setReportsState] = useState<"ok" | "offline" | "error">("ok");
     const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
+    // M4 S0 browse: one tab per configured source (config.sources), rows from
+    // source.browse. browseState mirrors the reports ledger pattern — the
+    // offline envelope and a failed fetch each render their own degraded
+    // note, never an indistinguishable "empty mailbox".
+    const [browseTab, setBrowseTab] = useState<string | null>(null);
+    const [browseState, setBrowseState] = useState<"idle" | "loading" | "ok" | "offline" | "error">("idle");
+    const [browseItems, setBrowseItems] = useState<PipelineBrowseItem[] | null>(null);
+    const [browseKind, setBrowseKind] = useState<string>("");
+    const [browseNote, setBrowseNote] = useState<string>("");
+    const [browseSeq, setBrowseSeq] = useState(0);
+    const [expandedUid, setExpandedUid] = useState<number | null>(null);
+    const [ingestErrs, setIngestErrs] = useState<Record<number, string>>({});
     const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
     const [leadForm, setLeadForm] = useState(false);
@@ -256,6 +271,33 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             });
         return () => { alive = false; };
     }, [selectedProjectId]);
+    // M4 S0 browse: fetch the active source tab's rows on open/tab switch/
+    // ingest refresh (browseSeq). items == null is the offline envelope —
+    // tracked as its own state, never rendered as an empty mailbox.
+    useEffect(() => {
+        if (col2Tab !== "browse" || !browseTab) return;
+        let alive = true;
+        setBrowseState("loading");
+        api.pipelineSourceBrowse(browseTab)
+            .then((res) => {
+                if (!alive) return;
+                if (res.items == null) {
+                    setBrowseState("offline");
+                    setBrowseItems(null);
+                    return;
+                }
+                setBrowseState("ok");
+                setBrowseItems(res.items);
+                setBrowseKind(res.kind ?? "");
+                setBrowseNote(res.note ?? "");
+            })
+            .catch(() => {
+                if (!alive) return;
+                setBrowseState("error");
+                setBrowseItems(null);
+            });
+        return () => { alive = false; };
+    }, [col2Tab, browseTab, browseSeq]);
     if (!config) {
         return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 pipeline 配置…</div>;
     }
@@ -473,6 +515,48 @@ export default function PipelinePage() {    const [config, setConfig] = useState
         refresh();
     };
 
+    // M4 S0 browse: run-mode S0 click replaces the old stage-detail flow with
+    // the per-source browse panel (middle column, tab pattern of 需求队列/
+    // 项目任务/周报). S1-S5 keep the stage detail panel untouched.
+    const openBrowse = () => {
+        setStageId(null);
+        setSelectedId(null);
+        setSelectedLeadId(null);
+        setLeadForm(false);
+        setSelectedReportId(null);
+        setSetupId(null);
+        setCol2Tab("browse");
+        selectBrowseTab(browseTab ?? config?.sources?.[0]?.id ?? null);
+    };
+
+    const selectBrowseTab = (srcId: string | null) => {
+        setBrowseTab(srcId);
+        setExpandedUid(null);
+        setIngestErrs({});
+        if (srcId) setBrowseSeq((n) => n + 1);
+    };
+
+    // M4: ingest one mailbox message into a lead (source.ingest — a mutation,
+    // never degraded). Success flips the row to 已入队 on the refetch and the
+    // lead shows up in 需求队列; failures render inline near the row.
+    const ingestEmail = (item: PipelineBrowseEmailItem) => {
+        if (!browseTab) return;
+        setBusy(`ing:${item.uid}`);
+        setIngestErrs((cur) => ({ ...cur, [item.uid]: "" }));
+        setNotice(`录取处理中 · uid ${item.uid}…`);
+        api.pipelineSourceIngest(browseTab, item.uid)
+            .then((res) => {
+                setNotice(`${res.lead_id} 已入队 — 邮件已录取为需求线索`);
+                setBrowseSeq((n) => n + 1);
+                refresh();
+            })
+            .catch((err: unknown) => {
+                setNotice(null);
+                setIngestErrs((cur) => ({ ...cur, [item.uid]: failMsg(err) }));
+            })
+            .finally(() => setBusy(null));
+    };
+
     return (
         <div className="mx-auto flex h-full max-w-[1600px] flex-col gap-4 p-4">
             <div className="flex flex-wrap items-center gap-3">
@@ -545,8 +629,8 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                             const run = config.runs?.[s.id];
                             return (
                             <li key={s.id}>
-                                <button type="button" onClick={() => setStageId(s.id)}
-                                    className={`w-full rounded-xl px-2.5 py-2 text-left text-sm transition ${stageId === s.id
+                                <button type="button" onClick={() => (s.id === "S0" ? openBrowse() : setStageId(s.id))}
+                                    className={`w-full rounded-xl px-2.5 py-2 text-left text-sm transition ${stageId === s.id || (s.id === "S0" && col2Tab === "browse")
                                         ? "bg-indigo-100 dark:bg-indigo-900/50"
                                         : selected?.stageId === s.id ? "bg-indigo-50 dark:bg-indigo-950/40" : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60"}`}>
                                     <div className="flex items-center gap-2">
@@ -593,6 +677,10 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 <button type="button" onClick={() => { setCol2Tab("reports"); refreshReports(); }}
                                     className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "reports" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
                                     周报 {reports.length > 0 && <span className={col2Tab === "reports" ? "text-indigo-200" : "text-zinc-400"}>{reports.length}</span>}
+                                </button>
+                                <button type="button" onClick={openBrowse}
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${col2Tab === "browse" ? "bg-indigo-600 text-white" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+                                    源浏览
                                 </button>
                             </div>
                             {col2Tab === "queue" && (
@@ -688,6 +776,126 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         </li>
                                     ))}
                                 </ul>
+                            )}
+                            {col2Tab === "browse" && (
+                                <div className="space-y-2">
+                                    {(() => {
+                                        const sources = config.sources ?? [];
+                                        if (sources.length === 0) {
+                                            return (
+                                                <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
+                                                    无需求源 — 在准备工作 P1 配置需求源后，这里按源浏览待筛选需求。
+                                                </div>
+                                            );
+                                        }
+                                        return (
+                                            <>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {sources.map((src) => (
+                                                        <button key={src.id} type="button" onClick={() => selectBrowseTab(src.id)}
+                                                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${browseTab === src.id ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
+                                                            {src.name}
+                                                            <span className={browseTab === src.id ? "text-indigo-200" : "text-zinc-400"}>
+                                                                {browseKindLabel[src.kind_raw ?? ""] ?? sourceKindMeta[src.kind]?.label}
+                                                            </span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                                {browseState === "loading" && (
+                                                    <div className="flex items-center gap-2 rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                                                        <Loader2 size={13} className="animate-spin" />加载源数据…
+                                                    </div>
+                                                )}
+                                                {browseState === "offline" && (
+                                                    <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                                                        <WifiOff size={13} className="mt-0.5 shrink-0" />
+                                                        <span>源浏览离线 — bizplane 集成未启用或守护进程不可达（offline envelope），无真实源数据。</span>
+                                                    </div>
+                                                )}
+                                                {browseState === "error" && (
+                                                    <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+                                                        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                                                        <span>源浏览失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span>
+                                                    </div>
+                                                )}
+                                                {browseState === "ok" && browseItems && browseItems.length === 0 && (
+                                                    <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
+                                                        该源暂无待浏览数据{browseNote ? `（${browseNote}）` : ""}。
+                                                    </div>
+                                                )}
+                                                {browseState === "ok" && browseItems && browseItems.length > 0 && browseKind === "email" && (
+                                                    <ul className="space-y-2">
+                                                        {browseItems.filter(isBrowseEmailItem).map((it) => (
+                                                            <li key={it.uid} className="rounded-xl border border-zinc-200/80 bg-white px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900">
+                                                                <div className="flex items-center gap-2">
+                                                                    <Mail size={15} className="shrink-0 text-zinc-400" />
+                                                                    {it.ingested && it.lead_id ? (
+                                                                        <button type="button" onClick={() => openLead(it.lead_id!)} title="打开需求详情"
+                                                                            className="min-w-0 flex-1 truncate text-left text-sm font-medium text-zinc-900 hover:text-indigo-600 dark:text-zinc-100 dark:hover:text-indigo-300">
+                                                                            {it.subject}
+                                                                        </button>
+                                                                    ) : (
+                                                                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{it.subject}</span>
+                                                                    )}
+                                                                    {it.ingested ? (
+                                                                        <button type="button" onClick={() => it.lead_id && openLead(it.lead_id)} title={it.lead_id ? "打开需求详情" : undefined} disabled={!it.lead_id}
+                                                                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs ${it.lead_id ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"}`}>
+                                                                            <MailCheck size={11} />已入队
+                                                                        </button>
+                                                                    ) : (
+                                                                        <button type="button" onClick={() => ingestEmail(it)} disabled={busy !== null}
+                                                                            className="shrink-0 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                                                                            录取
+                                                                        </button>
+                                                                    )}
+                                                                    <button type="button" onClick={() => setExpandedUid(expandedUid === it.uid ? null : it.uid)}
+                                                                        title={expandedUid === it.uid ? "收起摘录" : "展开摘录"}
+                                                                        className="shrink-0 text-zinc-300 hover:text-zinc-500 dark:text-zinc-600">
+                                                                        {expandedUid === it.uid ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                                                    </button>
+                                                                </div>
+                                                                <div className="mt-1 flex items-center gap-2 pl-6 text-xs text-zinc-500">
+                                                                    <span className="truncate">{it.from_addr}</span>
+                                                                    <span className="shrink-0">· {it.date}</span>
+                                                                </div>
+                                                                {ingestErrs[it.uid] && (
+                                                                    <div className="mt-1 flex items-start gap-1.5 pl-6 text-xs font-medium text-red-600 dark:text-red-400">
+                                                                        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                                                                        <span>录取失败：{ingestErrs[it.uid]}</span>
+                                                                    </div>
+                                                                )}
+                                                                {expandedUid === it.uid && (
+                                                                    <pre className="ml-6 mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-zinc-200/80 px-2 py-1.5 font-sans text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">{it.excerpt || "（无摘录）"}</pre>
+                                                                )}
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                )}
+                                                {browseState === "ok" && browseItems && browseItems.length > 0 && browseKind !== "email" && (
+                                                    <>
+                                                        {browseNote && <div className="text-xs text-zinc-400">{browseNote}</div>}
+                                                        <ul className="space-y-2">
+                                                            {browseItems.filter((it): it is PipelineBrowseQueueItem => !isBrowseEmailItem(it)).map((it) => (
+                                                                <li key={it.lead_id}>
+                                                                    <button type="button" onClick={() => openLead(it.lead_id)}
+                                                                        className="w-full rounded-xl border border-zinc-200/80 bg-white px-3 py-2.5 text-left transition hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <Inbox size={15} className="text-zinc-400" />
+                                                                            <span className="font-mono text-xs text-zinc-400">{it.lead_id}</span>
+                                                                            <span className="flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{it.title}</span>
+                                                                            <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">{it.status}</span>
+                                                                        </div>
+                                                                        <div className="mt-1 pl-6 text-xs text-zinc-500">{it.received_at}</div>
+                                                                    </button>
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    </>
+                                                )}
+                                            </>
+                                        );
+                                    })()}
+                                </div>
                             )}
                         </>
                 </Card>

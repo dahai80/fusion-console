@@ -320,6 +320,10 @@ export const api = {
     req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
   pipelineRetro: (projectId: string) =>
     req<PipelineRetroRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/retro`),
+  pipelineSourceBrowse: (id: string, limit?: number) =>
+    req<PipelineBrowseRes>(`/api/pipeline/source/${encodeURIComponent(id)}/browse${limit ? `?limit=${limit}` : ""}`),
+  pipelineSourceIngest: (id: string, uid: number) =>
+    req<PipelineIngestRes>(`/api/pipeline/source/${encodeURIComponent(id)}/ingest`, { method: "POST", body: JSON.stringify({ uid }) }),
 };
 
 // Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
@@ -399,6 +403,43 @@ export type PipelineRetroRes = {
   source?: "api" | "offline";
   retro?: PipelineRetro | null;
 };
+
+// M4 source browse proxies: one configured source's rows (email tab = mailbox
+// messages; other kinds = queue rows). The offline envelope ({"source":
+// "offline"}, HTTP 200) carries no items — the browse panel renders it as a
+// distinct degraded state, never as an empty-but-healthy mailbox. Ingest is a
+// mutation: errors surface as 502 with the daemon message (fail visible).
+export type PipelineBrowseEmailItem = {
+  uid: number;
+  message_id: string;
+  subject: string;
+  from_addr: string;
+  date: string;
+  excerpt: string;
+  ingested: boolean;
+  lead_id?: string;
+};
+
+export type PipelineBrowseQueueItem = {
+  lead_id: string;
+  title: string;
+  status: string;
+  received_at: string;
+};
+
+export type PipelineBrowseItem = PipelineBrowseEmailItem | PipelineBrowseQueueItem;
+
+export const isBrowseEmailItem = (item: PipelineBrowseItem): item is PipelineBrowseEmailItem =>
+  "uid" in item;
+
+export type PipelineBrowseRes = {
+  source?: string;
+  kind?: string;
+  items?: PipelineBrowseItem[];
+  note?: string;
+};
+
+export type PipelineIngestRes = { lead_id: string; created: boolean };
 
 export type TeamSnapshot = {
   fetched_at: string;
