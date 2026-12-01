@@ -68,11 +68,18 @@ function OutboundConfigPanel({ onChanged }: { onChanged: () => void }) {
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState("");
     const [err, setErr] = useState("");
+    // SMTP port kept as the raw input string until save — coercing on every
+    // keystroke turns a cleared field into 0 (the input jumps to "0" and can
+    // never be emptied). Saving "" coerces to 0 and the daemon 502s (fail
+    // visible), which is acceptable.
+    const [portDraft, setPortDraft] = useState<string | null>(null);
 
-    const load = () => {
+    useEffect(() => {
+        let alive = true;
         setErr("");
         api.pipelineOutboundConfigGet()
             .then((res) => {
+                if (!alive) return;
                 if (res.source === "offline") {
                     setOffline(true);
                     setCfg(null);
@@ -82,11 +89,12 @@ function OutboundConfigPanel({ onChanged }: { onChanged: () => void }) {
                 setCfg(res);
             })
             .catch((e: unknown) => {
+                if (!alive) return;
                 setErr(e instanceof Error ? e.message : String(e));
                 setCfg(null);
             });
-    };
-    useEffect(() => { load(); }, []);
+        return () => { alive = false; };
+    }, []);
 
     if (offline) {
         return (
@@ -111,12 +119,14 @@ function OutboundConfigPanel({ onChanged }: { onChanged: () => void }) {
         </label>
     );
     const save = () => {
+        const port = portDraft !== null ? Number(portDraft) : cfg.smtp_port;
         setBusy(true);
         setMsg("");
         setErr("");
-        api.pipelineOutboundConfigUpdate(cfg)
+        api.pipelineOutboundConfigUpdate({ ...cfg, smtp_port: port })
             .then((res) => {
                 setCfg(res);
+                setPortDraft(null);
                 setMsg("已保存 — P4 探针将在下次刷新时按新配置重跑");
                 onChanged();
             })
@@ -129,8 +139,8 @@ function OutboundConfigPanel({ onChanged }: { onChanged: () => void }) {
                 {field("SMTP 主机", "smtp_host", "smtp.example.com")}
                 <label className="block">
                     <span className="mb-0.5 block text-xs font-medium text-zinc-500">SMTP 端口</span>
-                    <input type="number" min={1} max={65535} value={cfg.smtp_port ?? ""}
-                        onChange={(e) => setCfg({ ...cfg, smtp_port: Number(e.target.value) })}
+                    <input type="number" min={1} max={65535} value={portDraft ?? cfg.smtp_port ?? ""}
+                        onChange={(e) => setPortDraft(e.target.value)}
                         className="w-full rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-sm text-zinc-900 outline-none transition focus:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100" />
                 </label>
             </div>
@@ -187,15 +197,20 @@ function TeamBindingPanel({ onChanged }: TeamBindingProps) {
     const [msg, setMsg] = useState("");
     const [err, setErr] = useState("");
 
-    const load = () => {
+    const load = (isAlive: () => boolean = () => true) => {
         api.teamAgents()
-            .then((res) => setAgents(Array.isArray(res.agents) ? res.agents : []))
+            .then((res) => {
+                if (!isAlive()) return;
+                setAgents(Array.isArray(res.agents) ? res.agents : []);
+            })
             .catch((e: unknown) => {
+                if (!isAlive()) return;
                 setAgentsErr(e instanceof Error ? e.message : String(e));
                 setAgents(null);
             });
         api.teamView(PIPELINE_TEAM)
             .then((snap) => {
+                if (!isAlive()) return;
                 if (!snap.connected) {
                     setMembers(null);
                     return;
@@ -204,10 +219,17 @@ function TeamBindingPanel({ onChanged }: TeamBindingProps) {
                     .map((m) => String(m.name || m.member_id || ""))
                     .filter((n) => n !== ""));
             })
-            .catch(() => setMembers(null));
+            .catch(() => {
+                if (!isAlive()) return;
+                setMembers(null);
+            });
     };
 
-    useEffect(() => { load(); }, []);
+    useEffect(() => {
+        let alive = true;
+        load(() => alive);
+        return () => { alive = false; };
+    }, []);
 
     const agentIdOf = (a: Record<string, any>) => String(a.agent_id || a.id || a.name || "");
     const candidates = (agents ?? []).filter((a) => {
@@ -422,8 +444,11 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [browseSeq, setBrowseSeq] = useState(0);
     const [expandedUid, setExpandedUid] = useState<number | null>(null);
     const [ingestErrs, setIngestErrs] = useState<Record<number, string>>({});
-const [fbIgnored, setFbIgnored] = useState<Record<number, string>>({});
-const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
+    const [fbIgnored, setFbIgnored] = useState<Record<number, string>>({});
+    const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
+    // M4b: apply-rules failure surfaced in the proposal card — its own state
+    // (not an ingestErrs sentinel key) so the card owns its error leg.
+    const [applyErr, setApplyErr] = useState("");
     const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
     const [leadForm, setLeadForm] = useState(false);
@@ -556,15 +581,22 @@ const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
     }, [col2Tab, browseTab, browseSeq]);
     // M4b rules proposal: re-induct after every browse refresh of an email
     // source (labels accumulate via feedback, so the proposal can change).
+    // Gated on the active source's kind being email — manual/platform/upload
+    // tabs must not trigger source.rules.propose (wasted daemon RPC). The
+    // declared kind (kind_raw, falling back to the mapped prototype kind for
+    // demo sources without kind_raw) is used over browseKind (only known
+    // after the first browse load) so the propose call fires concurrently
+    // with the browse fetch instead of serializing behind it.
     // Read leg — offline/404-transport degrade to "no proposal shown".
+    const activeSourceKind = config?.sources?.find((s) => s.id === browseTab);
     useEffect(() => {
-        if (col2Tab !== "browse" || !browseTab) return;
+        if (col2Tab !== "browse" || !browseTab || (activeSourceKind?.kind_raw ?? activeSourceKind?.kind) !== "email") return;
         let alive = true;
         api.pipelineSourceRulesPropose(browseTab)
             .then((res) => { if (alive) setProposal(res.source === "offline" || res.rules == null ? null : res); })
             .catch(() => { if (alive) setProposal(null); });
         return () => { alive = false; };
-    }, [col2Tab, browseTab, browseSeq]);
+    }, [col2Tab, browseTab, browseSeq, activeSourceKind]);
     if (!config) {
         return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 pipeline 配置…</div>;
     }
@@ -801,6 +833,7 @@ const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
         setExpandedUid(null);
         setIngestErrs({});
         setFbIgnored({});
+        setApplyErr("");
         if (srcId) setBrowseSeq((n) => n + 1);
     };
 
@@ -857,6 +890,7 @@ const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
     const applyRules = () => {
         if (!browseTab || !proposal?.rules?.length) return;
         setBusy("apply-rules");
+        setApplyErr("");
         setNotice("应用规则处理中…");
         api.pipelineSourceRulesApply(browseTab, proposal.rules.map(({ field, matches }) => ({ field, matches })))
             .then((res) => {
@@ -866,7 +900,7 @@ const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
             })
             .catch((err: unknown) => {
                 setNotice(null);
-                setIngestErrs((cur) => ({ ...cur, [-1]: failMsg(err) }));
+                setApplyErr(failMsg(err));
             })
             .finally(() => setBusy(null));
     };
@@ -1149,7 +1183,7 @@ const [proposal, setProposal] = useState<PipelineRulesProposeRes | null>(null);
                                                                 </li>
                                                             ))}
                                                         </ul>
-                                                        {ingestErrs[-1] && <div className="mt-1.5 font-medium text-red-600 dark:text-red-400">应用失败：{ingestErrs[-1]}</div>}
+                                                        {applyErr && <div className="mt-1.5 font-medium text-red-600 dark:text-red-400">应用失败：{applyErr}</div>}
                                                         <button type="button" onClick={applyRules} disabled={busy !== null}
                                                             className="mt-2 rounded-lg bg-indigo-600 px-2.5 py-1 font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
                                                             应用规则到源配置

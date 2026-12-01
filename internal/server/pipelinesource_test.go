@@ -458,11 +458,12 @@ func TestPipelineOutboundConfigRoutes(t *testing.T) {
 	if rec3.Code != http.StatusOK || decodeBody(t, rec3)["source"] != "offline" {
 		t.Errorf("offline get = %d %s", rec3.Code, rec3.Body.String())
 	}
-	// Update leg never degrades.
+	// Update leg never degrades: a valid body over a dead socket always lands
+	// in pipelineMutationError, so exactly 502.
 	rec4 := httptest.NewRecorder()
 	s2.handlePipelineOutboundConfigUpdate(rec4, httptest.NewRequest("POST", "/api/pipeline/outbound/config",
 		strings.NewReader(`{"smtp_host":"h","smtp_port":25,"from":"a@b.c"}`)))
-	if rec4.Code != http.StatusBadGateway && rec4.Code != http.StatusBadRequest {
-		t.Errorf("offline update = %d, want 4xx/502 (fail visible)", rec4.Code)
+	if rec4.Code != http.StatusBadGateway {
+		t.Errorf("offline update = %d, want 502 (fail visible)", rec4.Code)
 	}
 }
