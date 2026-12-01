@@ -33,6 +33,10 @@ type DetailPanelProps = {
     clearLead: () => void;
     selectedSetup: SetupItem | null;
     clearSetup: () => void;
+    // Selection-only clearer (setup + lead) — unlike clearLead it must NOT
+    // close leadForm: the intake button opens the form after clearing.
+    clearSelection: () => void;
+    col2Tab: "queue" | "tasks" | "reports" | "browse";
     toggleSetup: (item: SetupItem) => void;
     onNotice: (msg: string | null) => void;
     refresh: () => void;
@@ -62,7 +66,8 @@ type DetailPanelProps = {
 export default function DetailPanel({
     mode, sources, tasks, reports, leadForm, setLeadForm, leadTitle, setLeadTitle, leadSource, setLeadSource,
     leadBody, setLeadBody, submitLead, advanceLead, selectedLead, clearLead, selectedSetup, clearSetup,
-    toggleSetup, onNotice, refresh, intakeOpen, selectedStage, onBackStage, openTask, selectedReportId,
+    clearSelection, col2Tab, toggleSetup, onNotice, refresh, intakeOpen, selectedStage, onBackStage,
+    openTask, selectedReportId,
     clearReport, reportMarkdown, selected, stageMap, quoteInput, setQuoteInput, act, busy, dispatchRun,
     resumeTask, outboundDraft, transmitDelivery, acceptDelivery,
 }: DetailPanelProps) {
@@ -260,7 +265,7 @@ export default function DetailPanel({
                         <div className="flex items-center gap-2">
                             <Inbox size={16} className={intakeOpen ? "text-emerald-500" : "text-zinc-400"} />
                             <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{intakeOpen ? "统一需求队列已开通" : "需求入口未开通"}</span>
-                            <button type="button" onClick={() => { setLeadForm(true); clearSetup(); clearLead(); }}
+                            <button type="button" onClick={() => { setLeadForm(true); clearSelection(); }}
                                 disabled={!intakeOpen}
                                 className={`rounded-lg px-2.5 py-1 text-xs font-medium ${intakeOpen ? "bg-indigo-600 text-white hover:bg-indigo-500" : "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
                                 <Plus size={12} className="mr-1 inline" />录入需求
@@ -366,7 +371,7 @@ export default function DetailPanel({
                     })()}
                 </div>
             ) : !selected ? (
-                <div className="text-sm text-zinc-500">{mode === "run" ? "从需求队列选择一条线索" : "选择一个任务"}</div>
+                <div className="text-sm text-zinc-500">{mode === "run" && col2Tab === "queue" ? "从需求队列选择一条线索" : "选择一个任务"}</div>
             ) : (
                 <div className="space-y-3">
                     <div>

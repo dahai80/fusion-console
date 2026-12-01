@@ -358,6 +358,8 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
                     selectedLead={selectedLead}
                     clearLead={() => { setLeadForm(false); setSelectedLeadId(null); }}
                     selectedSetup={selectedSetup} clearSetup={() => setSetupId(null)}
+                    clearSelection={() => { setSetupId(null); setSelectedLeadId(null); }}
+                    col2Tab={col2Tab}
                     toggleSetup={toggleSetup} onNotice={setNotice} refresh={refresh}
                     intakeOpen={intakeOpen}
                     selectedStage={selectedStage} onBackStage={() => setStageId(null)}
