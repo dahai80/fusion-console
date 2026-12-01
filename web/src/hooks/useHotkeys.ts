@@ -15,7 +15,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 // Global keyboard hotkeys. Map keys are single keys ("n"), space-separated
 // sequences ("g w"), or "mod+<key>" combos ("mod+k"). Plain-key events from
 // typing targets are skipped; mod chords fire anywhere. Sequence buffers
-// expire after 1s.
+// expire after 1s, and a key that breaks a sequence restarts as a fresh
+// buffer (vim-style) instead of being dropped.
 export function useHotkeys(map: HotkeyMap, opts?: { enabled?: () => boolean }) {
   const mapRef = useRef(map);
   const enabledRef = useRef(opts?.enabled);
@@ -37,6 +38,9 @@ export function useHotkeys(map: HotkeyMap, opts?: { enabled?: () => boolean }) {
 
     const handler = (e: KeyboardEvent) => {
       if (enabledRef.current && !enabledRef.current()) return;
+
+      // IME composition: intermediate keystrokes are text input, not hotkeys.
+      if (e.isComposing) return;
 
       const key = e.key.toLowerCase();
       const entries = Object.entries(mapRef.current);
@@ -65,29 +69,42 @@ export function useHotkeys(map: HotkeyMap, opts?: { enabled?: () => boolean }) {
         resetBuffer();
       }
 
-      buffer.push(key);
-      lastAt = Date.now();
-      const joined = buffer.join(" ");
-
-      for (const [combo, fn] of entries) {
-        if (combo === joined) {
-          console.debug("hotkey fired:", combo);
-          resetBuffer();
-          fn(e);
-          return;
+      // Match or keep buffering. Returns true when the key was consumed
+      // (fired a combo or extended a pending sequence).
+      const settle = (keys: string[]): boolean => {
+        const joined = keys.join(" ");
+        for (const [combo, fn] of entries) {
+          if (combo === joined) {
+            console.debug("hotkey fired:", combo);
+            resetBuffer();
+            fn(e);
+            return true;
+          }
         }
-      }
-
-      // Keep buffering only while some registered sequence starts with it.
-      if (entries.some(([combo]) => combo.startsWith(joined))) {
+        // Keep buffering only while some registered sequence starts with it.
+        if (!entries.some(([combo]) => combo.startsWith(joined))) return false;
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
           console.debug("hotkey sequence timed out:", buffer.join(" "));
           resetBuffer();
         }, SEQUENCE_TIMEOUT_MS);
-      } else {
-        resetBuffer();
-      }
+        return true;
+      };
+
+      const hadPending = buffer.length > 0;
+      buffer.push(key);
+      lastAt = Date.now();
+      if (settle(buffer)) return;
+
+      // Vim-style restart: a key that breaks every pending sequence is
+      // re-processed as a fresh buffer start, so "g" then "n" fires "n"
+      // instead of dropping it.
+      if (hadPending) console.debug("hotkey sequence restart at:", key);
+      resetBuffer();
+      buffer = [key];
+      lastAt = Date.now();
+      if (settle(buffer)) return;
+      resetBuffer();
     };
 
     window.addEventListener("keydown", handler);

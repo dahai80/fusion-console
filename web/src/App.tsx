@@ -153,10 +153,6 @@ function Shell() {
   // fc:chat-sessions window event — reads the existing poll, no new fetch.
   const [sessions, setSessions] = useState<{ id: string; title: string }[]>([]);
   const { mode, setMode } = useTheme();
-  // Cmd+K toggles the palette. Task 7 (global hotkeys) must register the
-  // rest of its map with enabled: () => !paletteOpen so nothing else fires
-  // while the palette is open.
-  useHotkeys({ "mod+k": () => setPaletteOpen((o) => !o) });
   // Idle-hide: the Pipeline tab shows only while the pipeline has something
   // live. One predicate covers both conditions — any task not in a terminal
   // state is either an active project or a pending gate (gated / approval are
@@ -194,6 +190,21 @@ function Shell() {
     setPage("work");
     window.dispatchEvent(new CustomEvent("fc:chat-action", { detail: a }));
   }, [setPage]);
+  // Global keyboard map (Task 7): g-chords navigate the four pages, "n"
+  // starts a new chat, mod+k toggles the palette, Escape closes the feedback
+  // overlay (no-op when it is not open). The whole map is disabled while the
+  // palette is open so palette typing never navigates; mod+k typed inside
+  // the palette input is handled by the palette itself (the editable-target
+  // guard here would skip it).
+  useHotkeys({
+    "mod+k": () => setPaletteOpen((o) => !o),
+    "g w": () => setPage("work"),
+    "g a": () => setPage("agents"),
+    "g p": () => setPage("pipeline"),
+    "g s": () => setPage("setup"),
+    "n": () => requestChatAction({ kind: "new" }),
+    "escape": closeFeedback,
+  }, { enabled: () => !paletteOpen });
   useEffect(() => {
     const onSessions = (e: Event) => setSessions(((e as CustomEvent).detail ?? []) as { id: string; title: string }[]);
     window.addEventListener("fc:chat-sessions", onSessions);
@@ -298,7 +309,7 @@ function Shell() {
         )}
         {page === "work" && <WorkPage pipelineTasks={pipelineTasks} onOpenPipeline={() => setPage("pipeline")} />}
         {page === "agents" && <AgentsSurface />}
-        {page === "pipeline" && <PipelinePage />}
+        {page === "pipeline" && <PipelinePage gateKeys />}
         {page === "setup" && <SetupPage />}
         {feedbackOpen && (
           <div className="fixed inset-0 z-50 overflow-y-auto bg-zinc-50 dark:bg-zinc-950">

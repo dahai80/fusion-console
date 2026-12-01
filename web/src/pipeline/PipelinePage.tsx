@@ -419,7 +419,8 @@ function SourceManagerPanel({ sources, onChange }: SourceManagerProps) {
     );
 }
 
-export default function PipelinePage() {    const [config, setConfig] = useState<PipelineConfig | null>(null);
+export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean }) {
+    const [config, setConfig] = useState<PipelineConfig | null>(null);
     const [source, setSource] = useState<PipelineSource>("offline");
     const [mode, setMode] = useState<"prepare" | "run">("prepare");
     const [setupId, setSetupId] = useState<string | null>(null);
@@ -467,6 +468,17 @@ export default function PipelinePage() {    const [config, setConfig] = useState
     const [notice, setNotice] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
+    // Gate-list keys (Task 7): focus flag + roving selection index over the
+    // task list. Buttons stay the source of truth — j/k only move the
+    // highlight; Enter/a/r call the same openTask / act handlers.
+    const [gateFocus, setGateFocus] = useState(false);
+    const [gateIdx, setGateIdx] = useState(0);
+
+    // Selection and focus reset whenever the list surface changes.
+    useEffect(() => {
+        setGateFocus(false);
+        setGateIdx(0);
+    }, [col2Tab]);
 
     useEffect(() => {
         void loadPipelineConfig().then(({ config: cfg, source: src }) => {
@@ -905,6 +917,32 @@ export default function PipelinePage() {    const [config, setConfig] = useState
             .finally(() => setBusy(null));
     };
 
+    // Gate-list keys: j/k move the selection, Enter opens the selected task,
+    // a/r approve/reject — all through the same handlers the row and approval
+    // buttons call (openTask / act). a/r only fire where the approve/reject
+    // buttons exist (state approval).
+    const gateIdxClamped = Math.min(gateIdx, Math.max(0, config.tasks.length - 1));
+    const gateListKeyDown = (e: React.KeyboardEvent) => {
+        const k = e.key.toLowerCase();
+        if (k !== "j" && k !== "k" && e.key !== "Enter" && k !== "a" && k !== "r") return;
+        const tasks = config.tasks;
+        if (tasks.length === 0) return;
+        const task = tasks[gateIdxClamped];
+        if (k === "j" || k === "k") {
+            e.preventDefault();
+            setGateIdx(Math.min(tasks.length - 1, Math.max(0, gateIdxClamped + (k === "j" ? 1 : -1))));
+            return;
+        }
+        if (e.key === "Enter") {
+            e.preventDefault();
+            openTask(task.id);
+            return;
+        }
+        if (task.state !== "approval") return;
+        e.preventDefault();
+        act(task, k === "a" ? "approve" : "reject");
+    };
+
     return (
         <div className="mx-auto flex h-full max-w-[1600px] flex-col gap-4 p-4">
             <div className="flex flex-wrap items-center gap-3">
@@ -1059,8 +1097,21 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                     })}
                                 </ul>
                             )}
-                            {col2Tab === "tasks" && <ul className="space-y-2">
-                        {config.tasks.map((t) => {
+                            {col2Tab === "tasks" && (
+                                <>
+                                    {gateKeys && gateFocus && config.tasks.length > 0 && (
+                                        <div className="mb-1.5 rounded-lg bg-zinc-100 px-2 py-1 text-xs text-zinc-500 dark:bg-zinc-800/60">
+                                            j/k move · ⏎ open · a approve · r reject
+                                        </div>
+                                    )}
+                                    <ul
+                                        tabIndex={gateKeys ? 0 : -1}
+                                        aria-label="Pipeline task list"
+                                        onFocus={() => setGateFocus(true)}
+                                        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setGateFocus(false); }}
+                                        onKeyDown={gateListKeyDown}
+                                        className="space-y-2 outline-none">
+                        {config.tasks.map((t, i) => {
                             const meta = stateMeta[t.state];
                             const Icon = meta.icon;
                             const st = stageMap.get(t.stageId);
@@ -1069,7 +1120,7 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                     <button type="button" onClick={() => openTask(t.id)}
                                         className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${t.id === selectedId
                                             ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
-                                            : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
+                                            : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}${gateKeys && gateFocus && i === gateIdxClamped ? " ring-2 ring-indigo-500" : ""}`}>
                                         <div className="flex items-center gap-2">
                                             <Icon size={15} className={`${meta.cls} ${t.state === "running" ? "animate-spin" : ""}`} />
                                             <span className="font-mono text-xs text-zinc-400">#{t.id}</span>
@@ -1087,7 +1138,9 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 </li>
                             );
                         })}
-                    </ul>}
+                                    </ul>
+                                </>
+                            )}
                             {col2Tab === "reports" && (
                                 <ul className="space-y-2">
                                     {reportsState !== "ok" && reports.length === 0 && (

@@ -51,6 +51,10 @@ export default function CommandPalette({ open, onClose, items }: { open: boolean
     onClose();
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Cmd/Ctrl+K closes from inside the input: the global useHotkeys map is
+    // disabled while the palette is open (and skips editable targets), so
+    // this is the only path that keeps mod+k a true toggle everywhere.
+    if (e.key === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); close("mod+k"); return; }
     if (e.key === "Escape") { e.preventDefault(); close("escape"); return; }
     if (e.key === "Tab") { e.preventDefault(); return; }
     if (e.key === "ArrowDown") { e.preventDefault(); setSelected((s) => Math.min(s + 1, rows.length - 1)); return; }
