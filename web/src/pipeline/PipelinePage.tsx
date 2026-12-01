@@ -598,38 +598,8 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                         : "P1-P4 全部就绪且探针通过后开通；开通前手动/上传也被拒收（fail-closed）。"}
                                 </div>
                             </div>
-                            <div className="mt-3 space-y-2">
-                                {config.setup.map((p) => {
-                                    const probeLabel = p.probe?.status === "fail" ? "探针失败" : p.probe?.status === "ok" ? "探针通过" : p.status === "done" ? "就绪" : "未配置";
-                                    const probeBadgeCls = p.probe?.status === "fail"
-                                        ? "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-                                        : p.probe?.status === "ok" || p.status === "done"
-                                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
-                                            : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400";
-                                    return (
-                                        <button key={p.id} type="button" onClick={() => openSetup(p.id)}
-                                            className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${setupId === p.id
-                                                ? "border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30"
-                                                : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
-                                            <div className="flex items-center gap-2">
-                                                {p.probe?.status === "fail"
-                                                    ? <XCircle size={15} className="text-red-500" />
-                                                    : p.probe?.status === "ok" || p.status === "done"
-                                                        ? <CheckCircle2 size={15} className="text-emerald-500" />
-                                                        : <CircleDashed size={15} className="text-zinc-300 dark:text-zinc-600" />}
-                                                <span className="font-mono text-xs text-zinc-400">{p.id}</span>
-                                                <span className="flex-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">{p.name}</span>
-                                                <span className={`rounded-lg px-1.5 py-0.5 text-xs ${probeBadgeCls}`}>{probeLabel}</span>
-                                            </div>
-                                            {p.desc && <div className="mt-1 line-clamp-2 pl-6 text-xs text-zinc-500">{p.desc}</div>}
-                                            {p.probe && (
-                                                <div className={`mt-1 pl-6 text-xs ${p.probe.status === "fail" ? "text-red-500" : "text-emerald-600 dark:text-emerald-400"}`}>
-                                                    探针 {p.probe.at} · {p.probe.detail}
-                                                </div>
-                                            )}
-                                        </button>
-                                    );
-                                })}
+                            <div className="mt-3 rounded-xl border border-zinc-200/80 px-2.5 py-2 text-xs leading-relaxed text-zinc-500 dark:border-zinc-800">
+                                P1-P5 逐项状态与探针结果见左侧准备流程；点击任一项在右侧查看怎么做与最新探针详情。
                             </div>
                         </>
                     ) : (
@@ -837,6 +807,24 @@ export default function PipelinePage() {    const [config, setConfig] = useState
                                 <span className={`rounded-lg px-1.5 py-0.5 text-xs ${selectedSetup.status === "done" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"}`}>{selectedSetup.status === "done" ? "就绪" : "未配置"}</span>
                             </div>
                             {selectedSetup.desc && <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{selectedSetup.desc}</p>}
+                            {selectedSetup.probe && (
+                                <div className={`rounded-xl border px-3 py-2 ${selectedSetup.probe.status === "fail" ? "border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30" : "border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/30"}`}>
+                                    <div className="flex items-center gap-2">
+                                        {selectedSetup.probe.status === "fail"
+                                            ? <XCircle size={14} className="text-red-500" />
+                                            : <CheckCircle2 size={14} className="text-emerald-500" />}
+                                        <span className={`text-xs font-medium ${selectedSetup.probe.status === "fail" ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+                                            {selectedSetup.probe.status === "fail" ? "探针失败" : "探针通过"}
+                                        </span>
+                                        <span className="ml-auto text-xs text-zinc-400">探针 {selectedSetup.probe.at}</span>
+                                    </div>
+                                    {selectedSetup.probe.detail && (
+                                        <div className={`mt-1 text-xs leading-relaxed ${selectedSetup.probe.status === "fail" ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`}>
+                                            {selectedSetup.probe.detail}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                             {selectedSetup.id === "P1" && (
                                 <SourceManagerPanel
                                     sources={config.sources ?? []}
