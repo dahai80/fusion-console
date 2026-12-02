@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -60,6 +61,33 @@ func bizplaneRunLifecycle(script, op string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// bizplaneScriptMissing reports a lifecycle script that is not on disk.
+// Without the bizplane checkout this is the normal first-run state, so it
+// gets its own actionable error instead of bash's exit status 127.
+func bizplaneScriptMissing(w http.ResponseWriter, script string) bool {
+	if _, err := os.Stat(script); err == nil {
+		return false
+	}
+	writeJSON(w, http.StatusPreconditionFailed, map[string]string{
+		"error": fmt.Sprintf("bizplane lifecycle script not found at %s: install the bizplane checkout there or set bizplane.start_script in config.json", script),
+	})
+	return true
+}
+
+// lifecycleFailure folds the last line of the script output into the error
+// text: clients that only render "error" still see why the script failed.
+func lifecycleFailure(op string, err error, out string) string {
+	msg := fmt.Sprintf("%s script failed: %v", op, err)
+	lines := strings.Split(out, "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		if len(last) > 200 {
+			last = last[:200] + "..."
+		}
+		msg += ": " + last
+	}
+	return msg
+}
+
 // handlePipelineDaemonStatus reports integration + liveness so the frontend
 // can distinguish "integration off" (no controls) from "daemon down"
 // (start button).
@@ -84,10 +112,13 @@ func (s *Server) handlePipelineDaemonStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	script := s.bizplaneStartScript()
+	if bizplaneScriptMissing(w, script) {
+		return
+	}
 	out, err := bizplaneRunLifecycle(script, "start")
 	if err != nil {
 		log.Printf("server: pipeline daemon start failed: %v: %s", err, out)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("start script failed: %v", err), "output": out})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": lifecycleFailure("start", err, out), "output": out})
 		return
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -119,10 +150,13 @@ func (s *Server) handlePipelineDaemonStop(w http.ResponseWriter, r *http.Request
 		return
 	}
 	script := s.bizplaneStartScript()
+	if bizplaneScriptMissing(w, script) {
+		return
+	}
 	out, err := bizplaneRunLifecycle(script, "stop")
 	if err != nil {
 		log.Printf("server: pipeline daemon stop failed: %v: %s", err, out)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("stop script failed: %v", err), "output": out})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": lifecycleFailure("stop", err, out), "output": out})
 		return
 	}
 	deadline := time.Now().Add(10 * time.Second)

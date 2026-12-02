@@ -1480,6 +1480,44 @@ func TestPipelineDaemonStartDisabled(t *testing.T) {
 	}
 }
 
+// TestPipelineDaemonStartMissingScript pins the first-run state without a
+// bizplane checkout: a 412 naming the script path and the config key, never
+// bash's bare "exit status 127".
+func TestPipelineDaemonStartMissingScript(t *testing.T) {
+	s := newPipelineTestServer(t, filepath.Join(t.TempDir(), "down.sock"))
+	missing := filepath.Join(t.TempDir(), "missing-start.sh")
+	s.cfg.Bizplane.StartScript = missing
+	rec := httptest.NewRecorder()
+	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
+	if rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("status = %d, want 412, body %s", rec.Code, rec.Body.String())
+	}
+	msg, _ := decodeBody(t, rec)["error"].(string)
+	if !strings.Contains(msg, missing) || !strings.Contains(msg, "bizplane.start_script") {
+		t.Fatalf("error = %q, want script path and config key", msg)
+	}
+}
+
+// TestPipelineDaemonStartScriptFailureCarriesOutput pins that a failing
+// script's last output line rides the error text the UI renders.
+func TestPipelineDaemonStartScriptFailureCarriesOutput(t *testing.T) {
+	s := newPipelineTestServer(t, filepath.Join(t.TempDir(), "down.sock"))
+	script := filepath.Join(t.TempDir(), "start.sh")
+	if err := os.WriteFile(script, []byte("echo booting\necho 'python3: No module named bizplane' >&2\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.Bizplane.StartScript = script
+	rec := httptest.NewRecorder()
+	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502, body %s", rec.Code, rec.Body.String())
+	}
+	msg, _ := decodeBody(t, rec)["error"].(string)
+	if !strings.Contains(msg, "exit status 3") || !strings.Contains(msg, "No module named bizplane") {
+		t.Fatalf("error = %q, want exit status and last output line", msg)
+	}
+}
+
 // TestPipelineDaemonStartAlreadyRunning pins the idempotent leg: when the
 // socket already answers, start reports already=true without touching the
 // lifecycle script (the script path points at a nonexistent file — an

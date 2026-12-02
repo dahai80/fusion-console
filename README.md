@@ -295,7 +295,16 @@ variable, then `socket_path` from the config, then the default
 
 **Degraded mode.** When the daemon is unreachable, `GET /api/pipeline/state`
 returns `{"source":"offline"}` and the page falls back to the built-in demo
-data with an offline (离线) badge — the GUI never breaks.
+data with an offline (离线) badge — the GUI never breaks. A 示例数据 banner
+marks every source, probe result and task on the page as sample data, the
+readiness/probe alerts in the header are hidden, and the per-item 重新检测
+(re-check) button is disabled until the daemon answers.
+
+**Daemon lifecycle.** The 启动 / 停止 daemon buttons run
+`bizplane.start_script` (default: `DefaultBizplaneStartScriptPath` in `internal/server/pipelinedaemon.go`)
+with `start` / `stop`. A missing script returns 412 naming the path and the
+config key; a failing script returns 502 with its last output line in the
+error text.
 
 **Boundaries (M1).** The sources panel is read-only until M2 (no runtime
 source registration yet); outbound is draft-only — the daemon renders `.eml`
