@@ -77,6 +77,13 @@ func main() {
 	}
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
+	// Bind before announcing or opening the browser: when the port is taken
+	// (typically another fusion-console), the old order logged "listening"
+	// and opened a one-time login URL against the other process.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("console: cannot listen on %s: %v (another fusion-console running? change server.port in %s)", addr, err, filepath.Join(dir, "config.json"))
+	}
 	srv := server.New(cfg, dir, st)
 	if *openBrowser {
 		url, err := armAutoLogin(srv, cfg)
@@ -93,7 +100,7 @@ func main() {
 		}
 	}
 	log.Printf("console: listening on http://%s (data dir %s)", addr, cfg.Server.DataDir)
-	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
+	if err := http.Serve(ln, srv.Handler()); err != nil {
 		log.Fatalf("console: server stopped: %v", err)
 	}
 }
