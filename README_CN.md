@@ -189,7 +189,9 @@ state 路由直接失败（502），而不是降级。
 
 socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/business/bizplane.sock`。
 
-**降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。
+**降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。页面顶部的「示例数据」横幅说明需求源、探针结果和任务都是演示；页头的就绪 / 探针告警隐藏，各准备项的「重新检测」按钮在守护进程连上前不可用。
+
+**守护进程启停。** 「启动」/「停止 daemon」按钮以 `start` / `stop` 调用 `bizplane.start_script`（默认 `~/fusion/business/bizplane/scripts/start.sh`）。脚本不存在返回 412，错误里写明路径和配置项；脚本失败返回 502，错误里带脚本输出的最后一行。
 
 **边界（M1）。** 来源面板只读，M2 才开放运行时注册；外发仅草稿 —— 守护
 进程只渲染 `.eml` 文件 + delivery 行，不发送任何内容（真实发送在 M2 通道

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Inbox, ListChecks, Loader2, Play, Rocket, Square } from "lucide-react";
+import { Inbox, Info, ListChecks, Loader2, Play, Rocket, Square } from "lucide-react";
 import { Card, ConfirmDialog } from "../components/ui";
 import { api } from "../api";
 import {
@@ -52,12 +52,15 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
     // stop round trip is in flight; daemonError surfaces a failed start/stop
     // verbatim — never a silent no-op.
     const [daemonDown, setDaemonDown] = useState(false);
+    // integration switch as reported by the server: tells the offline
+    // banner whether to point at config.json or at the start button.
+    const [daemonEnabled, setDaemonEnabled] = useState(false);
     const [daemonBusy, setDaemonBusy] = useState(false);
     const [daemonError, setDaemonError] = useState<string | null>(null);
 
     const checkDaemon = () => {
         api.pipelineDaemonStatus()
-            .then((res) => setDaemonDown(res.enabled && !res.running))
+            .then((res) => { setDaemonEnabled(res.enabled); setDaemonDown(res.enabled && !res.running); })
             .catch(() => setDaemonDown(false));
     };
 
@@ -248,10 +251,13 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
             });
     };
 
+    // Readiness and probes are computed by bizplane; the setup button only
+    // re-fetches them (it never marks anything locally).
     const toggleSetup = (item: SetupItem) => {
-        setNotice(`${item.id} ${item.name} — 就绪状态与探针由 bizplane 服务端计算，已重新拉取最新状态`);
+        setNotice(`${item.id} ${item.name} — 已重新检测：就绪状态与探针由 bizplane 服务端计算`);
         refresh();
     };
+    const offline = source === "offline";
 
     // M4 S0 browse: run-mode S0 click replaces the old stage-detail flow with
     // the per-source browse panel (middle column, tab pattern of 需求队列/
@@ -311,18 +317,31 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
                         <Rocket size={13} />运行中
                     </button>
                 </div>
-                {mode === "prepare" && setupDone < config.setup.length && (
+                {!offline && mode === "prepare" && setupDone < config.setup.length && (
                     <span className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                         准备未完成：需求源 / 脚手架 / 团队 / 外发通道就绪后，需求才会流入流水线
                     </span>
                 )}
-                {probeFails > 0 && (
+                {!offline && probeFails > 0 && (
                     <span className="rounded-xl border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
                         探针失败 {probeFails} 项 — intake fail-closed（fail-closed 闸门关闭）
                     </span>
                 )}
-                <span className="ml-auto text-xs text-zinc-500">闸门 open: <b className="text-amber-500">{openGates}</b></span>
+                {!offline && <span className="ml-auto text-xs text-zinc-500">闸门 open: <b className="text-amber-500">{openGates}</b></span>}
             </div>
+            {offline && (
+                // The demo config ships fake probe failures, sources and tasks;
+                // without this banner they read as the user's own environment.
+                <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                    <Info size={14} className="mt-0.5 shrink-0" />
+                    <div>
+                        <b>示例数据</b>：未连接 bizplane 控制面，下面的需求源、探针结果和任务都是内置演示，不代表你的环境，无需处理。
+                        {daemonEnabled
+                            ? " 连接后显示真实状态：点上方「启动」拉起 bizplane daemon。"
+                            : <> 要接真实数据：在 config.json 加 <code className="font-mono">{'"bizplane": {"enabled": true}'}</code> 并装好 bizplane daemon，见 README「Pipeline page」。</>}
+                    </div>
+                </div>
+            )}
             {notice && (
                 <div className="rounded-xl border border-indigo-200/60 bg-indigo-50 px-3 py-2 text-xs text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300">{notice}</div>
             )}
@@ -421,7 +440,7 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
                     clearSelection={() => { setSetupId(null); setSelectedLeadId(null); }}
                     col2Tab={col2Tab}
                     toggleSetup={toggleSetup} onNotice={setNotice} refresh={refresh}
-                    intakeOpen={intakeOpen}
+                    intakeOpen={intakeOpen} offline={offline}
                     selectedStage={selectedStage} onBackStage={() => setStageId(null)}
                     openTask={openTask}
                     selectedReportId={selectedReportId} clearReport={() => setSelectedReportId(null)}

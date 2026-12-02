@@ -41,6 +41,9 @@ type DetailPanelProps = {
     onNotice: (msg: string | null) => void;
     refresh: () => void;
     intakeOpen: boolean;
+    // demo config shown (bizplane unreachable): probes are samples and the
+    // re-check button has nothing to ask.
+    offline: boolean;
     selectedStage: PipelineStage | null;
     onBackStage: () => void;
     openTask: (id: string) => void;
@@ -66,7 +69,7 @@ type DetailPanelProps = {
 export default function DetailPanel({
     mode, sources, tasks, reports, leadForm, setLeadForm, leadTitle, setLeadTitle, leadSource, setLeadSource,
     leadBody, setLeadBody, submitLead, advanceLead, selectedLead, clearLead, selectedSetup, clearSetup,
-    clearSelection, col2Tab, toggleSetup, onNotice, refresh, intakeOpen, selectedStage, onBackStage,
+    clearSelection, col2Tab, toggleSetup, onNotice, refresh, intakeOpen, offline, selectedStage, onBackStage,
     openTask, selectedReportId,
     clearReport, reportMarkdown, selected, stageMap, quoteInput, setQuoteInput, act, busy, dispatchRun,
     resumeTask, outboundDraft, transmitDelivery, acceptDelivery,
@@ -207,6 +210,7 @@ export default function DetailPanel({
                                 <span className={`text-xs font-medium ${selectedSetup.probe.status === "fail" ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-300"}`}>
                                     {selectedSetup.probe.status === "fail" ? "探针失败" : "探针通过"}
                                 </span>
+                                {offline && <span className="rounded bg-zinc-200 px-1 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">示例</span>}
                                 <span className="ml-auto text-xs text-zinc-400">探针 {selectedSetup.probe.at}</span>
                             </div>
                             {selectedSetup.probe.detail && (
@@ -253,9 +257,10 @@ export default function DetailPanel({
                             </div>
                         </div>
                     )}
-                    <button type="button" onClick={() => toggleSetup(selectedSetup)}
-                        className="w-full rounded-xl bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500">
-                        {selectedSetup.status === "done" ? "撤销 · 标记为未就绪" : "标记为已就绪"}
+                    <button type="button" onClick={() => toggleSetup(selectedSetup)} disabled={offline}
+                        title={offline ? "示例数据：连接 bizplane 后才能检测" : "重新拉取 bizplane 计算的就绪状态与探针结果"}
+                        className="w-full rounded-xl bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                        重新检测
                     </button>
                 </div>
             ) : mode === "prepare" ? (
