@@ -50,6 +50,7 @@ type Server struct {
 	verMu         sync.Mutex               // guards verLast + verCache (CLI version fingerprint)
 	verLast       map[string]string        // agent name -> last-seen CLI version
 	verCache      map[string]verCacheEntry // command -> --version result (TTL)
+	gwAdmin       gatewayAdminSession      // shared, cached gateway admin login (lockout-safe)
 	catMu         sync.Mutex               // guards catalog cache (model-catalog reachability)
 	catCache      []modelCatalogItem       // nil = cache empty
 	catAt         time.Time                // when the cache was filled

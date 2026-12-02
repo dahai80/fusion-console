@@ -106,7 +106,8 @@ func TestGatewaySSO(t *testing.T) {
 	}
 }
 
-// TestGatewaySSOBadCreds: gateway 401 must surface as 401, fail visible.
+// TestGatewaySSOBadCreds: a gateway 401 must fail visibly, but as 502 — a 401
+// from the console API makes the SPA log the user out of the console itself.
 func TestGatewaySSOBadCreds(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -121,8 +122,8 @@ func TestGatewaySSOBadCreds(t *testing.T) {
 	req.AddCookie(loginCookie(t, s))
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status %d, want 401", rec.Code)
+	if rec.Code != http.StatusBadGateway || !contains(rec.Body.String(), "rejected the saved admin credentials") {
+		t.Fatalf("status %d body %s, want 502 with a credentials message", rec.Code, rec.Body.String())
 	}
 }
 
