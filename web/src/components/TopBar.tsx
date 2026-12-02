@@ -59,8 +59,8 @@ function TopBar({
           {tab("work", "Work", MessageSquare)}
           {tab("agents", "Agents", Bot)}
           {tab("dashboard", "Dashboard", LayoutDashboard)}
-          {tab("pipeline", "Pipeline", Workflow)}
           {tab("setup", "Setup", Settings)}
+          {tab("pipeline", "Pipeline", Workflow)}
         </nav>
       </div>
       <div className="flex items-center gap-2 text-sm text-zinc-500">
