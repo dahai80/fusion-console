@@ -13,7 +13,7 @@ import (
 // the retro payload, the project_id riding the {id} path value, and the
 // exact upstream method name.
 func TestPipelineProjectRetroProxy(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "retro.get" {
 			return rpcResult(`{"retro":{` +
 				`"project_id":"proj-1","code":"ai-0001","title":"internal title",` +
@@ -57,7 +57,7 @@ func TestPipelineProjectRetroProxy(t *testing.T) {
 // this project" (unknown project or not archived) is a clean 404-style
 // response carrying the daemon message — never a scary 502.
 func TestPipelineProjectRetroNoRetro(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "rpc: retro.get: no retro for project proj-1 (status \"active\"; only archived projects record a retro)")
 	})
 	s := newPipelineTestServer(t, fb.sock)
@@ -98,7 +98,7 @@ func TestPipelineProjectRetroDaemonDown(t *testing.T) {
 }
 
 // TestPipelineProjectRetroIntegrationDisabled pins the disabled path: no
-// bizplane section in config.json is the same offline envelope (HTTP 200).
+// factory-ai section in config.json is the same offline envelope (HTTP 200).
 func TestPipelineProjectRetroIntegrationDisabled(t *testing.T) {
 	s := &Server{cfg: &config.Config{}}
 	req := httptest.NewRequest("GET", "/api/pipeline/project/proj-1/retro", nil)

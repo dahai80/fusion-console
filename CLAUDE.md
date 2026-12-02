@@ -106,21 +106,22 @@ Lifecycle:
   paused teams keep their state across daemon restarts. The console never
   garbage-collects teams.
 
-## Pipeline (bizplane integration)
+## Pipeline (factory-ai integration)
 
-The Pipeline page is a thin proxy to the local bizplane control plane
+The Pipeline page is a thin proxy to the local factory-ai control plane
 (business delivery pipeline daemon, M0 baseline + M1 delivery loop); the
-console stores no pipeline state.
+console stores no pipeline state. The daemon lives at
+github.com/dahai80/factory-ai (extracted from the internal business repo).
 `internal/server/pipelineclient.go` dials the daemon's UDS socket
-(newline-delimited JSON-RPC 2.0, no auth; bizplane error codes are JSON
+(newline-delimited JSON-RPC 2.0, no auth; factory-ai error codes are JSON
 NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
 harness `rpcError` string codes), and `pipelinehandlers.go` adapts RPC
 results into the PipelineConfig shape for `web/src/pipeline/`.
 
-- Opt-in via a `bizplane` section in `config.json`
+- Opt-in via a `factory_ai` section in `config.json`
   (`{"enabled": true, "socket_path": "..."}`); absent section = disabled.
-  Socket resolution: `FUSION_BIZPLANE_SOCKET` env → `socket_path` →
-  default `~/.fusion/business/bizplane.sock`.
+  Socket resolution: `FUSION_FACTORY_AI_SOCKET` env → `socket_path` →
+  default `~/.fusion/factory-ai/factory-ai.sock`.
 - Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
   `GET /api/pipeline/state`, `POST /api/pipeline/lead`,
   `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
@@ -147,8 +148,8 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   read leg offline-degradable, update is a validated daemon-side mutation,
   fail visible).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
-  project **code** (resolved to the bizplane project id server-side);
-  `project/{id}/...` take the bizplane project id (emitted per task as
+  project **code** (resolved to the factory-ai project id server-side);
+  `project/{id}/...` take the factory-ai project id (emitted per task as
   `project_id` in the state payload).
 - Degraded mode: daemon unreachable → `{"source":"offline"}` (HTTP 200) and
   the frontend falls back to demo data with an offline badge; never show
@@ -162,16 +163,16 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   requires an M1-level daemon (`5d93915`+): `run.list` is mandatory in the
   state aggregation, so an older daemon 502s the state route.
 - Daemon version pin: this console (`4515b08`+) requires an M2-final
-  bizplane daemon (`business` `2eb37ca`+): the state route hard-requires
+  factory-ai daemon (`dahai80/factory-ai` `2eb37ca`+): the state route hard-requires
   the `outbound.list` enriched rows (per-row accepted/sent/approved) and
   the weekly-reports additions — an older daemon 502s the state route.
-  Deploy console + bizplane daemon together.
+  Deploy console + factory-ai daemon together.
 - Boundaries (M1): sources read-only until M2; outbound is draft-only
   (`.eml` under the daemon data root) unless the daemon's `outbound.yaml`
   enables `transmit` — the transmit button surfaces the daemon's
   `{sent, draft_mode}` verdict either way; review
   runs stay record-only; task docs remain declared-only from pipeline.yaml.
-- bizplane decodes params with `DisallowUnknownFields` — send only the
+- factory-ai decodes params with `DisallowUnknownFields` — send only the
   documented fields; `approval.decide` takes the int64 rowid from
   `approval.request`'s result, never a string ref.
 

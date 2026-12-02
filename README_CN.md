@@ -18,7 +18,7 @@
 - [日常使用](#日常使用)
 - [用手机远程访问](#用手机远程访问)
 - [编排详解](#编排详解)
-- [Pipeline 页（bizplane 集成）](#pipeline-页bizplane-集成)
+- [Pipeline 页（factory-ai 集成）](#pipeline-页factory-ai-集成)
 - [配置参考](#配置参考)
 - [手动给 fusion-gateway 加模型](#手动给-fusion-gateway-加模型)
 - [构建与开发](#构建与开发)
@@ -107,7 +107,7 @@ make web && make build           # 前端构建到 internal/server/webdist，二
 - **周报**：打开 `orchestrate` 后在对话里说"出个周报"，Brain 会调用 `weekly_report` 工具：任意日期范围内每个 Worker 的派工数、结果、Token、花费和任务标题，可只选指定的 Worker。同一数据也开放为 `GET /api/report/weekly?start=YYYY-MM-DD&end=YYYY-MM-DD&worker=<名称>`。日期按 console 所在机器的时区算自然日；从任务栏移除的派工仍计入周报；Token 和花费取记在每个 Worker 名下的用量，因此也包含前台派工。
 - **Agents**：检测到的命令行、Brain 设置、Worker 列表和团队实时看板（Workers / Teams 两个内页）整合在一个页面，页头显示今日聚合花费。**Skills → Market** 浏览 [fusion-skills](https://github.com/dahai80/fusion-skills) 目录，技能一键装进 `~/.claude/skills/`（有固定安装包的按 sha256 校验，仓库内技能按固定提交拉取）；软链接的技能不会被替换，本地同名技能确认后才覆盖。
 - **Dashboard**：派工队列、进行中的任务、Worker 可用情况、执行时间线，以及 Brain 和每个 Worker 的 Token 用量（今日 / 近 7 天 / 近 30 天 / 全部，日历、柱状或表格视图）。
-- **Pipeline**：由本地 bizplane 守护进程支撑的交付流水线看板，顶栏常驻显示，见 [Pipeline 页（bizplane 集成）](#pipeline-页bizplane-集成)。闸门审批列表支持键盘操作：`j`/`k` 移动选择，`Enter` 打开，`a` 通过，`r` 驳回。
+- **Pipeline**：由本地 factory-ai 守护进程支撑的交付流水线看板，顶栏常驻显示，见 [Pipeline 页（factory-ai 集成）](#pipeline-页factory-ai-集成)。闸门审批列表支持键盘操作：`j`/`k` 移动选择，`Enter` 打开，`a` 通过，`r` 驳回。
 - **Setup**：配置集中在一个页面：**Gateway**（网关状态、key、云端后端）、**Models**（模型来源，也可添加不经网关的 OpenAI / Anthropic 兼容地址）、**Knowledge Base**（一键安装 fusion-rag，之后对话里多出 `kb_search` / `kb_ask` 工具）、**Code**（fusion-code 命令行设置）。
 - **更新（macOS）**：主题切换旁的更新按钮安装新版本，见 [deploy/README.md](deploy/README.md#macos-user-installation-with-updates)。
 
@@ -156,11 +156,11 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 
 **记账。** 规划轮次记为 `chat:<来源>`（或 `brain:claude`），派出的任务记为 `agent:<名字>`。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
 
-## Pipeline 页（bizplane 集成）
+## Pipeline 页（factory-ai 集成）
 
-**Pipeline** 标签页是本地 bizplane 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+**Pipeline** 标签页是本地 factory-ai 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环，守护进程现位于 github.com/dahai80/factory-ai）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
 
-| Console 路由 | bizplane RPC | 用途 |
+| Console 路由 | factory-ai RPC | 用途 |
 |---|---|---|
 | `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | 看板聚合快照 |
 | `POST /api/pipeline/lead` | `lead.create` | 线索登记（含文本附件） |
@@ -177,21 +177,21 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 「出库草稿」依据 `delivery-package.md` 渲染邮件草稿（仅草稿 —— 不发送
 任何内容，M1 不接 SMTP），「确认验收」记录客户验收。状态快照现在包含
 `runs: {<stage>: {status, tokens_spent, error, summary}}`（每阶段最新一次
-运行）。这要求 bizplane 守护进程达到 M1 水平（`feat/bizplane-m1` 分支
+运行）。这要求 factory-ai 守护进程达到 M1 水平（factory-ai 仓库
 `5d93915` 及之后）：`run.list` 已是状态聚合的必选 RPC，旧守护进程会让
 state 路由直接失败（502），而不是降级。
 
-**配置。** 按需开启：在 `config.json` 里加 `bizplane` 段；没有该段时集成保持关闭。
+**配置。** 按需开启：在 `config.json` 里加 `factory_ai` 段；没有该段时集成保持关闭。
 
 ```json
-"bizplane": { "enabled": true, "socket_path": "~/.fusion/business/bizplane.sock" }
+"factory_ai": { "enabled": true, "socket_path": "~/.fusion/factory-ai/factory-ai.sock" }
 ```
 
-socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/business/bizplane.sock`。
+socket 路径按以下顺序解析：环境变量 `FUSION_FACTORY_AI_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/factory-ai/factory-ai.sock`。
 
 **降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。页面顶部的「示例数据」横幅说明需求源、探针结果和任务都是演示；页头的就绪 / 探针告警隐藏，各准备项的「重新检测」按钮在守护进程连上前不可用。
 
-**守护进程启停。** 「启动」/「停止 daemon」按钮以 `start` / `stop` 调用 `bizplane.start_script`（默认值见 `internal/server/pipelinedaemon.go` 的 `DefaultBizplaneStartScriptPath`）。脚本不存在返回 412，错误里写明路径和配置项；脚本失败返回 502，错误里带脚本输出的最后一行。
+**守护进程启停。** 「启动」/「停止 daemon」按钮以 `start` / `stop` 调用 `factory_ai.start_script`（默认值见 `internal/server/pipelinedaemon.go` 的 `DefaultFactoryAIStartScriptPath`）。脚本不存在返回 412，错误里写明路径和配置项；脚本失败返回 502，错误里带脚本输出的最后一行。
 
 **边界（M1）。** 来源面板只读，M2 才开放运行时注册；外发仅草稿 —— 守护
 进程只渲染 `.eml` 文件 + delivery 行，不发送任何内容（真实发送在 M2 通道
@@ -211,9 +211,9 @@ socket 路径按以下顺序解析：环境变量 `FUSION_BIZPLANE_SOCKET` → �
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | 某个钥匙串 id 对应的 key（大写，非字母数字换成 `_`，如 `..._GATEWAY_KEY`），给没有钥匙串的无界面主机用 |
 | `FUSION_CONSOLE_HARNESS_PYTHON` | 能 `import fusion_harness` 的 Python 解释器 |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
-| `FUSION_BIZPLANE_SOCKET` | bizplane 守护进程 UDS socket（默认 `~/.fusion/business/bizplane.sock`） |
-| `FUSION_BUSINESS_CONFIG_ROOT` | bizplane 配置树根目录（默认 `~/fusion/business`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
-| `FUSION_BUSINESS_DIR` | bizplane 数据目录（默认 `~/.fusion/business`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
+| `FUSION_FACTORY_AI_SOCKET` | factory-ai 守护进程 UDS socket（默认 `~/.fusion/factory-ai/factory-ai.sock`） |
+| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai 配置树根目录（默认 `~/fusion/business`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
+| `FUSION_BUSINESS_DIR` | factory-ai 数据目录（默认 `~/.fusion/business`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 
 **端口**（全部只绑定 `127.0.0.1`）

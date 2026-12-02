@@ -21,44 +21,44 @@ import (
 
 // Server holds shared dependencies for all handlers.
 type Server struct {
-	updates       consoleUpdateGate
-	cfg           *config.Config
-	cfgDir        string
-	auth          *auth.Manager
-	store         *store.Store
-	models        *chat.ModelList
-	agents        map[string]agent.Adapter
-	agentSema     chan struct{}            // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
-	approvals     sync.Map                 // confirm-mode dispatch gates: id -> chan bool
-	turns         chatTurnRegistry         // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
-	harness       *harness.Client          // fusion-harness sidecar (chat guards)
+	updates          consoleUpdateGate
+	cfg              *config.Config
+	cfgDir           string
+	auth             *auth.Manager
+	store            *store.Store
+	models           *chat.ModelList
+	agents           map[string]agent.Adapter
+	agentSema        chan struct{}                // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
+	approvals        sync.Map                     // confirm-mode dispatch gates: id -> chan bool
+	turns            chatTurnRegistry             // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
+	harness          *harness.Client              // fusion-harness sidecar (chat guards)
 	lookupGatewayKey func(string) (string, error) // test seam over config.GetAPIKey (#147)
-	autoToken     string                   // one-time auto-login token for --open; empty = disabled
-	ragInstall    ragInstallState          // background fusion-rag install job (zero value = idle)
-	studioInstall ragInstallState          // background agent-studio install job (same job-state shape)
-	codeInstall   ragInstallState          // background fusion-code install job (same job-state shape)
-	memoryInstall ragInstallState          // background fusion-memory install job (same job-state shape)
-	runs          workerRuns               // live worker dispatch registry (busy/idle + current task)
-	bg            dispatchRegistry         // background dispatch runs (queued/running/done)
-	autoMu        sync.Mutex               // guards autoDepth (auto-continue chain depth per conversation)
-	autoDepth     map[int64]int            // conversation id -> consecutive auto-continues since last human message
-	brainMu       sync.Mutex               // guards brainSessions (claude --resume handoff per conversation)
-	brainSessions map[int64]string         // conversation id -> last agent-brain claude session id
-	dispatchTok   string                   // loopback secret for MCP background-dispatch handoff
-	mcpMode       bool                     // true when serving the MCP stdio sidecar (ephemeral process)
-	team          teamDialer               // agent-studio team observer (poller + snapshot cache)
-	bizplane      *bizplaneClient          // bizplane pipeline daemon UDS proxy (Task 2 handlers consume it)
-	verMu         sync.Mutex               // guards verLast + verCache (CLI version fingerprint)
-	verLast       map[string]string        // agent name -> last-seen CLI version
-	verCache      map[string]verCacheEntry // command -> --version result (TTL)
-	gwAdmin       gatewayAdminSession      // shared, cached gateway admin login (lockout-safe)
-	catMu         sync.Mutex               // guards catalog cache (model-catalog reachability)
-	catCache      []modelCatalogItem       // nil = cache empty
-	catAt         time.Time                // when the cache was filled
-	marketMu      sync.Mutex               // guards marketCache (fusion-skills registry)
-	marketCache   *marketRegistry          // nil = never fetched
-	srcInstall    ragInstallState          // background source install job (macfabric stage-1)
-	mux           *http.ServeMux
+	autoToken        string                       // one-time auto-login token for --open; empty = disabled
+	ragInstall       ragInstallState              // background fusion-rag install job (zero value = idle)
+	studioInstall    ragInstallState              // background agent-studio install job (same job-state shape)
+	codeInstall      ragInstallState              // background fusion-code install job (same job-state shape)
+	memoryInstall    ragInstallState              // background fusion-memory install job (same job-state shape)
+	runs             workerRuns                   // live worker dispatch registry (busy/idle + current task)
+	bg               dispatchRegistry             // background dispatch runs (queued/running/done)
+	autoMu           sync.Mutex                   // guards autoDepth (auto-continue chain depth per conversation)
+	autoDepth        map[int64]int                // conversation id -> consecutive auto-continues since last human message
+	brainMu          sync.Mutex                   // guards brainSessions (claude --resume handoff per conversation)
+	brainSessions    map[int64]string             // conversation id -> last agent-brain claude session id
+	dispatchTok      string                       // loopback secret for MCP background-dispatch handoff
+	mcpMode          bool                         // true when serving the MCP stdio sidecar (ephemeral process)
+	team             teamDialer                   // agent-studio team observer (poller + snapshot cache)
+	factoryAI        *factoryAIClient             // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
+	verMu            sync.Mutex                   // guards verLast + verCache (CLI version fingerprint)
+	verLast          map[string]string            // agent name -> last-seen CLI version
+	verCache         map[string]verCacheEntry     // command -> --version result (TTL)
+	gwAdmin          gatewayAdminSession          // shared, cached gateway admin login (lockout-safe)
+	catMu            sync.Mutex                   // guards catalog cache (model-catalog reachability)
+	catCache         []modelCatalogItem           // nil = cache empty
+	catAt            time.Time                    // when the cache was filled
+	marketMu         sync.Mutex                   // guards marketCache (fusion-skills registry)
+	marketCache      *marketRegistry              // nil = never fetched
+	srcInstall       ragInstallState              // background source install job (macfabric stage-1)
+	mux              *http.ServeMux
 }
 
 // verCacheEntry is a cached `--version` probe result.
@@ -89,9 +89,9 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 		brainSessions: map[int64]string{},
 		dispatchTok:   dispatchToken(cfgDir),
 	}
-	s.bizplane = &bizplaneClient{cfg: cfg}
-	if cfg.Bizplane.Enabled {
-		log.Printf("server: bizplane client enabled (socket=%s)", bizplaneSocketPath(cfg))
+	s.factoryAI = &factoryAIClient{cfg: cfg}
+	if cfg.FactoryAI.Enabled {
+		log.Printf("server: factory-ai client enabled (socket=%s)", factoryAISocketPath(cfg))
 	}
 	// Protocol-driven agent registry: one adapter per enabled agent settings
 	// entry, resolved by protocol family (legacy entries fall back to a
@@ -252,7 +252,7 @@ func (s *Server) routes() {
 		m.Handle(method+" /shell/fusion-code/", codeProxyHandler)
 	}
 
-	// bizplane pipeline proxy (opt-in; see pipelinehandlers.go). All routes
+	// factory-ai pipeline proxy (opt-in; see pipelinehandlers.go). All routes
 	// auth-gated, registered before the SPA fallback.
 	m.HandleFunc("GET /api/pipeline/state", s.auth.Require(s.handlePipelineState))
 	m.HandleFunc("GET /api/pipeline/daemon/status", s.auth.Require(s.handlePipelineDaemonStatus))

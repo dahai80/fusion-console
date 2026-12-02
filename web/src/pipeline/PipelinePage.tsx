@@ -27,7 +27,7 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
     const [col2Tab, setCol2Tab] = useState<"queue" | "tasks" | "reports" | "browse">("queue");
     // M2 task 10: weekly report ledger + the opened report's markdown.
     const [reports, setReports] = useState<PipelineReport[]>([]);
-    // Reports fetch health: "offline" = bizplane integration disabled
+    // Reports fetch health: "offline" = factory-ai integration disabled
     // (offline envelope), "error" = daemon RPC failed (502). Both render a
     // distinct degraded note on the reports tab — a 502 must never look like
     // an empty ledger.
@@ -77,7 +77,7 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
     };
 
     const stopDaemon = () => {
-        if (!window.confirm("停止 bizplane daemon？运行中的流水线状态保留，但轮询和探针暂停。")) return;
+        if (!window.confirm("停止 factory-ai daemon？运行中的流水线状态保留，但轮询和探针暂停。")) return;
         setDaemonBusy(true);
         setDaemonError(null);
         api.pipelineDaemonStop()
@@ -227,7 +227,7 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
         setNotice("需求提交中…");
         api.pipelineLeadSubmit({ source: leadSource, title: leadTitle.trim(), raw: leadBody.trim() || undefined })
             .then((res) => {
-                setNotice(`${res.id} 已入队（source=${leadSource}）— bizplane lead.create 幂等键 (source, external_ref)`);
+                setNotice(`${res.id} 已入队（source=${leadSource}）— factory-ai lead.create 幂等键 (source, external_ref)`);
                 setLeadTitle(""); setLeadBody(""); setLeadForm(false);
                 setCol2Tab("queue");
                 setSelectedLeadId(res.id);
@@ -251,10 +251,10 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
             });
     };
 
-    // Readiness and probes are computed by bizplane; the setup button only
+    // Readiness and probes are computed by factory-ai; the setup button only
     // re-fetches them (it never marks anything locally).
     const toggleSetup = (item: SetupItem) => {
-        setNotice(`${item.id} ${item.name} — 已重新检测：就绪状态与探针由 bizplane 服务端计算`);
+        setNotice(`${item.id} ${item.name} — 已重新检测：就绪状态与探针由 factory-ai 服务端计算`);
         refresh();
     };
     const offline = source === "offline";
@@ -284,17 +284,17 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
             <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline · {config.name}</h1>
                 <span className="rounded-full border border-zinc-200/80 bg-white px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-                    {source === "api" ? "API · bizplane 控制面" : "离线 · 内置 demo 配置"}
+                    {source === "api" ? "API · factory-ai 控制面" : "离线 · 内置 demo 配置"}
                 </span>
                 {source === "api" && !daemonDown && (
-                    <button type="button" onClick={stopDaemon} disabled={daemonBusy} title="停止 bizplane daemon"
+                    <button type="button" onClick={stopDaemon} disabled={daemonBusy} title="停止 factory-ai daemon"
                         className="flex items-center gap-1 rounded-lg border border-zinc-200/80 px-2 py-1 text-xs text-zinc-500 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800">
                         {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />}停止 daemon
                     </button>
                 )}
                 {source === "offline" && daemonDown && (
                     <span className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
-                        bizplane daemon 未运行
+                        factory-ai daemon 未运行
                         <button type="button" onClick={startDaemon} disabled={daemonBusy}
                             className="flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50">
                             {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} />}启动
@@ -335,10 +335,10 @@ export default function PipelinePage({ gateKeys = false }: { gateKeys?: boolean 
                 <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
                     <Info size={14} className="mt-0.5 shrink-0" />
                     <div>
-                        <b>示例数据</b>：未连接 bizplane 控制面，下面的需求源、探针结果和任务都是内置演示，不代表你的环境，无需处理。
+                        <b>示例数据</b>：未连接 factory-ai 控制面，下面的需求源、探针结果和任务都是内置演示，不代表你的环境，无需处理。
                         {daemonEnabled
-                            ? " 连接后显示真实状态：点上方「启动」拉起 bizplane daemon。"
-                            : <> 要接真实数据：在 config.json 加 <code className="font-mono">{'"bizplane": {"enabled": true}'}</code> 并装好 bizplane daemon，见 README「Pipeline page」。</>}
+                            ? " 连接后显示真实状态：点上方「启动」拉起 factory-ai daemon。"
+                            : <> 要接真实数据：在 config.json 加 <code className="font-mono">{'"factory_ai": {"enabled": true}'}</code> 并装好 factory-ai daemon，见 README「Pipeline page」。</>}
                     </div>
                 </div>
             )}

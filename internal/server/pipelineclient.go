@@ -1,8 +1,8 @@
-// Bizplane client: per-call UDS JSON-RPC 2.0 proxy calls to the local
-// bizplane pipeline daemon (newline-delimited framing, no auth — the daemon
+// FactoryAI client: per-call UDS JSON-RPC 2.0 proxy calls to the local
+// factory-ai pipeline daemon (newline-delimited framing, no auth — the daemon
 // enforces none). Connection shape mirrors teamclient.go (Pattern A):
 // stateless dial-read-close per call. error.code is a JSON number on the
-// bizplane wire, so pipelineRPCError decodes it as int — unlike the
+// factory-ai wire, so pipelineRPCError decodes it as int — unlike the
 // internal/harness sidecar whose rpcError.Code is a string taxonomy.
 package server
 
@@ -21,19 +21,19 @@ import (
 )
 
 const (
-	bizplaneDialTimeout = 3 * time.Second
-	bizplaneCallTimeout = 10 * time.Second
+	factoryAIDialTimeout = 3 * time.Second
+	factoryAICallTimeout = 10 * time.Second
 )
 
-// bizplaneClient issues per-call RPCs at the bizplane daemon. Calls are
+// factoryAIClient issues per-call RPCs at the factory-ai daemon. Calls are
 // serialized: the daemon handles one connection at a time, so concurrent
 // proxy handlers would only queue in its accept loop.
-type bizplaneClient struct {
+type factoryAIClient struct {
 	mu  sync.Mutex
 	cfg *config.Config
 }
 
-// pipelineRPCError is a bizplane JSON-RPC error response. Code carries the
+// pipelineRPCError is a factory-ai JSON-RPC error response. Code carries the
 // numeric error.code from the wire; method is filled by call() for the
 // Error() line.
 type pipelineRPCError struct {
@@ -43,19 +43,19 @@ type pipelineRPCError struct {
 }
 
 func (e *pipelineRPCError) Error() string {
-	return fmt.Sprintf("bizplane rpc %s: code %d: %s", e.method, e.Code, e.Message)
+	return fmt.Sprintf("factory-ai rpc %s: code %d: %s", e.method, e.Code, e.Message)
 }
 
-// bizplaneSocketPath resolves the daemon socket: FUSION_BIZPLANE_SOCKET env
+// factoryAISocketPath resolves the daemon socket: FUSION_FACTORY_AI_SOCKET env
 // first, then the config value, then the daemon's default layout.
-func bizplaneSocketPath(cfg *config.Config) string {
-	if p := strings.TrimSpace(os.Getenv("FUSION_BIZPLANE_SOCKET")); p != "" {
+func factoryAISocketPath(cfg *config.Config) string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_FACTORY_AI_SOCKET")); p != "" {
 		return expandSocketPath(p)
 	}
-	if cfg != nil && strings.TrimSpace(cfg.Bizplane.SocketPath) != "" {
-		return expandSocketPath(cfg.Bizplane.SocketPath)
+	if cfg != nil && strings.TrimSpace(cfg.FactoryAI.SocketPath) != "" {
+		return expandSocketPath(cfg.FactoryAI.SocketPath)
 	}
-	return expandSocketPath(config.DefaultBizplaneSocketPath)
+	return expandSocketPath(config.DefaultFactoryAISocketPath)
 }
 
 // expandSocketPath resolves a leading ~ against the user's home directory.
@@ -69,21 +69,21 @@ func expandSocketPath(p string) string {
 }
 
 // call performs one newline-delimited JSON-RPC 2.0 round trip. No _auth
-// injection: bizplane has no auth. result may be nil when the caller
+// injection: factory-ai has no auth. result may be nil when the caller
 // ignores the payload; RPC-level failures return *pipelineRPCError.
-func (c *bizplaneClient) call(method string, params any, result any) error {
-	if c.cfg == nil || !c.cfg.Bizplane.Enabled {
-		return fmt.Errorf("bizplane integration is not enabled (add a \"bizplane\" section to config.json)")
+func (c *factoryAIClient) call(method string, params any, result any) error {
+	if c.cfg == nil || !c.cfg.FactoryAI.Enabled {
+		return fmt.Errorf("factory-ai integration is not enabled (add a \"factory-ai\" section to config.json)")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	path := bizplaneSocketPath(c.cfg)
-	conn, err := net.DialTimeout("unix", path, bizplaneDialTimeout)
+	path := factoryAISocketPath(c.cfg)
+	conn, err := net.DialTimeout("unix", path, factoryAIDialTimeout)
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", path, err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(bizplaneCallTimeout))
+	_ = conn.SetDeadline(time.Now().Add(factoryAICallTimeout))
 	if params == nil {
 		params = map[string]any{}
 	}
@@ -122,7 +122,7 @@ func (c *bizplaneClient) call(method string, params any, result any) error {
 	return nil
 }
 
-// leadRow mirrors bizplane lead.list / lead.get rows (nullable columns
+// leadRow mirrors factory-ai lead.list / lead.get rows (nullable columns
 // surface as empty strings).
 type leadRow struct {
 	ID          string `json:"id"`
@@ -135,7 +135,7 @@ type leadRow struct {
 	UpdatedAt   string `json:"updated_at"`
 }
 
-// projectRow mirrors bizplane project.list / project.get rows.
+// projectRow mirrors factory-ai project.list / project.get rows.
 type projectRow struct {
 	ID         string `json:"id"`
 	LeadID     string `json:"lead_id"`
@@ -269,7 +269,7 @@ type auditQueryResult struct {
 	NextAfterSeq int64        `json:"next_after_seq"`
 }
 
-// M1 dispatch/outbound wire shapes. runRow mirrors bizplane run.list rows
+// M1 dispatch/outbound wire shapes. runRow mirrors factory-ai run.list rows
 // (newest first on the wire); outbound.accept returns a free-form acceptance
 // record, so it passes through as a generic map.
 type runDispatchParams struct {
@@ -329,7 +329,7 @@ type outboundTransmitResult struct {
 	DraftMode  bool   `json:"draft_mode"`
 }
 
-// outboundListRow mirrors one bizplane outbound.list delivery row (newest
+// outboundListRow mirrors one factory-ai outbound.list delivery row (newest
 // first on the wire). approved is the G5a binding against the CURRENT
 // on-disk delivery-package.md hash — the same binding transmit re-checks.
 type outboundListRow struct {
@@ -348,7 +348,7 @@ type outboundListResult struct {
 }
 
 // M2 task 10: weekly commercial report wire shapes. reportListRow mirrors
-// one bizplane report.list row (sent_at empty until the self-send actually
+// one factory-ai report.list row (sent_at empty until the self-send actually
 // completed); reportGet returns the stored markdown back.
 type reportListRow struct {
 	ID          string `json:"id"`
@@ -369,7 +369,7 @@ type reportGetResult struct {
 }
 
 // M3a task 6: retro.get wire shapes. retroSpend mirrors the per-project
-// token actual (costs table sums); retroRow mirrors the bizplane retro.get
+// token actual (costs table sums); retroRow mirrors the factory-ai retro.get
 // retro object. Missing-data sentinels: QuotePrice "" = no approved price
 // recorded, ActualCost 0 = no money actual recorded, VariancePct nil = not
 // computable, zero token actuals = token data missing upstream (#826) —
@@ -394,19 +394,19 @@ type retroGetResult struct {
 	Retro *retroRow `json:"retro"`
 }
 
-func (c *bizplaneClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
+func (c *factoryAIClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
 	var res runDispatchResult
 	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) runList(projectID string) (runListResult, error) {
+func (c *factoryAIClient) runList(projectID string) (runListResult, error) {
 	var res runListResult
 	err := c.call("run.list", runListParams{ProjectID: projectID}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) outboundSend(projectID, channel, payloadRef string) (outboundSendResult, error) {
+func (c *factoryAIClient) outboundSend(projectID, channel, payloadRef string) (outboundSendResult, error) {
 	var res outboundSendResult
 	err := c.call("outbound.send", outboundSendParams{
 		ProjectID: projectID, Channel: channel, PayloadRef: payloadRef,
@@ -414,37 +414,37 @@ func (c *bizplaneClient) outboundSend(projectID, channel, payloadRef string) (ou
 	return res, err
 }
 
-func (c *bizplaneClient) outboundAccept(projectID string) (map[string]any, error) {
+func (c *factoryAIClient) outboundAccept(projectID string) (map[string]any, error) {
 	res := map[string]any{}
 	err := c.call("outbound.accept", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) outboundTransmit(projectID string) (outboundTransmitResult, error) {
+func (c *factoryAIClient) outboundTransmit(projectID string) (outboundTransmitResult, error) {
 	var res outboundTransmitResult
 	err := c.call("outbound.transmit", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) outboundList(projectID string) (outboundListResult, error) {
+func (c *factoryAIClient) outboundList(projectID string) (outboundListResult, error) {
 	var res outboundListResult
 	err := c.call("outbound.list", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) reportList() (reportListResult, error) {
+func (c *factoryAIClient) reportList() (reportListResult, error) {
 	var res reportListResult
 	err := c.call("report.list", nil, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) reportGet(id string) (reportGetResult, error) {
+func (c *factoryAIClient) reportGet(id string) (reportGetResult, error) {
 	var res reportGetResult
 	err := c.call("report.get", map[string]any{"id": id}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) retroGet(projectID string) (retroGetResult, error) {
+func (c *factoryAIClient) retroGet(projectID string) (retroGetResult, error) {
 	var res retroGetResult
 	err := c.call("retro.get", map[string]any{"project_id": projectID}, &res)
 	return res, err
@@ -479,13 +479,13 @@ type sourceIngestResult struct {
 	Created bool   `json:"created"`
 }
 
-func (c *bizplaneClient) sourceBrowse(source string, limit int) (sourceBrowseResult, error) {
+func (c *factoryAIClient) sourceBrowse(source string, limit int) (sourceBrowseResult, error) {
 	var res sourceBrowseResult
 	err := c.call("source.browse", sourceBrowseParams{Source: source, Limit: limit}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) sourceIngest(source string, uid int64) (sourceIngestResult, error) {
+func (c *factoryAIClient) sourceIngest(source string, uid int64) (sourceIngestResult, error) {
 	var res sourceIngestResult
 	err := c.call("source.ingest", sourceIngestParams{Source: source, UID: uid}, &res)
 	return res, err
@@ -513,7 +513,7 @@ type sourceFeedbackResult struct {
 	Created    bool   `json:"created"`
 }
 
-func (c *bizplaneClient) sourceFeedback(source, externalRef, decision string, snap sourceFeedbackSnapshot, ingest bool) (sourceFeedbackResult, error) {
+func (c *factoryAIClient) sourceFeedback(source, externalRef, decision string, snap sourceFeedbackSnapshot, ingest bool) (sourceFeedbackResult, error) {
 	var res sourceFeedbackResult
 	err := c.call("source.feedback", sourceFeedbackParams{
 		Source: source, ExternalRef: externalRef, Decision: decision,
@@ -530,7 +530,7 @@ type sourceRulesProposeResult struct {
 	BasedOn json.RawMessage `json:"based_on"`
 }
 
-func (c *bizplaneClient) sourceRulesPropose(source string) (sourceRulesProposeResult, error) {
+func (c *factoryAIClient) sourceRulesPropose(source string) (sourceRulesProposeResult, error) {
 	var res sourceRulesProposeResult
 	err := c.call("source.rules.propose", map[string]any{"source": source}, &res)
 	return res, err
@@ -549,7 +549,7 @@ type sourceRulesApplyResult struct {
 	Applied int `json:"applied"`
 }
 
-func (c *bizplaneClient) sourceRulesApply(source string, rules []struct {
+func (c *factoryAIClient) sourceRulesApply(source string, rules []struct {
 	Field   string `json:"field"`
 	Matches string `json:"matches"`
 }) (sourceRulesApplyResult, error) {
@@ -580,7 +580,7 @@ type outboundReportWire struct {
 	Interval   string `json:"interval"`
 }
 
-func (c *bizplaneClient) outboundConfigGet() (outboundConfigResult, error) {
+func (c *factoryAIClient) outboundConfigGet() (outboundConfigResult, error) {
 	var res outboundConfigResult
 	err := c.call("outbound.config.get", nil, &res)
 	return res, err
@@ -588,15 +588,15 @@ func (c *bizplaneClient) outboundConfigGet() (outboundConfigResult, error) {
 
 // outboundConfigUpdate posts the edited fields (validated server-side by
 // the daemon; a daemon validation error is a 502 fail-visible).
-func (c *bizplaneClient) outboundConfigUpdate(p outboundConfigResult) (outboundConfigResult, error) {
+func (c *factoryAIClient) outboundConfigUpdate(p outboundConfigResult) (outboundConfigResult, error) {
 	var res outboundConfigResult
 	err := c.call("outbound.config.update", p, &res)
 	return res, err
 }
 
 // configGet returns the daemon's whole config (PascalCase keys — the
-// bizplane config struct has no json tags on the wire).
-func (c *bizplaneClient) configGet() (map[string]any, error) {
+// factory-ai config struct has no json tags on the wire).
+func (c *factoryAIClient) configGet() (map[string]any, error) {
 	res := map[string]any{}
 	if err := c.call("config.get", nil, &res); err != nil {
 		return nil, err
@@ -604,25 +604,25 @@ func (c *bizplaneClient) configGet() (map[string]any, error) {
 	return res, nil
 }
 
-func (c *bizplaneClient) readinessStatus() (readinessStatusResult, error) {
+func (c *factoryAIClient) readinessStatus() (readinessStatusResult, error) {
 	var res readinessStatusResult
 	err := c.call("readiness.status", nil, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) leadList() ([]leadRow, error) {
+func (c *factoryAIClient) leadList() ([]leadRow, error) {
 	var res []leadRow
 	err := c.call("lead.list", nil, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) projectList() ([]projectRow, error) {
+func (c *factoryAIClient) projectList() ([]projectRow, error) {
 	var res []projectRow
 	err := c.call("project.list", nil, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) leadCreate(source, externalRef, title, raw string, attachments map[string]string) (leadCreateResult, error) {
+func (c *factoryAIClient) leadCreate(source, externalRef, title, raw string, attachments map[string]string) (leadCreateResult, error) {
 	var res leadCreateResult
 	err := c.call("lead.create", leadCreateParams{
 		Source: source, ExternalRef: externalRef, Title: title, Raw: raw, Attachments: attachments,
@@ -630,13 +630,13 @@ func (c *bizplaneClient) leadCreate(source, externalRef, title, raw string, atta
 	return res, err
 }
 
-func (c *bizplaneClient) projectCreate(leadID string) (projectCreateResult, error) {
+func (c *factoryAIClient) projectCreate(leadID string) (projectCreateResult, error) {
 	var res projectCreateResult
 	err := c.call("project.create", map[string]any{"lead_id": leadID}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) projectTransition(projectID, toState, reason string) (projectTransitionResult, error) {
+func (c *factoryAIClient) projectTransition(projectID, toState, reason string) (projectTransitionResult, error) {
 	var res projectTransitionResult
 	err := c.call("project.transition", projectTransitionParams{
 		ProjectID: projectID, ToState: toState, Reason: reason,
@@ -644,13 +644,13 @@ func (c *bizplaneClient) projectTransition(projectID, toState, reason string) (p
 	return res, err
 }
 
-func (c *bizplaneClient) projectResume(projectID string) (projectResumeResult, error) {
+func (c *factoryAIClient) projectResume(projectID string) (projectResumeResult, error) {
 	var res projectResumeResult
 	err := c.call("project.resume", projectResumeParams{ProjectID: projectID}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action, projectID string) (int64, error) {
+func (c *factoryAIClient) approvalRequest(subjectType, subjectHash, action, projectID string) (int64, error) {
 	var res approvalRequestResult
 	err := c.call("approval.request", approvalRequestParams{
 		SubjectType: subjectType, SubjectHash: subjectHash, Action: action, ProjectID: projectID,
@@ -658,13 +658,13 @@ func (c *bizplaneClient) approvalRequest(subjectType, subjectHash, action, proje
 	return res.ID, err
 }
 
-func (c *bizplaneClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
+func (c *factoryAIClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
 	var res approvalDecideResult
 	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision, PriceOverride: priceOverride}, &res)
 	return res, err
 }
 
-func (c *bizplaneClient) reviewSubmit(projectID, stage, artifact, verdict, reviewer string) (reviewSubmitResult, error) {
+func (c *factoryAIClient) reviewSubmit(projectID, stage, artifact, verdict, reviewer string) (reviewSubmitResult, error) {
 	var res reviewSubmitResult
 	err := c.call("review.submit", reviewSubmitParams{
 		ProjectID: projectID, Stage: stage, Artifact: artifact, Verdict: verdict, Reviewer: reviewer,
@@ -672,7 +672,7 @@ func (c *bizplaneClient) reviewSubmit(projectID, stage, artifact, verdict, revie
 	return res, err
 }
 
-func (c *bizplaneClient) auditQuery(entity, entityID string, afterSeq int64, limit int) (auditQueryResult, error) {
+func (c *factoryAIClient) auditQuery(entity, entityID string, afterSeq int64, limit int) (auditQueryResult, error) {
 	var res auditQueryResult
 	err := c.call("audit.query", auditQueryParams{
 		Entity: entity, EntityID: entityID, AfterSeq: afterSeq, Limit: limit,

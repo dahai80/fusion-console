@@ -1,7 +1,7 @@
 // Pipeline prototype — config-driven stage machine. A pipeline (roles,
 // stages, gate artifacts, task board, setup checklist) is fully described by
-// a PipelineConfig: live data comes from the bizplane control plane via
-// GET /api/pipeline/state; when bizplane is unreachable the embedded demo
+// a PipelineConfig: live data comes from the factory-ai control plane via
+// GET /api/pipeline/state; when factory-ai is unreachable the embedded demo
 // config keeps the GUI working (source "offline", Ruling 2).
 
 import { api } from "../api";
@@ -128,8 +128,8 @@ export type SourceConfig = {
     name: string;
     status: "ok" | "fail" | "pending";
     detail?: string;
-    // M4: raw bizplane source kind (email|platform|upload|manual) kept beside
-    // the mapped prototype kind — the S0 browse tabs label with the bizplane
+    // M4: raw factory-ai source kind (email|platform|upload|manual) kept beside
+    // the mapped prototype kind — the S0 browse tabs label with the factory-ai
     // vocabulary (邮箱/平台/上传/录入), which the chat/upload mapping collapses.
     kind_raw?: string;
 };
@@ -141,7 +141,7 @@ export const sourceKindMeta: Record<SourceKind, { label: string; cls: string }> 
     folder: { label: "文件夹同步", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
 };
 
-// M4 S0 browse tab labels: bizplane source kind vocabulary (rpc-sheet §4).
+// M4 S0 browse tab labels: factory-ai source kind vocabulary (rpc-sheet §4).
 // Falls back to sourceKindMeta labels for demo sources without kind_raw.
 export const browseKindLabel: Record<string, string> = {
     email: "邮箱",
@@ -279,7 +279,7 @@ export async function loadPipelineConfig(): Promise<{ config: PipelineConfig; so
             return { config: cfg as PipelineConfig, source: "api" };
         }
     } catch {
-        // bizplane unreachable / transport failure — fall through to the embedded demo config
+        // factory-ai unreachable / transport failure — fall through to the embedded demo config
     }
     return { config: demoConfig, source: "offline" };
 }

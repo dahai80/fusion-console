@@ -31,7 +31,7 @@ OpenCode, fusion-code.
 - [Everyday use](#everyday-use)
 - [Remote access from your phone](#remote-access-from-your-phone)
 - [Orchestration in depth](#orchestration-in-depth)
-- [Pipeline page (bizplane integration)](#pipeline-page-bizplane-integration)
+- [Pipeline page (factory-ai integration)](#pipeline-page-factory-ai-integration)
 - [Configuration reference](#configuration-reference)
 - [Adding models to fusion-gateway by hand](#adding-models-to-fusion-gateway-by-hand)
 - [Build and develop](#build-and-develop)
@@ -154,9 +154,9 @@ switches pages, `n` starts a new chat.
 - **Dashboard** — dispatch queue, running tasks, worker availability, an
   execution timeline, and token usage for the brain and each worker
   (today / 7 days / 30 days / all time, calendar, chart or table view).
-- **Pipeline** — delivery-pipeline board backed by the local bizplane daemon,
+- **Pipeline** — delivery-pipeline board backed by the local factory-ai daemon,
   always visible in the top bar;
-  see [Pipeline page (bizplane integration)](#pipeline-page-bizplane-integration).
+  see [Pipeline page (factory-ai integration)](#pipeline-page-factory-ai-integration).
   On the gate approval list: `j`/`k` move the selection, `Enter` opens,
   `a` approves, `r` rejects.
 - **Setup** — one surface for configuration: **Gateway** (status, keys, cloud
@@ -250,16 +250,17 @@ pip install -e fusion-harness   # or point FUSION_CONSOLE_HARNESS_PYTHON at a ve
 the MAST taxonomy (`fc1_brief`, `fc2_handoff`, `fc3_tool`) and exportable as
 JSONL from Dashboard → Failures.
 
-## Pipeline page (bizplane integration)
+## Pipeline page (factory-ai integration)
 
-The **Pipeline** tab is a thin console proxy to the local bizplane control
+The **Pipeline** tab is a thin console proxy to the local factory-ai control
 plane (the business delivery pipeline daemon, M0 baseline + M1 delivery
-loop). The console stores no pipeline
+loop; the daemon lives at github.com/dahai80/factory-ai). The console stores
+no pipeline
 state: every request is forwarded as JSON-RPC 2.0 over the daemon's Unix
 domain socket and adapted into the page's `PipelineConfig` shape, so the
 board shows real leads, gates and projects.
 
-| Console route | bizplane RPC | Purpose |
+| Console route | factory-ai RPC | Purpose |
 |---|---|---|
 | `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | Aggregated snapshot for the board |
 | `POST /api/pipeline/lead` | `lead.create` | Lead intake, including text attachments |
@@ -277,21 +278,21 @@ latest run status line (status + tokens spent). On S5, 出库草稿 renders an
 email draft from `delivery-package.md` (draft-only — nothing is ever sent,
 no SMTP in M1) and 确认验收 records customer acceptance. The state snapshot
 now includes `runs: {<stage>: {status, tokens_spent, error, summary}}`
-(newest run per stage). This requires a bizplane daemon at M1 level
-(commit `5d93915` or later on `feat/bizplane-m1`): `run.list` is part of the
+(newest run per stage). This requires a factory-ai daemon at M1 level
+(commit `5d93915` or later in the factory-ai repo): `run.list` is part of the
 mandatory state aggregation, so an older daemon fails the state route (502)
 instead of degrading.
 
-**Configuration.** Opt-in: add a `bizplane` section to `config.json` — a
+**Configuration.** Opt-in: add a `factory_ai` section to `config.json` — a
 config without one keeps the integration disabled.
 
 ```json
-"bizplane": { "enabled": true, "socket_path": "~/.fusion/business/bizplane.sock" }
+"factory_ai": { "enabled": true, "socket_path": "~/.fusion/factory-ai/factory-ai.sock" }
 ```
 
-The socket path resolves in this order: `FUSION_BIZPLANE_SOCKET` environment
+The socket path resolves in this order: `FUSION_FACTORY_AI_SOCKET` environment
 variable, then `socket_path` from the config, then the default
-`~/.fusion/business/bizplane.sock`.
+`~/.fusion/factory-ai/factory-ai.sock`.
 
 **Degraded mode.** When the daemon is unreachable, `GET /api/pipeline/state`
 returns `{"source":"offline"}` and the page falls back to the built-in demo
@@ -301,7 +302,7 @@ readiness/probe alerts in the header are hidden, and the per-item 重新检测
 (re-check) button is disabled until the daemon answers.
 
 **Daemon lifecycle.** The 启动 / 停止 daemon buttons run
-`bizplane.start_script` (default: `DefaultBizplaneStartScriptPath` in `internal/server/pipelinedaemon.go`)
+`factory_ai.start_script` (default: `DefaultFactoryAIStartScriptPath` in `internal/server/pipelinedaemon.go`)
 with `start` / `stop`. A missing script returns 412 naming the path and the
 config key; a failing script returns 502 with its last output line in the
 error text.
@@ -328,9 +329,9 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | API key for a keychain id (uppercase; e.g. `..._GATEWAY_KEY`) — for headless hosts without a keychain |
 | `FUSION_CONSOLE_HARNESS_PYTHON` | Python interpreter that can `import fusion_harness` |
 | `FUSION_STUDIO_SOCKET` | agent-studio daemon socket (default `/tmp/fusion-studio.sock`) |
-| `FUSION_BIZPLANE_SOCKET` | bizplane daemon UDS socket (default `~/.fusion/business/bizplane.sock`) |
-| `FUSION_BUSINESS_CONFIG_ROOT` | bizplane config tree root (default `~/fusion/business`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
-| `FUSION_BUSINESS_DIR` | bizplane data dir (default `~/.fusion/business`) — must match the daemon's `--dir` flag (owns the leads tree and the socket) |
+| `FUSION_FACTORY_AI_SOCKET` | factory-ai daemon UDS socket (default `~/.fusion/factory-ai/factory-ai.sock`) |
+| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai config tree root (default `~/fusion/business`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
+| `FUSION_BUSINESS_DIR` | factory-ai data dir (default `~/.fusion/business`) — must match the daemon's `--dir` flag (owns the leads tree and the socket) |
 | `FUSION_CODE_DOWNLOAD_URL` | Alternate download source for the fusion-code installer |
 
 **Ports** (all bound to `127.0.0.1`)

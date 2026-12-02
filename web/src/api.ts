@@ -344,7 +344,7 @@ export const api = {
     req<PipelineOutboundConfig>("/api/pipeline/outbound/config", { method: "POST", body: JSON.stringify(cfg) }),
 };
 
-// Bizplane pipeline proxy (GET /api/pipeline/state): source "api" carries the
+// FactoryAI pipeline proxy (GET /api/pipeline/state): source "api" carries the
 // adapted PipelineConfig; "offline" (HTTP 200, no config) means the frontend
 // falls back to the embedded demo config.
 export type PipelineStateRes = {
@@ -400,7 +400,7 @@ export type PipelineReportRes = {
 };
 
 // M3a retro proxy: one archived project's quote-vs-actual retro. Missing-data
-// sentinels mirror the bizplane wire: quote_price "" = no approved price
+// sentinels mirror the factory-ai wire: quote_price "" = no approved price
 // recorded; actual_cost 0 = no money actual recorded; variance_pct null = not
 // computable; zero token actuals = token data missing upstream (#826). The
 // retro panel renders each as an explicit missing line, never as "0". The

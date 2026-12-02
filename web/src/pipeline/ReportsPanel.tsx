@@ -19,13 +19,13 @@ export default function ReportsPanel({ reports, reportsState, selectedReportId, 
                     ? "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
                     : "border-red-300 bg-red-50 font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"}`}>
                     {reportsState === "offline"
-                        ? <><WifiOff size={13} className="mt-0.5 shrink-0" /><span>周报离线 — bizplane 集成未启用（离线 demo 配置），无真实周报数据。</span></>
-                        : <><AlertTriangle size={13} className="mt-0.5 shrink-0" /><span>周报读取失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span></>}
+                        ? <><WifiOff size={13} className="mt-0.5 shrink-0" /><span>周报离线 — factory-ai 集成未启用（离线 demo 配置），无真实周报数据。</span></>
+                        : <><AlertTriangle size={13} className="mt-0.5 shrink-0" /><span>周报读取失败 — factory-ai 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span></>}
                 </li>
             )}
             {reportsState === "ok" && reports.length === 0 && (
                 <li className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
-                    暂无周报 — bizplane 按 outbound.yaml 的 report.interval（默认每周）自动构建；构建被红线拒绝或 sidecar 不可用时会显著记日志。
+                    暂无周报 — factory-ai 按 outbound.yaml 的 report.interval（默认每周）自动构建；构建被红线拒绝或 sidecar 不可用时会显著记日志。
                 </li>
             )}
             {reports.map((rp) => (

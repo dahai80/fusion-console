@@ -337,29 +337,29 @@ func DefaultAgentStudio() AgentStudioConfig {
 	return AgentStudioConfig{Enabled: false, SocketPath: "/tmp/fusion-studio.sock", APIKeyID: "agent-studio", Team: "default"}
 }
 
-// DefaultBizplaneSocketPath is the fallback bizplane daemon UDS socket path
+// DefaultFactoryAISocketPath is the fallback factory-ai daemon UDS socket path
 // (the daemon's default --dir layout). A leading ~ resolves against the
 // user's home directory at the point of use.
-const DefaultBizplaneSocketPath = "~/.fusion/business/bizplane.sock"
+const DefaultFactoryAISocketPath = "~/.fusion/factory-ai/factory-ai.sock"
 
-// BizplaneConfig is the optional bizplane pipeline-daemon integration. The
-// console proxies pipeline RPCs to the local bizplane daemon over its UDS
+// FactoryAIConfig is the optional factory-ai pipeline-daemon integration. The
+// console proxies pipeline RPCs to the local factory-ai daemon over its UDS
 // JSON-RPC socket (newline-delimited, no auth). Opt-in: a config file
-// without a "bizplane" section keeps it disabled; writing the section opts
+// without a "factory_ai" section keeps it disabled; writing the section opts
 // in unless it sets "enabled": false explicitly.
-type BizplaneConfig struct {
+type FactoryAIConfig struct {
 	Enabled    bool   `json:"enabled"`
-	SocketPath string `json:"socket_path"` // default ~/.fusion/business/bizplane.sock
+	SocketPath string `json:"socket_path"` // default ~/.fusion/factory-ai/factory-ai.sock
 	// StartScript is the daemon lifecycle script (start|stop|status) the
 	// console runs for the browser-side start/stop controls. Empty resolves
-	// to the default bizplane checkout location.
+	// to the default factory-ai checkout location.
 	StartScript string `json:"start_script"`
 }
 
-// DefaultBizplane returns the disabled default for configs without a
-// bizplane section.
-func DefaultBizplane() BizplaneConfig {
-	return BizplaneConfig{Enabled: false, SocketPath: DefaultBizplaneSocketPath}
+// DefaultFactoryAI returns the disabled default for configs without a
+// factory-ai section.
+func DefaultFactoryAI() FactoryAIConfig {
+	return FactoryAIConfig{Enabled: false, SocketPath: DefaultFactoryAISocketPath}
 }
 
 // Config is the on-disk config document.
@@ -379,7 +379,7 @@ type Config struct {
 	Code          CodeConfig         `json:"code"`
 	Memory        MemoryConfig       `json:"memory"`
 	AgentStudio   AgentStudioConfig  `json:"agentstudio"`
-	Bizplane      BizplaneConfig     `json:"bizplane"`
+	FactoryAI     FactoryAIConfig    `json:"factory_ai"`
 	MLX           MLXConfig          `json:"mlx"`
 }
 
@@ -500,23 +500,23 @@ func Load(dir string) (*Config, error) {
 	if strings.TrimSpace(cfg.AgentStudio.Team) == "" {
 		cfg.AgentStudio.Team = "default"
 	}
-	// Bizplane pipeline daemon: absent section = disabled (opt-in). A present
+	// FactoryAI pipeline daemon: absent section = disabled (opt-in). A present
 	// section opts in by default — "enabled": false in the section disables
 	// it without deleting it.
-	if !bytes.Contains(data, []byte("\"bizplane\"")) {
-		cfg.Bizplane = DefaultBizplane()
+	if !bytes.Contains(data, []byte("\"factory_ai\"")) {
+		cfg.FactoryAI = DefaultFactoryAI()
 	} else {
 		var raw struct {
-			Bizplane struct {
+			FactoryAI struct {
 				Enabled *bool `json:"enabled"`
-			} `json:"bizplane"`
+			} `json:"factory_ai"`
 		}
-		if err := json.Unmarshal(data, &raw); err == nil && (raw.Bizplane.Enabled == nil || *raw.Bizplane.Enabled) {
-			cfg.Bizplane.Enabled = true
+		if err := json.Unmarshal(data, &raw); err == nil && (raw.FactoryAI.Enabled == nil || *raw.FactoryAI.Enabled) {
+			cfg.FactoryAI.Enabled = true
 		}
 	}
-	if strings.TrimSpace(cfg.Bizplane.SocketPath) == "" {
-		cfg.Bizplane.SocketPath = DefaultBizplaneSocketPath
+	if strings.TrimSpace(cfg.FactoryAI.SocketPath) == "" {
+		cfg.FactoryAI.SocketPath = DefaultFactoryAISocketPath
 	}
 	// fusion-mlx (optional, Apple Silicon): absent section = defaults; the
 	// card only shows on macOS/arm64 and stays disabled until opted in.

@@ -1,10 +1,10 @@
 package server
 
 // Pipeline daemon lifecycle control: a browser cannot spawn processes, so
-// the console server runs the bizplane lifecycle script on behalf of the
-// authenticated user. The script (scripts/start.sh in the bizplane
+// the console server runs the factory-ai lifecycle script on behalf of the
+// authenticated user. The script (scripts/start.sh in the factory-ai
 // checkout) owns pid/log conventions and is already the daemon's own
-// lifecycle authority (bizplane spec 14.1 — no supervisor); the console
+// lifecycle authority (factory-ai spec 14.1 — no supervisor); the console
 // only shells out to it with fixed arguments (no user input reaches the
 // command line) and verifies the UDS socket answers afterward. Every
 // outcome is fail-visible: start failure returns the script output.
@@ -21,31 +21,31 @@ import (
 	"time"
 )
 
-// DefaultBizplaneStartScriptPath resolves through expandSocketPath (leading
-// ~ against the user home): the bizplane checkout's lifecycle script. Note
+// DefaultFactoryAIStartScriptPath resolves through expandSocketPath (leading
+// ~ against the user home): the factory-ai checkout's lifecycle script. Note
 // the distinction — the daemon's data dir is ~/.fusion/business, but the
 // checkout (and its scripts/) lives under ~/fusion/business. Override via
-// the bizplane.start_script config key when the checkout lives elsewhere.
-const DefaultBizplaneStartScriptPath = "~/fusion/business/bizplane/scripts/start.sh"
+// the factory_ai.start_script config key when the checkout lives elsewhere.
+const DefaultFactoryAIStartScriptPath = "~/fusion/factory-ai/scripts/start.sh"
 
-// bizplaneStartScript resolves the lifecycle script path: config override
+// factoryAIStartScript resolves the lifecycle script path: config override
 // first, then the default checkout location.
-func (s *Server) bizplaneStartScript() string {
+func (s *Server) factoryAIStartScript() string {
 	if s.cfg != nil {
-		if p := strings.TrimSpace(s.cfg.Bizplane.StartScript); p != "" {
+		if p := strings.TrimSpace(s.cfg.FactoryAI.StartScript); p != "" {
 			return expandSocketPath(p)
 		}
 	}
-	return expandSocketPath(DefaultBizplaneStartScriptPath)
+	return expandSocketPath(DefaultFactoryAIStartScriptPath)
 }
 
-// bizplaneDaemonRunning probes the daemon UDS socket with a short dial
+// factoryAIDaemonRunning probes the daemon UDS socket with a short dial
 // timeout. Socket-answering is the single liveness truth — no pid files.
-func (s *Server) bizplaneDaemonRunning() bool {
-	if !s.bizplaneEnabled() {
+func (s *Server) factoryAIDaemonRunning() bool {
+	if !s.factoryAIEnabled() {
 		return false
 	}
-	conn, err := net.DialTimeout("unix", bizplaneSocketPath(s.cfg), 500*time.Millisecond)
+	conn, err := net.DialTimeout("unix", factoryAISocketPath(s.cfg), 500*time.Millisecond)
 	if err != nil {
 		return false
 	}
@@ -53,23 +53,23 @@ func (s *Server) bizplaneDaemonRunning() bool {
 	return true
 }
 
-// bizplaneRunLifecycle runs one start|stop|status operation of the lifecycle
+// factoryAIRunLifecycle runs one start|stop|status operation of the lifecycle
 // script and returns its combined output. The script itself is the authority;
 // a non-zero exit is surfaced verbatim, never retried or second-guessed.
-func bizplaneRunLifecycle(script, op string) (string, error) {
+func factoryAIRunLifecycle(script, op string) (string, error) {
 	out, err := exec.Command("bash", script, op).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
-// bizplaneScriptMissing reports a lifecycle script that is not on disk.
-// Without the bizplane checkout this is the normal first-run state, so it
+// factoryAIScriptMissing reports a lifecycle script that is not on disk.
+// Without the factory-ai checkout this is the normal first-run state, so it
 // gets its own actionable error instead of bash's exit status 127.
-func bizplaneScriptMissing(w http.ResponseWriter, script string) bool {
+func factoryAIScriptMissing(w http.ResponseWriter, script string) bool {
 	if _, err := os.Stat(script); err == nil {
 		return false
 	}
 	writeJSON(w, http.StatusPreconditionFailed, map[string]string{
-		"error": fmt.Sprintf("bizplane lifecycle script not found at %s: install the bizplane checkout there or set bizplane.start_script in config.json", script),
+		"error": fmt.Sprintf("factory-ai lifecycle script not found at %s: install the factory-ai checkout there or set factory_ai.start_script in config.json", script),
 	})
 	return true
 }
@@ -93,8 +93,8 @@ func lifecycleFailure(op string, err error, out string) string {
 // (start button).
 func (s *Server) handlePipelineDaemonStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{
-		"enabled": s.bizplaneEnabled(),
-		"running": s.bizplaneDaemonRunning(),
+		"enabled": s.factoryAIEnabled(),
+		"running": s.factoryAIDaemonRunning(),
 	})
 }
 
@@ -103,19 +103,19 @@ func (s *Server) handlePipelineDaemonStatus(w http.ResponseWriter, r *http.Reque
 // script reports success the socket must actually answer — a script that
 // exits 0 without a listening daemon is a 502, not an OK.
 func (s *Server) handlePipelineDaemonStart(w http.ResponseWriter, r *http.Request) {
-	if !s.bizplaneEnabled() {
-		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+	if !s.factoryAIEnabled() {
+		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
 		return
 	}
-	if s.bizplaneDaemonRunning() {
+	if s.factoryAIDaemonRunning() {
 		writeJSON(w, http.StatusOK, map[string]any{"started": false, "running": true, "already": true})
 		return
 	}
-	script := s.bizplaneStartScript()
-	if bizplaneScriptMissing(w, script) {
+	script := s.factoryAIStartScript()
+	if factoryAIScriptMissing(w, script) {
 		return
 	}
-	out, err := bizplaneRunLifecycle(script, "start")
+	out, err := factoryAIRunLifecycle(script, "start")
 	if err != nil {
 		log.Printf("server: pipeline daemon start failed: %v: %s", err, out)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": lifecycleFailure("start", err, out), "output": out})
@@ -123,7 +123,7 @@ func (s *Server) handlePipelineDaemonStart(w http.ResponseWriter, r *http.Reques
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if s.bizplaneDaemonRunning() {
+		if s.factoryAIDaemonRunning() {
 			log.Printf("server: pipeline daemon started via %s", script)
 			writeJSON(w, http.StatusOK, map[string]any{"started": true, "running": true})
 			return
@@ -141,19 +141,19 @@ func (s *Server) handlePipelineDaemonStart(w http.ResponseWriter, r *http.Reques
 // an idempotent success; a script that exits 0 while the socket still
 // answers is a 502 (fail visible, same rule as start).
 func (s *Server) handlePipelineDaemonStop(w http.ResponseWriter, r *http.Request) {
-	if !s.bizplaneEnabled() {
-		pipelineMutationError(w, errors.New("bizplane integration is not enabled"))
+	if !s.factoryAIEnabled() {
+		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
 		return
 	}
-	if !s.bizplaneDaemonRunning() {
+	if !s.factoryAIDaemonRunning() {
 		writeJSON(w, http.StatusOK, map[string]any{"stopped": false, "running": false, "already": true})
 		return
 	}
-	script := s.bizplaneStartScript()
-	if bizplaneScriptMissing(w, script) {
+	script := s.factoryAIStartScript()
+	if factoryAIScriptMissing(w, script) {
 		return
 	}
-	out, err := bizplaneRunLifecycle(script, "stop")
+	out, err := factoryAIRunLifecycle(script, "stop")
 	if err != nil {
 		log.Printf("server: pipeline daemon stop failed: %v: %s", err, out)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": lifecycleFailure("stop", err, out), "output": out})
@@ -161,7 +161,7 @@ func (s *Server) handlePipelineDaemonStop(w http.ResponseWriter, r *http.Request
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if !s.bizplaneDaemonRunning() {
+		if !s.factoryAIDaemonRunning() {
 			log.Printf("server: pipeline daemon stopped via %s", script)
 			writeJSON(w, http.StatusOK, map[string]any{"stopped": true, "running": false})
 			return

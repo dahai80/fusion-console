@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Loader2, UserRound } from "lucide-react";
 import { api } from "../api";
 
 // P3 team binding: the agent-studio team the pipeline registers its members
-// into. The bizplane P3 probe matches teams.list against the five team.yaml
+// into. The factory-ai P3 probe matches teams.list against the five team.yaml
 // workers — the registered team name is not exposed in the state payload, so
 // it is surfaced here as a visible label (M4 task 8).
 const PIPELINE_TEAM = "bizplane-pipeline";
