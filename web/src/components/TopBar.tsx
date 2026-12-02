@@ -57,10 +57,10 @@ function TopBar({
         <span className="hidden shrink-0 font-semibold tracking-tight sm:inline">fusion-console</span>
         <nav className="flex gap-1 overflow-x-auto">
           {tab("work", "Work", MessageSquare)}
-          {tab("agents", "Agents", Bot)}
-          {tab("dashboard", "Dashboard", LayoutDashboard)}
-          {tab("setup", "Setup", Settings)}
           {tab("pipeline", "Pipeline", Workflow)}
+          {tab("dashboard", "Dashboard", LayoutDashboard)}
+          {tab("agents", "Agents", Bot)}
+          {tab("setup", "Setup", Settings)}
         </nav>
       </div>
       <div className="flex items-center gap-2 text-sm text-zinc-500">
