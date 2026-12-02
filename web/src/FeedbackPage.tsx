@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bug, Lightbulb, HelpCircle, Brain, Send, Save, CheckCircle2, Loader2 } from "lucide-react";
+import { Bug, Lightbulb, HelpCircle, Brain, Send, Save, CheckCircle2, Loader2, X } from "lucide-react";
 import { api, type FeedbackDraft } from "./api";
 
 export type FeedbackEntry =
@@ -46,7 +46,7 @@ function withValidComponent(draft: FeedbackDraft): FeedbackDraft {
     return COMPONENTS.some((c) => c.id === draft.component) ? draft : { ...draft, component: EMPTY.component };
 }
 
-export default function FeedbackPage({ entry }: { entry?: FeedbackEntry }) {
+export default function FeedbackPage({ entry, onClose }: { entry?: FeedbackEntry; onClose?: () => void }) {
     const [kind, setKind] = useState<FbKind>("bug");
     const initialError = entry?.kind === "error" ? entry.text : "";
     const [rough, setRough] = useState(initialError);
@@ -134,8 +134,16 @@ export default function FeedbackPage({ entry }: { entry?: FeedbackEntry }) {
                     <h2 className="text-lg font-semibold">Feedback</h2>
                     <p className="text-xs text-zinc-500">提交问题或需求到 GitHub Issues — 不会用 GitHub 也可以让大脑代填</p>
                 </div>
-                <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-600 dark:text-emerald-400">
-                    {REPO_LABELS[draft.component]}
+                <span className="flex items-center gap-2">
+                    <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-600 dark:text-emerald-400">
+                        {REPO_LABELS[draft.component]}
+                    </span>
+                    {onClose && (
+                        <button type="button" aria-label="close feedback" onClick={onClose}
+                            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800">
+                            <X size={16} />
+                        </button>
+                    )}
                 </span>
             </div>
 

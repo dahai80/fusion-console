@@ -254,6 +254,9 @@ func (s *Server) routes() {
 	// bizplane pipeline proxy (opt-in; see pipelinehandlers.go). All routes
 	// auth-gated, registered before the SPA fallback.
 	m.HandleFunc("GET /api/pipeline/state", s.auth.Require(s.handlePipelineState))
+	m.HandleFunc("GET /api/pipeline/daemon/status", s.auth.Require(s.handlePipelineDaemonStatus))
+	m.HandleFunc("POST /api/pipeline/daemon/start", s.auth.Require(s.handlePipelineDaemonStart))
+	m.HandleFunc("POST /api/pipeline/daemon/stop", s.auth.Require(s.handlePipelineDaemonStop))
 	m.HandleFunc("POST /api/pipeline/lead", s.auth.Require(s.handlePipelineLeadSubmit))
 	m.HandleFunc("POST /api/pipeline/lead/{id}/op", s.auth.Require(s.handlePipelineLeadOp))
 	m.HandleFunc("POST /api/pipeline/task/{id}/gate", s.auth.Require(s.handlePipelineGate))

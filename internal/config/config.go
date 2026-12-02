@@ -350,6 +350,10 @@ const DefaultBizplaneSocketPath = "~/.fusion/business/bizplane.sock"
 type BizplaneConfig struct {
 	Enabled    bool   `json:"enabled"`
 	SocketPath string `json:"socket_path"` // default ~/.fusion/business/bizplane.sock
+	// StartScript is the daemon lifecycle script (start|stop|status) the
+	// console runs for the browser-side start/stop controls. Empty resolves
+	// to the default bizplane checkout location.
+	StartScript string `json:"start_script"`
 }
 
 // DefaultBizplane returns the disabled default for configs without a

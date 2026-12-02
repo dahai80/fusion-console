@@ -122,7 +122,12 @@ After that: **Start chatting**.
 
 ## Everyday use
 
-- **Chat** — streaming conversations; switch model per conversation from the
+The top bar has five pages: **Work · Agents · Dashboard · Pipeline · Setup**.
+`Cmd/Ctrl+K` opens a command palette that jumps to any page, chat session,
+live run or pending gate. Global shortcuts: `g` then `w`/`a`/`d`/`p`/`s`
+switches pages, `n` starts a new chat.
+
+- **Work** — streaming conversations; switch model per conversation from the
   header. Attach files, use voice input on supported browsers.
 - **`@worker`** — mention a worker to send it a task straight away in the
   background. Tick **Requires Git repository** when the task needs a checkout.
@@ -138,24 +143,27 @@ After that: **Start chatting**.
   Dates are calendar days in the console host's time zone. Runs dismissed
   from the task rail still count; tokens and cost are the usage booked to
   each worker, so they also include foreground dispatches.
-- **Dashboard** — dispatch queue, running tasks, worker availability, an
-  execution timeline, and token usage for the brain and each worker
-  (today / 7 days / 30 days / all time, calendar, chart or table view).
-- **Agents** — detected CLIs, the brain settings and the worker fleet.
+- **Agents** — detected CLIs, the brain settings, the worker fleet and the
+  live team boards (Workers / Teams tabs) in one surface; today's aggregate
+  cost shows in the page header.
   **Skills → Market** browses the [fusion-skills](https://github.com/dahai80/fusion-skills)
   catalog; skills install in one click into `~/.claude/skills/` (pinned
   artifact checked against its sha256, or the in-repo folder at a pinned
   commit). Symlinked skills are never replaced; a same-name local skill is
   replaced only after you confirm.
-- **Gateway** — gateway status, keys, cloud backends; the **Models** tab
-  manages model sources, including direct OpenAI/Anthropic-compatible
-  endpoints that bypass the gateway.
-- **Knowledge Base** — one-click fusion-rag install; chats then get
-  `kb_search` / `kb_ask` tools.
-- **Team** — live boards for fusion-agent-studio teams created from the Team
-  page or from chat.
-- **Pipeline** — delivery-pipeline board backed by the local bizplane daemon;
+- **Dashboard** — dispatch queue, running tasks, worker availability, an
+  execution timeline, and token usage for the brain and each worker
+  (today / 7 days / 30 days / all time, calendar, chart or table view).
+- **Pipeline** — delivery-pipeline board backed by the local bizplane daemon,
+  always visible in the top bar;
   see [Pipeline page (bizplane integration)](#pipeline-page-bizplane-integration).
+  On the gate approval list: `j`/`k` move the selection, `Enter` opens,
+  `a` approves, `r` rejects.
+- **Setup** — one surface for configuration: **Gateway** (status, keys, cloud
+  backends), **Models** (model sources, including direct
+  OpenAI/Anthropic-compatible endpoints that bypass the gateway),
+  **Knowledge Base** (one-click fusion-rag install; chats then get
+  `kb_search` / `kb_ask` tools) and **Code** (fusion-code CLI settings).
 - **Updates (macOS)** — the update button beside the theme switch installs new
   builds; see [deploy/README.md](deploy/README.md#macos-user-installation-with-updates).
 

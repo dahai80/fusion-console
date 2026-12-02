@@ -298,6 +298,12 @@ export const api = {
     req<{ ok: boolean; env_vars: string[] }>("/api/code/key", { method: "POST", body: JSON.stringify({ provider_id: providerId }) }),
   pipelineState: () =>
     req<PipelineStateRes>("/api/pipeline/state"),
+  pipelineDaemonStatus: () =>
+    req<{ enabled: boolean; running: boolean }>("/api/pipeline/daemon/status"),
+  pipelineDaemonStart: () =>
+    req<{ started: boolean; running: boolean; already?: boolean; output?: string }>("/api/pipeline/daemon/start", { method: "POST" }),
+  pipelineDaemonStop: () =>
+    req<{ stopped: boolean; running: boolean; already?: boolean; output?: string }>("/api/pipeline/daemon/stop", { method: "POST" }),
   pipelineLeadSubmit: (body: { source: string; external_ref?: string; title: string; raw?: string; attachments?: Record<string, string> }) =>
     req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
   pipelineLeadOp: (id: string, op: string) =>
