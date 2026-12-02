@@ -37,6 +37,16 @@ func (s *Server) gatewayBase() string {
 	return defaultGatewayBase()
 }
 
+// gatewayKey resolves the stored gateway API key; lookupGatewayKey is a
+// test seam over config.GetAPIKey (the OS keychain may hold a real key on
+// developer machines, making the #147 first-run branch unreachable).
+func (s *Server) gatewayKey() (string, error) {
+	if s.lookupGatewayKey != nil {
+		return s.lookupGatewayKey("gateway-key")
+	}
+	return config.GetAPIKey("gateway-key")
+}
+
 // gatewayBinaryPath is where the console installs the gateway binary.
 func gatewayBinaryPath() string {
 	home, _ := os.UserHomeDir()
@@ -461,7 +471,7 @@ func isLocalBackend(name string) bool {
 // attributed via the backend's configured models list.
 func (s *Server) gatewayModelItems(r *http.Request) ([]gatewayModelItem, error) {
 	base := s.gatewayBase()
-	key, err := config.GetAPIKey("gateway-key")
+	key, err := s.gatewayKey()
 	if err != nil || key == "" {
 		return nil, fmt.Errorf("no gateway API key stored — create one first")
 	}
@@ -533,7 +543,17 @@ func (s *Server) handleGatewayModels(w http.ResponseWriter, r *http.Request) {
 	items, err := s.gatewayModelItems(r)
 	if err != nil {
 		if strings.Contains(err.Error(), "no gateway API key") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			// #147: no key stored yet is the normal first-run state — the
+			// setup-status badge polls this endpoint on every page load.
+			// 400 here logged red errors in the browser before the user
+			// had done anything. Return the empty picker with needs_key so
+			// the SPA can tell first-run apart from a gateway failure
+			// (4xx/5xx still reserved for unreachable/bad-key errors).
+			writeJSON(w, http.StatusOK, map[string]any{
+				"models":    []string{},
+				"items":     []gatewayModelItem{},
+				"needs_key": true,
+			})
 			return
 		}
 		writeGatewayAdminError(w, err, http.StatusBadGateway)

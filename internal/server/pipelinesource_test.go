@@ -13,7 +13,7 @@ import (
 // email-shaped payload passes through verbatim, the source rides the {id}
 // path value, and the default limit (20) reaches the wire.
 func TestPipelineSourceBrowsePassthrough(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "source.browse" {
 			return rpcResult(`{"source":"client@example.com","kind":"email","items":[` +
 				`{"uid":101,"message_id":"<a@x>","subject":"ERP quote follow-up","from_addr":"client@example.com",` +
@@ -55,7 +55,7 @@ func TestPipelineSourceBrowsePassthrough(t *testing.T) {
 // TestPipelineSourceBrowseLimit pins the limit query param: a valid value
 // rides the wire, garbage is a local 400.
 func TestPipelineSourceBrowseLimit(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "source.browse" {
 			t.Errorf("method = %q, want source.browse", method)
 		}
@@ -107,7 +107,7 @@ func TestPipelineSourceBrowseDaemonDown(t *testing.T) {
 // daemon answered (bad source name) -> 502 with the daemon message, never the
 // offline envelope.
 func TestPipelineSourceBrowseRPCErrorFailsVisible(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32602, "rpc: source.browse: unknown source \"ghost\"")
 	})
 	s := newPipelineTestServer(t, fb.sock)
@@ -126,7 +126,7 @@ func TestPipelineSourceBrowseRPCErrorFailsVisible(t *testing.T) {
 // TestPipelineSourceIngestPassthrough pins the source.ingest proxy: {uid}
 // rides the body, the result {lead_id, created} passes through.
 func TestPipelineSourceIngestPassthrough(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "source.ingest" {
 			return rpcResult(`{"lead_id":"lead-9","created":true}`)
 		}
@@ -154,7 +154,7 @@ func TestPipelineSourceIngestPassthrough(t *testing.T) {
 // (no Message-ID, mailbox unwired, unknown source) is a 502 carrying the
 // daemon message — fail visible, never an offline fallback.
 func TestPipelineSourceIngestDaemonError(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "ingest: email has no Message-ID")
 	})
 	s := newPipelineTestServer(t, fb.sock)
@@ -184,7 +184,7 @@ func TestPipelineSourceIngestTransportDownStillFails(t *testing.T) {
 	}
 }
 
-// TestPipelineSourceIngestDisabled pins the disabled path: no bizplane
+// TestPipelineSourceIngestDisabled pins the disabled path: no factory-ai
 // section in config.json is a 502, never a silent success.
 func TestPipelineSourceIngestDisabled(t *testing.T) {
 	s := &Server{cfg: &config.Config{}}
@@ -210,18 +210,18 @@ func TestPipelineSourceIngestBadBody(t *testing.T) {
 }
 
 // TestPipelineSourceKindRaw pins the M4 kind_raw passthrough: the state
-// snapshot must carry the raw bizplane kind beside the mapped prototype kind
-// so the S0 browse tabs can label with the bizplane vocabulary.
+// snapshot must carry the raw factory-ai kind beside the mapped prototype kind
+// so the S0 browse tabs can label with the factory-ai vocabulary.
 func TestPipelineSourceKindRaw(t *testing.T) {
 	raw := `{"Pipeline":{"Stages":[{"ID":"S0","Role":"req","Gates":[],"Inputs":[],"Outputs":[],"Reviews":[]}]},"Sources":{` +
 		`"client@example.com":{"Kind":"email"},"platform-inbox":{"Kind":"platform"},"manual-entry":{"Kind":"manual"}}}`
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "config.get" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 		return rpcResult(raw)
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	rawCfg, err := c.configGet()
 	if err != nil {
 		t.Fatalf("configGet: %v", err)
@@ -249,7 +249,7 @@ func TestPipelineSourceKindRaw(t *testing.T) {
 // markup rides the body verbatim, the result passes through, and a daemon
 // RPC error is a 502 with the daemon message (never degrades).
 func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "source.feedback" {
 			return rpcResult(`{"feedback_id":7,"lead_id":"lead-9","created":true}`)
 		}
@@ -281,7 +281,7 @@ func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
 
 	// Local input validation: bad decision and empty ref are 400s before the
 	// daemon is dialed.
-	fb2 := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	fb2 := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
 	s2 := newPipelineTestServer(t, fb2.sock)
 	for _, body := range []string{
 		`{"external_ref":"<b@x>","decision":"maybe"}`,
@@ -301,7 +301,7 @@ func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
 	}
 
 	// Daemon RPC error -> 502 with the daemon message.
-	fb3 := startFakeBizplane(t, func(string) string {
+	fb3 := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32602, "rpc: source.feedback: decision must be accept or reject")
 	})
 	s3 := newPipelineTestServer(t, fb3.sock)
@@ -330,7 +330,7 @@ func TestPipelineSourceRulesProposeOfflineEnvelope(t *testing.T) {
 		t.Errorf("body = %s, want source=offline", rec.Body.String())
 	}
 
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "source.rules.propose" {
 			return rpcResult(`{"source":"email","rules":[{"field":"subject","matches":"quotation","matched_accept":3,"matched_reject":0}],"based_on":{"accept":3,"reject":2}}`)
 		}
@@ -359,7 +359,7 @@ func TestPipelineSourceRulesProposeOfflineEnvelope(t *testing.T) {
 // ride the body, {applied} passes through, empty rules are a local 400,
 // daemon errors are 502s (never degrades).
 func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "source.rules.apply" {
 			return rpcResult(`{"applied":2}`)
 		}
@@ -382,7 +382,7 @@ func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
 		t.Errorf("upstream params = %#v", params)
 	}
 
-	fb2 := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	fb2 := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
 	s2 := newPipelineTestServer(t, fb2.sock)
 	rec2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply", strings.NewReader(`{"rules":[]}`))
@@ -395,7 +395,7 @@ func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
 		t.Fatalf("empty rules must not reach the daemon")
 	}
 
-	fb3 := startFakeBizplane(t, func(string) string {
+	fb3 := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32602, "rpc: source.rules.apply: rule 0 field must be subject, from, or body")
 	})
 	s3 := newPipelineTestServer(t, fb3.sock)
@@ -418,7 +418,7 @@ func TestPipelineOutboundConfigRoutes(t *testing.T) {
 		`"username":"pipeline@example.local","credential":"outbound-smtp",` +
 		`"transmit":{"enabled":false,"credential":""},` +
 		`"report":{"to":"operator@example.local","credential":"report-smtp","interval":"168h"}}`
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "outbound.config.get":
 			return rpcResult(getPayload)

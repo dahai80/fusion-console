@@ -16,16 +16,16 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// fakeBizplane is a scripted bizplane daemon: a UDS listener in a temp dir
+// fakeFactoryAI is a scripted factory-ai daemon: a UDS listener in a temp dir
 // answering each request line with respond(method)'s response line, recording
 // every raw request line for wire-format assertions.
-type fakeBizplane struct {
+type fakeFactoryAI struct {
 	sock string
 	mu   sync.Mutex
 	reqs []string
 }
 
-func startFakeBizplane(t *testing.T, respond func(method string) string) *fakeBizplane {
+func startFakeFactoryAI(t *testing.T, respond func(method string) string) *fakeFactoryAI {
 	t.Helper()
 	// Short temp dir: macOS caps unix socket paths at 104 chars and the
 	// t.TempDir() tree is too deep (same trick as fakeStudio).
@@ -34,12 +34,12 @@ func startFakeBizplane(t *testing.T, respond func(method string) string) *fakeBi
 		t.Fatalf("tempdir: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "bizplane.sock")
+	sock := filepath.Join(dir, "factory-ai.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	fb := &fakeBizplane{sock: sock}
+	fb := &fakeFactoryAI{sock: sock}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -74,24 +74,24 @@ func startFakeBizplane(t *testing.T, respond func(method string) string) *fakeBi
 	return fb
 }
 
-func (fb *fakeBizplane) requests() []string {
+func (fb *fakeFactoryAI) requests() []string {
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
 	return append([]string(nil), fb.reqs...)
 }
 
-func testBizplaneClient(sock string) *bizplaneClient {
-	return &bizplaneClient{cfg: &config.Config{Bizplane: config.BizplaneConfig{Enabled: true, SocketPath: sock}}}
+func testFactoryAIClient(sock string) *factoryAIClient {
+	return &factoryAIClient{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, SocketPath: sock}}}
 }
 
-func TestBizplaneClientConfigGetSuccess(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+func TestFactoryAIClientConfigGetSuccess(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "config.get" {
 			return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: %s"}}`, method)
 		}
 		return `{"jsonrpc":"2.0","id":1,"result":{"Pipeline":{"Stages":[{"ID":"S0"}]}}}`
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	res, err := c.configGet()
 	if err != nil {
 		t.Fatalf("configGet: %v", err)
@@ -120,15 +120,15 @@ func TestBizplaneClientConfigGetSuccess(t *testing.T) {
 	}
 	params, _ := req["params"].(map[string]any)
 	if _, hasAuth := params["_auth"]; hasAuth {
-		t.Fatalf("bizplane client must not inject _auth: %s", reqs[0])
+		t.Fatalf("factory-ai client must not inject _auth: %s", reqs[0])
 	}
 }
 
-func TestBizplaneClientNumericError(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+func TestFactoryAIClientNumericError(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"lead: source must not be empty"}}`
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	_, err := c.leadCreate("", "", "", "", nil)
 	if err == nil {
 		t.Fatal("expected error")
@@ -143,15 +143,15 @@ func TestBizplaneClientNumericError(t *testing.T) {
 	if rpcErr.Message != "lead: source must not be empty" {
 		t.Errorf("Message = %q", rpcErr.Message)
 	}
-	want := "bizplane rpc lead.create: code -32000: lead: source must not be empty"
+	want := "factory-ai rpc lead.create: code -32000: lead: source must not be empty"
 	if rpcErr.Error() != want {
 		t.Errorf("Error() = %q, want %q", rpcErr.Error(), want)
 	}
 }
 
-func TestBizplaneClientDialFailure(t *testing.T) {
+func TestFactoryAIClientDialFailure(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "missing.sock")
-	c := testBizplaneClient(sock)
+	c := testFactoryAIClient(sock)
 	_, err := c.leadList()
 	if err == nil {
 		t.Fatal("expected dial error")
@@ -165,11 +165,11 @@ func TestBizplaneClientDialFailure(t *testing.T) {
 	}
 }
 
-func TestBizplaneClientParamsExact(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+func TestFactoryAIClientParamsExact(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":"lead-abc","created":true,"status":"intake"}}`
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	res, err := c.leadCreate("email-x", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("leadCreate: %v", err)
@@ -183,7 +183,7 @@ func TestBizplaneClientParamsExact(t *testing.T) {
 	if err := json.Unmarshal([]byte(fb.requests()[0]), &req); err != nil {
 		t.Fatalf("decode request: %v", err)
 	}
-	// bizplane decodes params with DisallowUnknownFields: empty optional
+	// factory-ai decodes params with DisallowUnknownFields: empty optional
 	// fields and injected extras must never reach the wire.
 	want := map[string]any{"source": "email-x"}
 	if !reflect.DeepEqual(req.Params, want) {
@@ -191,11 +191,11 @@ func TestBizplaneClientParamsExact(t *testing.T) {
 	}
 }
 
-func TestBizplaneClientLeadListArray(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+func TestFactoryAIClientLeadListArray(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"result":[{"id":"lead-abc","source":"email","external_ref":"","title":"","status":"intake","raw_hash":"","created_at":"2026-11-28T00:00:00Z","updated_at":"2026-11-28T00:00:00Z"}]}`
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	rows, err := c.leadList()
 	if err != nil {
 		t.Fatalf("leadList: %v", err)
@@ -205,14 +205,14 @@ func TestBizplaneClientLeadListArray(t *testing.T) {
 	}
 }
 
-func TestBizplaneClientApprovalRequest(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+func TestFactoryAIClientApprovalRequest(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "approval.request" {
 			t.Errorf("method = %q, want approval.request", method)
 		}
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":42}}`
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	id, err := c.approvalRequest("quote", "sha256:abc", "quote-approve", "proj-1")
 	if err != nil {
 		t.Fatalf("approvalRequest: %v", err)
@@ -232,8 +232,8 @@ func TestBizplaneClientApprovalRequest(t *testing.T) {
 	}
 }
 
-func TestBizplaneClientTransitionAndAudit(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+func TestFactoryAIClientTransitionAndAudit(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "project.transition":
 			return `{"jsonrpc":"2.0","id":1,"result":{"project_id":"proj-1","to_state":"S1","current_stage":"S1","status":"active"}}`
@@ -243,7 +243,7 @@ func TestBizplaneClientTransitionAndAudit(t *testing.T) {
 			return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: %s"}}`, method)
 		}
 	})
-	c := testBizplaneClient(fb.sock)
+	c := testFactoryAIClient(fb.sock)
 	tr, err := c.projectTransition("proj-1", "S1", "gate passed")
 	if err != nil {
 		t.Fatalf("projectTransition: %v", err)
@@ -263,65 +263,65 @@ func TestBizplaneClientTransitionAndAudit(t *testing.T) {
 	}
 }
 
-func TestBizplaneClientDisabled(t *testing.T) {
-	c := &bizplaneClient{cfg: &config.Config{}}
+func TestFactoryAIClientDisabled(t *testing.T) {
+	c := &factoryAIClient{cfg: &config.Config{}}
 	if _, err := c.leadList(); err == nil || !strings.Contains(err.Error(), "not enabled") {
 		t.Fatalf("expected disabled error, got %v", err)
 	}
 }
 
-func TestBizplaneSocketPath(t *testing.T) {
+func TestFactoryAISocketPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
+	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
 	cfg := &config.Config{}
-	want := filepath.Join(home, ".fusion", "business", "bizplane.sock")
-	if got := bizplaneSocketPath(cfg); got != want {
+	want := filepath.Join(home, ".fusion", "factory-ai", "factory-ai.sock")
+	if got := factoryAISocketPath(cfg); got != want {
 		t.Errorf("default = %q, want %q", got, want)
 	}
-	cfg.Bizplane.SocketPath = "/tmp/custom.sock"
-	if got := bizplaneSocketPath(cfg); got != "/tmp/custom.sock" {
+	cfg.FactoryAI.SocketPath = "/tmp/custom.sock"
+	if got := factoryAISocketPath(cfg); got != "/tmp/custom.sock" {
 		t.Errorf("cfg value = %q, want /tmp/custom.sock", got)
 	}
-	t.Setenv("FUSION_BIZPLANE_SOCKET", "/tmp/env.sock")
-	if got := bizplaneSocketPath(cfg); got != "/tmp/env.sock" {
+	t.Setenv("FUSION_FACTORY_AI_SOCKET", "/tmp/env.sock")
+	if got := factoryAISocketPath(cfg); got != "/tmp/env.sock" {
 		t.Errorf("env override = %q, want /tmp/env.sock", got)
 	}
 }
 
-func TestBizplaneConfigLoad(t *testing.T) {
-	defaultSocket := config.DefaultBizplaneSocketPath
+func TestFactoryAIConfigLoad(t *testing.T) {
+	defaultSocket := config.DefaultFactoryAISocketPath
 
 	t.Run("absent section disabled", func(t *testing.T) {
 		cfg := loadTestConfig(t, `{"server":{"port":11480}}`)
-		if cfg.Bizplane.Enabled {
+		if cfg.FactoryAI.Enabled {
 			t.Error("absent section must stay disabled (opt-in)")
 		}
-		if cfg.Bizplane.SocketPath != defaultSocket {
-			t.Errorf("SocketPath = %q, want default %q", cfg.Bizplane.SocketPath, defaultSocket)
+		if cfg.FactoryAI.SocketPath != defaultSocket {
+			t.Errorf("SocketPath = %q, want default %q", cfg.FactoryAI.SocketPath, defaultSocket)
 		}
 	})
 	t.Run("present section opts in", func(t *testing.T) {
-		cfg := loadTestConfig(t, `{"bizplane":{}}`)
-		if !cfg.Bizplane.Enabled {
+		cfg := loadTestConfig(t, `{"factory_ai":{}}`)
+		if !cfg.FactoryAI.Enabled {
 			t.Error("present section should default to enabled")
 		}
-		if cfg.Bizplane.SocketPath != defaultSocket {
-			t.Errorf("SocketPath = %q, want default %q", cfg.Bizplane.SocketPath, defaultSocket)
+		if cfg.FactoryAI.SocketPath != defaultSocket {
+			t.Errorf("SocketPath = %q, want default %q", cfg.FactoryAI.SocketPath, defaultSocket)
 		}
 	})
 	t.Run("explicit enabled false", func(t *testing.T) {
-		cfg := loadTestConfig(t, `{"bizplane":{"enabled":false}}`)
-		if cfg.Bizplane.Enabled {
+		cfg := loadTestConfig(t, `{"factory_ai":{"enabled":false}}`)
+		if cfg.FactoryAI.Enabled {
 			t.Error("explicit enabled=false must stay disabled")
 		}
 	})
 	t.Run("socket override", func(t *testing.T) {
-		cfg := loadTestConfig(t, `{"bizplane":{"socket_path":"/tmp/bp.sock"}}`)
-		if cfg.Bizplane.SocketPath != "/tmp/bp.sock" {
-			t.Errorf("SocketPath = %q, want /tmp/bp.sock", cfg.Bizplane.SocketPath)
+		cfg := loadTestConfig(t, `{"factory_ai":{"socket_path":"/tmp/bp.sock"}}`)
+		if cfg.FactoryAI.SocketPath != "/tmp/bp.sock" {
+			t.Errorf("SocketPath = %q, want /tmp/bp.sock", cfg.FactoryAI.SocketPath)
 		}
-		if !cfg.Bizplane.Enabled {
+		if !cfg.FactoryAI.Enabled {
 			t.Error("present section should default to enabled")
 		}
 	})

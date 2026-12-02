@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/dahai80/fusion-console/internal/config"
@@ -183,5 +184,29 @@ func TestOwnedModelsCorruptFile(t *testing.T) {
 	owned, err := s.ownedModelsTake("any")
 	if err != nil || owned != nil {
 		t.Fatalf("take on corrupt file = %v, %v; want nil, nil", owned, err)
+	}
+}
+
+func TestGatewayModelsWithoutKeyServesNeedsKey(t *testing.T) {
+	// #147: no gateway key stored is the normal first-run state; the
+	// setup-status badge polls this endpoint every page load, so it must
+	// not surface as a 400 in the browser console. The key lookup is
+	// forced empty via the test seam — the OS keychain may hold a real
+	// gateway-key on developer machines.
+	s := newGatewayTestServer(t)
+	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
+	req := httptest.NewRequest("GET", "/api/gateway/models", nil)
+	req.AddCookie(loginCookie(t, s))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on first run (no key), got %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"needs_key":true`) {
+		t.Fatalf("expected needs_key=true, got %s", body)
+	}
+	if !strings.Contains(body, `"models":[]`) {
+		t.Fatalf("expected empty models list, got %s", body)
 	}
 }

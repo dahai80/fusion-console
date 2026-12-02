@@ -16,7 +16,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// PascalCase config.get result as bizplane emits it (no json tags on its
+// PascalCase config.get result as factory-ai emits it (no json tags on its
 // config struct) — the adapter must not assume yaml snake_case keys.
 const testBPConfigGet = `{"Team":{"Workers":[` +
 	`{"Name":"req","CLI":"claude","ProviderPolicy":"local-only","ModelFamily":"glm","WorkDir":"/w/req"},` +
@@ -59,20 +59,20 @@ func rpcErr(code int, msg string) string {
 	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":%q}}`, code, msg)
 }
 
-// newPipelineTestServer builds a Server wired to a fake bizplane socket with
+// newPipelineTestServer builds a Server wired to a fake factory-ai socket with
 // the integration enabled and ambient socket env neutralized. Business tree
 // roots (FUSION_BUSINESS_CONFIG_ROOT / FUSION_BUSINESS_DIR) stay caller-owned
 // — several tests point them at fixture trees.
 func newPipelineTestServer(t *testing.T, sock string) *Server {
 	t.Helper()
-	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
+	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
 	return &Server{
-		cfg:      &config.Config{Bizplane: config.BizplaneConfig{Enabled: true, SocketPath: sock}},
-		bizplane: testBizplaneClient(sock),
+		cfg:       &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, SocketPath: sock}},
+		factoryAI: testFactoryAIClient(sock),
 	}
 }
 
-func fakeRequestMethods(t *testing.T, fb *fakeBizplane) []string {
+func fakeRequestMethods(t *testing.T, fb *fakeFactoryAI) []string {
 	t.Helper()
 	var out []string
 	for _, line := range fb.requests() {
@@ -111,7 +111,7 @@ func TestPipelineStateAggregates(t *testing.T) {
 	dir := t.TempDir() // config root with no docs tree: hash lookups miss, that is fine here
 	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
 	emptyApproval := rpcResult(`{"approvals":[],"count":0}`)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -259,7 +259,7 @@ func TestPipelineStateApprovalPending(t *testing.T) {
 	activeProject := `[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`
 	auditOpenS1 := `{"events":[{"seq":1,"id":"e1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":1}`
 	pending := rpcResult(fmt.Sprintf(`{"approvals":[{"id":7,"ref":"apr-1","subject_type":"quote-approve","subject_hash":%q,"action":"quote-approve","status":"pending","requested_at":"t"}],"count":1}`, hash))
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -325,7 +325,7 @@ func TestPipelineStateOffline(t *testing.T) {
 }
 
 func TestPipelineStateRPCErrorFailsVisible(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "readiness not initialized")
 	})
 	s := newPipelineTestServer(t, fb.sock)
@@ -340,7 +340,7 @@ func TestPipelineStateRPCErrorFailsVisible(t *testing.T) {
 }
 
 func TestPipelineLeadSubmit(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "lead.create" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -369,7 +369,7 @@ func TestPipelineLeadSubmit(t *testing.T) {
 }
 
 func TestPipelineLeadSubmitEmptySource(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	fb := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
 	s := newPipelineTestServer(t, fb.sock)
 	rec := httptest.NewRecorder()
 	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(`{"source":""}`)))
@@ -381,8 +381,8 @@ func TestPipelineLeadSubmitEmptySource(t *testing.T) {
 	}
 }
 
-func TestPipelineLeadSubmitBizplaneError(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string {
+func TestPipelineLeadSubmitFactoryAIError(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "lead: unsafe external_ref name")
 	})
 	s := newPipelineTestServer(t, fb.sock)
@@ -392,12 +392,12 @@ func TestPipelineLeadSubmitBizplaneError(t *testing.T) {
 		t.Fatalf("status = %d, want 502", rec.Code)
 	}
 	if body := decodeBody(t, rec); body["error"] != "lead: unsafe external_ref name" {
-		t.Fatalf("error = %v, want the raw bizplane message", body["error"])
+		t.Fatalf("error = %v, want the raw factory-ai message", body["error"])
 	}
 }
 
 func TestPipelineLeadOpProject(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "project.create" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -423,7 +423,7 @@ func TestPipelineLeadOpProject(t *testing.T) {
 }
 
 func TestPipelineLeadOpBareLeadReject(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string { return rpcResult(`{}`) })
+	fb := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
 	s := newPipelineTestServer(t, fb.sock)
 	for _, op := range []string{"reject", "lose"} {
 		rec := httptest.NewRecorder()
@@ -451,13 +451,13 @@ func TestPipelineLeadOpBareLeadReject(t *testing.T) {
 
 // gateTestDaemon wires a fake daemon for gate-handler tests: active project
 // ai-1001 sitting in S1 (G1 human gate, quote artifact on disk).
-func gateTestDaemon(t *testing.T, transitionResp string) (*fakeBizplane, string) {
+func gateTestDaemon(t *testing.T, transitionResp string) (*fakeFactoryAI, string) {
 	return gateTestDaemonConfig(t, testBPConfigGet, transitionResp)
 }
 
 // gateTestDaemonConfig is gateTestDaemon with a caller-supplied config.get
 // payload (for multi-gate stage variants).
-func gateTestDaemonConfig(t *testing.T, configGet, transitionResp string) (*fakeBizplane, string) {
+func gateTestDaemonConfig(t *testing.T, configGet, transitionResp string) (*fakeFactoryAI, string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", root)
@@ -471,7 +471,7 @@ func gateTestDaemonConfig(t *testing.T, configGet, transitionResp string) (*fake
 		t.Fatalf("write artifact: %v", err)
 	}
 	sum := sha256.Sum256(quote)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(configGet)
@@ -673,7 +673,7 @@ func TestPipelineGateTransitionFailureSurfaces(t *testing.T) {
 		t.Fatalf("status = %d, want 502 (transition failure after approval must surface)", rec.Code)
 	}
 	if body := decodeBody(t, rec); !strings.Contains(body["error"].(string), "blocked: gate G1") {
-		t.Fatalf("error = %v, want the bizplane gate reason", body["error"])
+		t.Fatalf("error = %v, want the factory-ai gate reason", body["error"])
 	}
 	methods := fakeRequestMethods(t, fb)
 	if len(methods) < 3 || methods[len(methods)-3] != "approval.request" || methods[len(methods)-2] != "approval.decide" {
@@ -740,7 +740,7 @@ func TestPipelineGateReviewerIndependenceFailVisible(t *testing.T) {
 	// Every worker shares the glm family: no independent reviewer exists, the
 	// handler must fail visibly instead of guessing.
 	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", "")
-	fb2 := startFakeBizplane(t, func(method string) string {
+	fb2 := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(strings.Replace(testBPConfigGet, `"ModelFamily":"kimi"`, `"ModelFamily":"glm"`, 1))
@@ -778,7 +778,7 @@ func TestPipelineGateInvalidAction(t *testing.T) {
 }
 
 func TestPipelineProjectAuditPassthrough(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "audit.query" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -888,7 +888,7 @@ func TestResolveGateArtifactPathContainment(t *testing.T) {
 	}
 }
 
-// Fix round 1 (Important 2): bizplane source kinds map onto the prototype
+// Fix round 1 (Important 2): factory-ai source kinds map onto the prototype
 // SourceKind union (chat|upload|email|folder) — platform->chat, manual->upload.
 func TestParseBPConfigSourceKinds(t *testing.T) {
 	raw := `{"Sources":{` +
@@ -936,7 +936,7 @@ func TestPipelineGateAutoStartFreshProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(docsDir, "quote-ai-1001.md"), []byte("quote body v1\n"), 0o644); err != nil {
 		t.Fatalf("write artifact: %v", err)
 	}
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPFreshConfigGet)
@@ -984,10 +984,10 @@ func TestPipelineGateAutoStartFreshProject(t *testing.T) {
 }
 
 // M1 Task 6: run.dispatch proxy. The route id is the project code (same
-// convention as task/{id}/gate); the handler resolves it to the bizplane
+// convention as task/{id}/gate); the handler resolves it to the factory-ai
 // project id before dispatching — the daemon never sees the code.
 func TestPipelineTaskRunDispatch(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "project.list":
 			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
@@ -1021,7 +1021,7 @@ func TestPipelineTaskRunDispatch(t *testing.T) {
 }
 
 func TestPipelineTaskRunValidation(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "project.list" {
 			return rpcResult(`[]`)
 		}
@@ -1064,11 +1064,11 @@ func TestPipelineTaskRunValidation(t *testing.T) {
 	})
 }
 
-// M1 Task 6: outbound.send proxy. The route id is the bizplane project id
+// M1 Task 6: outbound.send proxy. The route id is the factory-ai project id
 // (same convention as project/{id}/audit); channel defaults to email — the
-// only transport bizplane M1 renders drafts for.
+// only transport factory-ai M1 renders drafts for.
 func TestPipelineOutboundSend(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "outbound.send" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -1106,7 +1106,7 @@ func TestPipelineOutboundSend(t *testing.T) {
 }
 
 func TestPipelineOutboundAccept(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "outbound.accept" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -1142,7 +1142,7 @@ func TestPipelineStateIncludesRuns(t *testing.T) {
 		`{"id":"run-1","project_id":"proj-1","stage":"S0","role":"req","task_id":"T1","status":"capped","subagent_id":"sub-1","summary":"partial","artifact_ref":"","tokens_spent":5000,"error":"budget cap","created_at":"t1","finished_at":"t2"},` +
 		`{"id":"run-3","project_id":"proj-1","stage":"S1","role":"req","task_id":"T3","status":"error","subagent_id":"","summary":"","artifact_ref":"","tokens_spent":120,"error":"agent crashed","created_at":"t3","finished_at":"t4"}` +
 		`],"count":3}`)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -1193,7 +1193,7 @@ func TestPipelineStateIncludesRuns(t *testing.T) {
 func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
 	dir := t.TempDir() // no docs tree: the hash refinement cannot resolve, state must still be approval
 	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -1235,7 +1235,7 @@ func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
 // sent=false with draft_mode=true is the normal sidecar-unavailable fallback
 // (200, never degraded to offline); a daemon refusal is a 502.
 func TestPipelineProjectTransmit(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "outbound.transmit" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -1259,7 +1259,7 @@ func TestPipelineProjectTransmit(t *testing.T) {
 		t.Fatalf("outbound.transmit params = %#v", params)
 	}
 
-	fbErr := startFakeBizplane(t, func(method string) string {
+	fbErr := startFakeFactoryAI(t, func(method string) string {
 		if method != "outbound.transmit" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -1283,7 +1283,7 @@ func TestPipelineProjectTransmit(t *testing.T) {
 // not paused, unknown project) is a 502 with the daemon message, and a dead
 // daemon is a 502 too — mutations never degrade.
 func TestPipelineResume(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method != "project.resume" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -1308,7 +1308,7 @@ func TestPipelineResume(t *testing.T) {
 	}
 
 	// Daemon refusal: fail visible 502 carrying the daemon message.
-	fbErr := startFakeBizplane(t, func(method string) string {
+	fbErr := startFakeFactoryAI(t, func(method string) string {
 		if method != "project.resume" {
 			return rpcErr(-32601, "method not found: "+method)
 		}
@@ -1347,7 +1347,7 @@ func TestPipelineStateIncludesPendingDelivery(t *testing.T) {
 		`{"delivery_id":"dlv-1","project_id":"proj-1","package_hash":"h1","channel":"email","accepted":false,"sent":false,"approved":true},` +
 		`{"delivery_id":"dlv-2","project_id":"proj-4","package_hash":"h2","channel":"email","accepted":true,"sent":false,"approved":true}` +
 		`],"count":2}`)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -1398,7 +1398,7 @@ func TestPipelineStateIncludesPendingDelivery(t *testing.T) {
 	}
 }
 
-// The transmit button must target the delivery row bizplane's
+// The transmit button must target the delivery row factory-ai's
 // outbound.transmit actually resolves (the project's LATEST row): when an
 // older row is still pending but a newer row is accepted/sent, the pending
 // row is unreachable for transmit (the daemon would refuse with
@@ -1413,7 +1413,7 @@ func TestPipelineStateSkipsStalePendingDelivery(t *testing.T) {
 		`{"delivery_id":"dlv-new","project_id":"proj-1","package_hash":"h1","channel":"email","accepted":true,"sent":false,"approved":true},` +
 		`{"delivery_id":"dlv-old","project_id":"proj-1","package_hash":"h0","channel":"email","accepted":false,"sent":false,"approved":true}` +
 		`],"count":2}`)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -1452,11 +1452,11 @@ func TestPipelineStateSkipsStalePendingDelivery(t *testing.T) {
 }
 
 // TestPipelineDaemonStatusDisabled pins the disabled-integration leg: no
-// bizplane section in config means enabled=false, running=false — the
+// factory-ai section in config means enabled=false, running=false — the
 // frontend must render no daemon controls at all.
 func TestPipelineDaemonStatusDisabled(t *testing.T) {
-	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
-	s := &Server{cfg: &config.Config{Bizplane: config.BizplaneConfig{Enabled: false}}}
+	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
+	s := &Server{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: false}}}
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStatus(rec, httptest.NewRequest("GET", "/api/pipeline/daemon/status", nil))
 	if rec.Code != http.StatusOK {
@@ -1471,8 +1471,8 @@ func TestPipelineDaemonStatusDisabled(t *testing.T) {
 // TestPipelineDaemonStartDisabled pins fail-visible on a start attempt with
 // the integration off: 400-class error, never a silent OK.
 func TestPipelineDaemonStartDisabled(t *testing.T) {
-	t.Setenv("FUSION_BIZPLANE_SOCKET", "")
-	s := &Server{cfg: &config.Config{Bizplane: config.BizplaneConfig{Enabled: false}}}
+	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
+	s := &Server{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: false}}}
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
 	if rec.Code == http.StatusOK {
@@ -1481,19 +1481,19 @@ func TestPipelineDaemonStartDisabled(t *testing.T) {
 }
 
 // TestPipelineDaemonStartMissingScript pins the first-run state without a
-// bizplane checkout: a 412 naming the script path and the config key, never
+// factory-ai checkout: a 412 naming the script path and the config key, never
 // bash's bare "exit status 127".
 func TestPipelineDaemonStartMissingScript(t *testing.T) {
 	s := newPipelineTestServer(t, filepath.Join(t.TempDir(), "down.sock"))
 	missing := filepath.Join(t.TempDir(), "missing-start.sh")
-	s.cfg.Bizplane.StartScript = missing
+	s.cfg.FactoryAI.StartScript = missing
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
 	if rec.Code != http.StatusPreconditionFailed {
 		t.Fatalf("status = %d, want 412, body %s", rec.Code, rec.Body.String())
 	}
 	msg, _ := decodeBody(t, rec)["error"].(string)
-	if !strings.Contains(msg, missing) || !strings.Contains(msg, "bizplane.start_script") {
+	if !strings.Contains(msg, missing) || !strings.Contains(msg, "factory_ai.start_script") {
 		t.Fatalf("error = %q, want script path and config key", msg)
 	}
 }
@@ -1503,17 +1503,17 @@ func TestPipelineDaemonStartMissingScript(t *testing.T) {
 func TestPipelineDaemonStartScriptFailureCarriesOutput(t *testing.T) {
 	s := newPipelineTestServer(t, filepath.Join(t.TempDir(), "down.sock"))
 	script := filepath.Join(t.TempDir(), "start.sh")
-	if err := os.WriteFile(script, []byte("echo booting\necho 'python3: No module named bizplane' >&2\nexit 3\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("echo booting\necho 'python3: No module named factory-ai' >&2\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.cfg.Bizplane.StartScript = script
+	s.cfg.FactoryAI.StartScript = script
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502, body %s", rec.Code, rec.Body.String())
 	}
 	msg, _ := decodeBody(t, rec)["error"].(string)
-	if !strings.Contains(msg, "exit status 3") || !strings.Contains(msg, "No module named bizplane") {
+	if !strings.Contains(msg, "exit status 3") || !strings.Contains(msg, "No module named factory-ai") {
 		t.Fatalf("error = %q, want exit status and last output line", msg)
 	}
 }
@@ -1523,10 +1523,10 @@ func TestPipelineDaemonStartScriptFailureCarriesOutput(t *testing.T) {
 // lifecycle script (the script path points at a nonexistent file — an
 // invocation would fail).
 func TestPipelineDaemonStartAlreadyRunning(t *testing.T) {
-	fb := startFakeBizplane(t, func(string) string { return "" })
+	fb := startFakeFactoryAI(t, func(string) string { return "" })
 	s := newPipelineTestServer(t, fb.sock)
-	// fakeBizplane serves the same UDS socket, so the dial probe answers.
-	s.cfg.Bizplane.StartScript = t.TempDir() + "/definitely-missing-start.sh"
+	// fakeFactoryAI serves the same UDS socket, so the dial probe answers.
+	s.cfg.FactoryAI.StartScript = t.TempDir() + "/definitely-missing-start.sh"
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
 	if rec.Code != http.StatusOK {

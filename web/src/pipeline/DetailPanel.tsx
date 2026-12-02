@@ -41,7 +41,7 @@ type DetailPanelProps = {
     onNotice: (msg: string | null) => void;
     refresh: () => void;
     intakeOpen: boolean;
-    // demo config shown (bizplane unreachable): probes are samples and the
+    // demo config shown (factory-ai unreachable): probes are samples and the
     // re-check button has nothing to ask.
     offline: boolean;
     selectedStage: PipelineStage | null;
@@ -258,7 +258,7 @@ export default function DetailPanel({
                         </div>
                     )}
                     <button type="button" onClick={() => toggleSetup(selectedSetup)} disabled={offline}
-                        title={offline ? "示例数据：连接 bizplane 后才能检测" : "重新拉取 bizplane 计算的就绪状态与探针结果"}
+                        title={offline ? "示例数据：连接 factory-ai 后才能检测" : "重新拉取 factory-ai 计算的就绪状态与探针结果"}
                         className="w-full rounded-xl bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
                         重新检测
                     </button>
@@ -431,13 +431,13 @@ export default function DetailPanel({
                         {retroState === "offline" && (
                             <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                                 <WifiOff size={12} className="mt-0.5 shrink-0" />
-                                <span>复盘离线 — bizplane 集成未启用或守护进程不可达（offline envelope），无真实复盘数据。</span>
+                                <span>复盘离线 — factory-ai 集成未启用或守护进程不可达（offline envelope），无真实复盘数据。</span>
                             </div>
                         )}
                         {retroState === "error" && (
                             <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
                                 <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                                <span>复盘读取失败 — bizplane 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span>
+                                <span>复盘读取失败 — factory-ai 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span>
                             </div>
                         )}
                         {retroState === "ok" && retro && (

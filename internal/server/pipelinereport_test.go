@@ -13,7 +13,7 @@ import (
 func TestPipelineStateRunsAttribution(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("FUSION_BUSINESS_CONFIG_ROOT", dir)
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		switch method {
 		case "config.get":
 			return rpcResult(testBPConfigGet)
@@ -83,7 +83,7 @@ func TestPipelineStateRunsAttribution(t *testing.T) {
 // TestPipelineReportsProxy pins the report.list proxy: passthrough of the
 // ledger rows and the exact upstream method name.
 func TestPipelineReportsProxy(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "report.list" {
 			return rpcResult(`{"reports":[` +
 				`{"id":"rpt-aa","generated_at":"2026-11-23T00:00:00Z","sent_at":"2026-11-23T00:00:05Z"},` +
@@ -121,7 +121,7 @@ func TestPipelineReportsProxy(t *testing.T) {
 // the id rides the {id} path value, and an upstream error fails visible 502
 // (never a silent empty-content 200).
 func TestPipelineReportGetProxy(t *testing.T) {
-	fb := startFakeBizplane(t, func(method string) string {
+	fb := startFakeFactoryAI(t, func(method string) string {
 		if method == "report.get" {
 			return rpcResult(`{"id":"rpt-aa","generated_at":"2026-11-23T00:00:00Z","sent_at":"2026-11-23T00:00:05Z","markdown":"# Weekly commercial report\n\n- ai-0001"}`)
 		}
@@ -144,7 +144,7 @@ func TestPipelineReportGetProxy(t *testing.T) {
 		t.Errorf("upstream params = %#v, want id rpt-aa", params)
 	}
 
-	errFB := startFakeBizplane(t, func(string) string {
+	errFB := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "report: report rpt-x not found")
 	})
 	s2 := newPipelineTestServer(t, errFB.sock)
