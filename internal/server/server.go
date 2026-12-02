@@ -32,6 +32,7 @@ type Server struct {
 	approvals     sync.Map                 // confirm-mode dispatch gates: id -> chan bool
 	turns         chatTurnRegistry         // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
 	harness       *harness.Client          // fusion-harness sidecar (chat guards)
+	lookupGatewayKey func(string) (string, error) // test seam over config.GetAPIKey (#147)
 	autoToken     string                   // one-time auto-login token for --open; empty = disabled
 	ragInstall    ragInstallState          // background fusion-rag install job (zero value = idle)
 	studioInstall ragInstallState          // background agent-studio install job (same job-state shape)
