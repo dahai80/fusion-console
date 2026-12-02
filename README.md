@@ -301,7 +301,7 @@ readiness/probe alerts in the header are hidden, and the per-item 重新检测
 (re-check) button is disabled until the daemon answers.
 
 **Daemon lifecycle.** The 启动 / 停止 daemon buttons run
-`bizplane.start_script` (default `~/fusion/business/bizplane/scripts/start.sh`)
+`bizplane.start_script` (default: `DefaultBizplaneStartScriptPath` in `internal/server/pipelinedaemon.go`)
 with `start` / `stop`. A missing script returns 412 naming the path and the
 config key; a failing script returns 502 with its last output line in the
 error text.
