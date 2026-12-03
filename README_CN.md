@@ -158,7 +158,17 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 
 ## Pipeline 页（factory-ai 集成）
 
-**Pipeline** 标签页是本地 factory-ai 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环，守护进程现位于 github.com/dahai80/factory-ai）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+**Pipeline** 标签页是本地 factory-ai 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环，守护进程现位于公开仓库 [github.com/dahai80/factory-ai](https://github.com/dahai80/factory-ai)）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+
+**安装守护进程。** 解锁后三步向导会自动安装固定版本引擎（见下方「开通」）。手动等价命令：
+
+```bash
+pip install fusion-factory-ai        # wheel 内置 Go 二进制 + sidecar（0.1.3+）
+brew install dahai80/fusion-mlx/factory-ai
+# 或从工作区 checkout 构建：cd factory-ai && go build ./cmd/factory-ai
+```
+
+首次启动会在 `~/.fusion/factory-ai/config` 播种默认配置模板（数据目录可用 `FUSION_FACTORY_AI_DIR` 覆盖）。完整线协议（36 个 JSON-RPC 方法、帧格式与错误语义）记录在 factory-ai 仓库的 README 中——console 侧（`pipelineclient.go`、`pipelinehandlers.go`）可直接对着它评审，不依赖任何私有仓库。
 
 | Console 路由 | factory-ai RPC | 用途 |
 |---|---|---|
@@ -177,8 +187,9 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 「出库草稿」依据 `delivery-package.md` 渲染邮件草稿（仅草稿 —— 不发送
 任何内容，M1 不接 SMTP），「确认验收」记录客户验收。状态快照现在包含
 `runs: {<stage>: {status, tokens_spent, error, summary}}`（每阶段最新一次
-运行）。这要求 factory-ai 守护进程达到 M1 水平（factory-ai 仓库
-`5d93915` 及之后）：`run.list` 已是状态聚合的必选 RPC，旧守护进程会让
+运行）。这要求 factory-ai 守护进程达到 M2 定稿水平（factory-ai 仓库
+`2eb37ca` 及之后，即 v0.1.2+）：`run.list` 与 `outbound.list` 的富化行
+已是状态聚合的必选 RPC，旧守护进程会让
 state 路由直接失败（502），而不是降级。
 
 **开通。** Pipeline 邀请制开放：打开邀请链接（`/?pipeline_invite=<邀请码>`）或在锁定页粘贴邀请码，console 离线校验 Ed25519 签名后存为 `factory_ai.invite`。发邀请：`go run ./cmd/pipeline-invite -name <持有人> -days <天数>`（签名种子取自 `FUSION_PIPELINE_INVITE_KEY`）。解锁后三步向导自动安装固定版本的 factory-ai 引擎（发布包校验 sha256，失败回退 pip）、启动控制面和 agent-studio（模型取第一个启用的本机网关）、注册角色团队，并可编辑角色（执行器、模型族、隐私、档位、预算、并发、超时、权限、工具、上下文）；后台守护定时自愈。无需手改 `config.json`，下面的配置段仅供手动部署参考。
@@ -213,7 +224,7 @@ socket 路径按以下顺序解析：环境变量 `FUSION_FACTORY_AI_SOCKET` →
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
 | `FUSION_FACTORY_AI_SOCKET` | factory-ai 守护进程 UDS socket（默认 `~/.fusion/factory-ai/factory-ai.sock`） |
 | `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai 配置树根目录（默认 `<factory-ai 数据目录>/config`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
-| `FUSION_BUSINESS_DIR` | factory-ai 数据目录（默认 `~/.fusion/business`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
+| `FUSION_BUSINESS_DIR` | factory-ai 数据目录（默认 `~/.fusion/factory-ai`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 
 **端口**（全部只绑定 `127.0.0.1`）

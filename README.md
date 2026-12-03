@@ -254,11 +254,30 @@ JSONL from Dashboard → Failures.
 
 The **Pipeline** tab is a thin console proxy to the local factory-ai control
 plane (the business delivery pipeline daemon, M0 baseline + M1 delivery
-loop; the daemon lives at github.com/dahai80/factory-ai). The console stores
+loop; the daemon lives at
+[github.com/dahai80/factory-ai](https://github.com/dahai80/factory-ai) and
+is public). The console stores
 no pipeline
 state: every request is forwarded as JSON-RPC 2.0 over the daemon's Unix
 domain socket and adapted into the page's `PipelineConfig` shape, so the
 board shows real leads, gates and projects.
+
+**Installing the daemon.** The easiest path is the console itself: open
+**Setup → Pipeline**, click 安装 (the card probes for a workspace checkout,
+PyPI and Homebrew and offers whichever is available), then 启动. Manual
+equivalents:
+
+```bash
+pip install fusion-factory-ai        # wheels bundle the Go binary + sidecar (0.1.3+)
+brew install dahai80/fusion-mlx/factory-ai
+# or build from a workspace checkout: cd factory-ai && go build ./cmd/factory-ai
+```
+
+First start seeds default config templates into `~/.fusion/factory-ai/config`
+(data dir override: `FUSION_FACTORY_AI_DIR`). The full wire contract (36
+JSON-RPC methods, framing and error semantics) is documented in the
+factory-ai repository's README — the console side (`pipelineclient.go`,
+`pipelinehandlers.go`) is reviewable against it without any private repo.
 
 | Console route | factory-ai RPC | Purpose |
 |---|---|---|
@@ -279,7 +298,8 @@ email draft from `delivery-package.md` (draft-only — nothing is ever sent,
 no SMTP in M1) and 确认验收 records customer acceptance. The state snapshot
 now includes `runs: {<stage>: {status, tokens_spent, error, summary}}`
 (newest run per stage). This requires a factory-ai daemon at M1 level
-(commit `5d93915` or later in the factory-ai repo): `run.list` is part of the
+(`2eb37ca` or later, i.e. release v0.1.2+): `run.list` and the enriched
+`outbound.list` rows are part of the
 mandatory state aggregation, so an older daemon fails the state route (502)
 instead of degrading.
 

@@ -8,11 +8,10 @@
 
 **Tech Stack:** Go 1.22+ (net/http mux, UDS), React/TypeScript + bun, modernc-free (no new deps).
 
-**Spec:** `/Users/dahai/fusion/business/docs/plans/2026-11-27-business-delivery-pipeline-design.md` §18 M0 ("console proxy + Pipeline page rewiring to real API (mock state removed), lead form + upload intake").
+**Spec:** external workspace file (not in this repo) — `<fusion workspace>/business/docs/plans/2026-11-27-business-delivery-pipeline-design.md` §18 M0 ("console proxy + Pipeline page rewiring to real API (mock state removed), lead form + upload intake"). The successor public spec is `docs/superpowers/specs/` in github.com/dahai80/factory-ai.
 
 **Recon sheets (implementers MUST read the ones their task names):**
-- `/Users/dahai/fusion/fusion-console/.superpowers/plan2/bizplane-rpc-sheet.md` — all 20 RPC methods, params/results/errors, wire framing, enums
-- `/Users/dahai/fusion/fusion-console/.superpowers/plan2/console-survey.md` — server patterns with file:line, PipelinePage component map, config/api/test patterns
+- `~/.claude`-scratch recon sheets from the original planning run (`.superpowers/plan2/bizplane-rpc-sheet.md`, `console-survey.md`) are session artifacts and were not committed; the authoritative RPC contract is now the factory-ai repository's README (36 methods, wire framing, error semantics) at github.com/dahai80/factory-ai — read that instead.
 
 ## Global Constraints
 
