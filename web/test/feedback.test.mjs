@@ -70,11 +70,17 @@ function issueTitle(page) {
   return page.getByPlaceholder("一句话说清问题或需求");
 }
 
+// Feedback lives in the account menu and opens as a full-screen overlay.
+async function openFeedbackFromMenu(page) {
+  await page.getByRole("button", { name: /^账户菜单/ }).click();
+  await page.getByRole("button", { name: "反馈 Feedback", exact: true }).click();
+}
+
 function waitForDraft(page) {
   return issueTitle(page).and(page.locator(`input[value="${draft.title}"]`)).waitFor();
 }
 
-test("clicking the error toast starts one editable draft and returning to Feedback does not replay it", async (t) => {
+test("clicking the error toast starts one editable draft and reopening Feedback does not replay it", async (t) => {
   const allowDraft = Promise.withResolvers();
   const { page, drafts, submissions } = await openConsole(t, {
     chatEvent: { type: "error", text: errorText },
@@ -88,7 +94,6 @@ test("clicking the error toast starts one editable draft and returning to Feedba
   assert.deepEqual(drafts, []);
 
   const title = issueTitle(page);
-  const feedback = page.getByRole("button", { name: "Feedback", exact: true });
   try {
     await summarize.evaluate((button) => { button.click(); button.click(); });
     const loading = page.getByRole("button", { name: "大脑正在整理…" });
@@ -101,11 +106,12 @@ test("clicking the error toast starts one editable draft and returning to Feedba
 
   await waitForDraft(page);
   await title.fill("Edited worker issue");
-  await feedback.click();
   assert.equal(await title.inputValue(), "Edited worker issue");
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
-  await feedback.click();
+  await page.getByRole("button", { name: "close feedback" }).click();
+  await title.waitFor({ state: "detached" });
+  await openFeedbackFromMenu(page);
   assert.equal(await title.inputValue(), "");
+  assert.equal(await page.getByPlaceholder(/^例：派发任务/).inputValue(), "");
   assert.deepEqual(drafts, [{ rough: errorText, component: "console" }]);
   assert.deepEqual(submissions, []);
 });

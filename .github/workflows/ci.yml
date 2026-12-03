@@ -45,6 +45,17 @@ jobs:
       - name: Build web SPA
         run: bun run build
         working-directory: web
+      # Browser regression test for the feedback overlay (node:test +
+      # playwright-core against the vite dev server; needs Node 22+).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Chromium for web tests
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium
+        working-directory: web
+      - name: Web feedback test
+        run: node --test test/feedback.test.mjs
+        working-directory: web
       - name: Upload webdist artifact
         uses: actions/upload-artifact@v4
         with:
