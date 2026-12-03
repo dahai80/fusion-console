@@ -88,8 +88,10 @@ function Shell() {
   const openFeedbackOverlay = useCallback(() => {
     setNavigation((current) => current.feedbackOpen ? current : { ...current, feedbackOpen: true });
   }, []);
+  // Closing drops the entry too: the next open (menu, palette) starts blank
+  // instead of remounting FeedbackPage with the old error and re-drafting it.
   const closeFeedback = useCallback(() => {
-    setNavigation((current) => current.feedbackOpen ? { ...current, feedbackOpen: false } : current);
+    setNavigation((current) => current.feedbackOpen ? { page: current.page, feedbackOpen: false } : current);
   }, []);
   const clearSession = useCallback(() => {
     setUser(null);
