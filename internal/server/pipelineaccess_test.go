@@ -206,7 +206,8 @@ func TestDownloadFactoryAIChecksum(t *testing.T) {
 		t.Skip()
 	}
 	name := fmt.Sprintf("factory-ai-%s-%s-%s", factoryAIPinnedVersion, runtime.GOOS, runtime.GOARCH)
-	blob := makeEngineTarGz(t, map[string]string{name + "/factory-ai": "#!/bin/sh\necho 0.1.2\n"})
+	wantVer := strings.TrimPrefix(factoryAIPinnedVersion, "v")
+	blob := makeEngineTarGz(t, map[string]string{name + "/factory-ai": "#!/bin/sh\necho " + wantVer + "\n"})
 	sum := sha256.Sum256(blob)
 	goodSum := hex.EncodeToString(sum[:])
 	var served string
@@ -236,8 +237,8 @@ func TestDownloadFactoryAIChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, v := s.resolveFactoryAIBinary(); got != bin || v != "0.1.2" {
-		t.Fatalf("resolve after install = %q %q, want %q", got, v, bin)
+	if got, v := s.resolveFactoryAIBinary(); got != bin || v != wantVer {
+		t.Fatalf("resolve after install = %q %q, want %q %q", got, v, bin, wantVer)
 	}
 }
 

@@ -52,8 +52,8 @@ import (
 )
 
 // factoryAIPinnedVersion is the daemon release this console is built and
-// tested against (team.get/update/sync landed in v0.1.1).
-const factoryAIPinnedVersion = "v0.1.2"
+// tested against (per-worker model pin landed in v0.1.4).
+const factoryAIPinnedVersion = "v0.1.4"
 
 // factoryAIReleaseBase is the release download root; a var so tests can
 // point it at an httptest server.
@@ -67,17 +67,19 @@ type pipelineSetupStep struct {
 }
 
 type pipelineSetupState struct {
-	mu          sync.Mutex
-	cfgMu       sync.Mutex // serializes config.json writes from setup + invite
-	running     bool
-	steps       []pipelineSetupStep
-	errMsg      string   // human-readable failure
-	errRaw      string   // raw tail for the details pane
-	logs        []string // bounded progress log
-	finished    time.Time
-	userStopped bool // the user stopped the daemon: the supervisor leaves it down
-	superOnce   sync.Once
-	procMu      sync.Mutex // one start attempt at a time (setup job vs supervisor)
+	mu                   sync.Mutex
+	cfgMu                sync.Mutex // serializes config.json writes from setup + invite
+	running              bool
+	steps                []pipelineSetupStep
+	errMsg               string   // human-readable failure
+	errRaw               string   // raw tail for the details pane
+	logs                 []string // bounded progress log
+	finished             time.Time
+	userStopped          bool // the user stopped the daemon: the supervisor leaves it down
+	superOnce            sync.Once
+	procMu               sync.Mutex // one start attempt at a time (setup job vs supervisor)
+	studioModelCheckedAt time.Time
+	studioModelSupported bool
 }
 
 func newSetupSteps() []pipelineSetupStep {
@@ -739,6 +741,66 @@ func (s *Server) ensureStudio(ctx context.Context, st *pipelineSetupState) error
 
 var errNoLocalGateway = errors.New("no enabled loopback model provider with a key")
 
+// studioGatewayProvider returns the first enabled loopback provider (with a
+// configured key id or gateway type) that agent-studio uses for model calls.
+func (s *Server) studioGatewayProvider() *config.Provider {
+	if s.cfg == nil {
+		return nil
+	}
+	for i := range s.cfg.Provider {
+		p := &s.cfg.Provider[i]
+		if !p.Enabled {
+			continue
+		}
+		if p.Type != config.ProviderGateway && strings.TrimSpace(p.APIKeyID) == "" {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(modelBaseURL(p)))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		if ip := net.ParseIP(u.Hostname()); strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback()) {
+			return p
+		}
+	}
+	return nil
+}
+
+// probeStudioMemberModel checks whether the installed agent-studio runtime
+// supports per-member model pins (dahai80/fusion-agent-studio#849). Overridden
+// in tests to avoid spawning python.
+var probeStudioMemberModel = func(py string) bool {
+	if py == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := exec.CommandContext(ctx, py, "-c",
+		"import agent_runtime.dispatchers.teams as t; raise SystemExit(0 if hasattr(t, 'member_model') else 1)").Run()
+	return err == nil
+}
+
+// studioSupportsMemberModel caches probeStudioMemberModel for 30s so repeated
+// TeamEditor loads do not fork python on every request.
+func (s *Server) studioSupportsMemberModel() bool {
+	st := &s.pipeSetup
+	st.mu.Lock()
+	if !st.studioModelCheckedAt.IsZero() && time.Since(st.studioModelCheckedAt) < 30*time.Second {
+		v := st.studioModelSupported
+		st.mu.Unlock()
+		return v
+	}
+	st.mu.Unlock()
+
+	ok := probeStudioMemberModel(s.studioPythonWithRuntime())
+
+	st.mu.Lock()
+	st.studioModelCheckedAt = time.Now()
+	st.studioModelSupported = ok
+	st.mu.Unlock()
+	return ok
+}
+
 // studioModelEnv is what agent-studio needs to reach a model: it calls the
 // fusion-gateway at FUSION_GATEWAY_URL with FUSION_GATEWAY_API_KEY and
 // discovers the served model from /v1/models. The console already has that
@@ -877,6 +939,10 @@ func (s *Server) runPipelineSetup() {
 	}
 
 	st.setStep("engine", "running", "")
+	oldBin := ""
+	if s.cfg != nil {
+		oldBin = expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary))
+	}
 	bin, err := s.ensureFactoryAIEngine(ctx, st)
 	if err != nil {
 		fail("engine", "准备引擎失败", err)
@@ -893,6 +959,14 @@ func (s *Server) runPipelineSetup() {
 	st.userStopped = false
 	st.mu.Unlock()
 	st.procMu.Lock()
+	// When ensureFactoryAIEngine installed a newer binary than the running
+	// daemon was started from, restart the daemon so the upgrade takes effect.
+	if oldBin != "" && oldBin != bin && s.factoryAIDaemonRunning() {
+		st.logf("upgrading daemon binary: %s -> %s", oldBin, bin)
+		if serr := s.stopFactoryAIDaemon(); serr != nil {
+			st.logf("stop old daemon before upgrade: %v", serr)
+		}
+	}
 	err = s.startFactoryAIDaemon()
 	st.procMu.Unlock()
 	if err != nil {
