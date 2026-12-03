@@ -43,6 +43,9 @@ function initialNavigation(): Navigation {
   if (q.has("team")) return { page: "agents", feedbackOpen: false };
   // Legacy bare ?dashboard deep link (old App read q.has("dashboard")).
   if (q.has("dashboard")) return { page: "dashboard", feedbackOpen: false };
+  // Pipeline invite links (?pipeline_invite=<code>) land on the Pipeline page,
+  // which redeems the code and strips it from the URL.
+  if (q.has("pipeline_invite")) return { page: "pipeline", feedbackOpen: false };
   return { page: aliasPage(tab) ?? "work", feedbackOpen: false };
 }
 
@@ -174,10 +177,13 @@ function Shell() {
   // manual login (no auto-login token) also triggers the wizard.
   useEffect(() => {
     if (!user) return;
-    if (new URLSearchParams(window.location.search).get("onboard") === "1") {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("onboard") === "1") {
       setPage("onboard");
       return;
     }
+    // An invite link must reach the Pipeline page even on a fresh console.
+    if (q.has("pipeline_invite")) return;
     api.providers().then((r) => {
       if (!(r.providers ?? []).some((p) => p.enabled)) {
         setPage("onboard");
@@ -232,7 +238,7 @@ function Shell() {
         )}
         {page === "agents" && <AgentsSurface />}
         {page === "dashboard" && <Dashboard />}
-        {page === "pipeline" && <PipelinePage gateKeys />}
+        {page === "pipeline" && <PipelinePage />}
         {page === "setup" && <SetupPage />}
         {feedbackOpen && (
           <div className="fixed inset-0 z-50 overflow-y-auto bg-zinc-50 dark:bg-zinc-950">
@@ -262,15 +268,25 @@ function usePipelineLive(enabled: boolean): PipelineTasks {
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
+    let locked = false;
     const tick = () => {
+      // Invite-locked consoles have no pipeline: check access once a minute
+      // instead of polling a route that only answers 403.
+      if (locked) return;
       api.pipelineState().then((r) => {
         if (stopped) return;
         setTasks(r.source === "api" ? ((r.config?.tasks as { id?: string; title?: string; state?: string }[] | undefined) ?? []) : null);
       }).catch(() => { if (!stopped) setTasks(null); });
     };
-    tick();
+    const checkAccess = () => api.pipelineAccess().then((a) => {
+      const was = locked;
+      locked = !a.allowed;
+      if (was && !locked) tick();
+    }).catch(() => undefined);
+    void checkAccess().then(() => { if (!locked) tick(); });
     const t = setInterval(tick, 8000);
-    return () => { stopped = true; clearInterval(t); };
+    const a = setInterval(checkAccess, 60000);
+    return () => { stopped = true; clearInterval(t); clearInterval(a); };
   }, [enabled]);
   return tasks;
 }

@@ -283,12 +283,18 @@ now includes `runs: {<stage>: {status, tokens_spent, error, summary}}`
 mandatory state aggregation, so an older daemon fails the state route (502)
 instead of degrading.
 
-**Configuration.** Opt-in: add a `factory_ai` section to `config.json` — a
-config without one keeps the integration disabled.
-
-```json
-"factory_ai": { "enabled": true, "socket_path": "~/.fusion/factory-ai/factory-ai.sock" }
-```
+**Access and setup.** Pipeline is invite-only. Open the invite link
+(`/?pipeline_invite=<code>`) or paste the code on the locked page; the console
+verifies the Ed25519 signature offline and stores it as `factory_ai.invite`.
+Owners mint invites with `go run ./cmd/pipeline-invite -name <holder> -days <n>`
+(signing seed from `FUSION_PIPELINE_INVITE_KEY`). After unlocking, a
+three-step wizard installs the pinned factory-ai engine (checksum-verified
+release download, pip fallback), starts the control plane and agent-studio
+(using the first enabled local gateway provider as the model), registers the
+role team, lets you edit roles (executor, model family, privacy, tier, budget,
+concurrency, timeout, permissions, tools, context) and finishes with the
+intake channels. A background supervisor restarts the daemon / agent-studio
+if they die. No manual `config.json` edit is needed.
 
 The socket path resolves in this order: `FUSION_FACTORY_AI_SOCKET` environment
 variable, then `socket_path` from the config, then the default
@@ -301,9 +307,10 @@ marks every source, probe result and task on the page as sample data, the
 readiness/probe alerts in the header are hidden, and the per-item 重新检测
 (re-check) button is disabled until the daemon answers.
 
-**Daemon lifecycle.** The 启动 / 停止 daemon buttons run
-`factory_ai.start_script` (default: `DefaultFactoryAIStartScriptPath` in `internal/server/pipelinedaemon.go`)
-with `start` / `stop`. A missing script returns 412 naming the path and the
+**Daemon lifecycle.** The 启动 / 停止 buttons spawn / stop the managed
+factory-ai binary, falling back to `factory_ai.start_script` (default:
+`DefaultFactoryAIStartScriptPath` in `internal/server/pipelinedaemon.go`)
+with `start` / `stop` for checkout installs. A missing engine and script returns 412 naming the path and the
 config key; a failing script returns 502 with its last output line in the
 error text.
 
@@ -330,7 +337,7 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 | `FUSION_CONSOLE_HARNESS_PYTHON` | Python interpreter that can `import fusion_harness` |
 | `FUSION_STUDIO_SOCKET` | agent-studio daemon socket (default `/tmp/fusion-studio.sock`) |
 | `FUSION_FACTORY_AI_SOCKET` | factory-ai daemon UDS socket (default `~/.fusion/factory-ai/factory-ai.sock`) |
-| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai config tree root (default `~/fusion/business`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
+| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai config tree root (default `<factory-ai data dir>/config`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
 | `FUSION_BUSINESS_DIR` | factory-ai data dir (default `~/.fusion/business`) — must match the daemon's `--dir` flag (owns the leads tree and the socket) |
 | `FUSION_CODE_DOWNLOAD_URL` | Alternate download source for the fusion-code installer |
 

@@ -58,6 +58,62 @@ export type Message = {
 
 // ApiError carries the daemon's structured reason_code (issue #45 F1) when
 // the backend classified the failure; plain Error otherwise.
+export type PipelineAccess = { allowed: boolean; holder?: string; expires?: number; reason?: string };
+export type PipelineSetupStep = { id: string; label: string; status: "pending" | "running" | "done" | "error"; detail?: string };
+export type PipelineSetup = {
+  access: PipelineAccess;
+  running: boolean;
+  steps: PipelineSetupStep[];
+  error?: string;
+  error_detail?: string;
+  logs?: string[];
+  enabled: boolean;
+  engine_version?: string;
+  daemon_running: boolean;
+  studio_running: boolean;
+  ready: boolean;
+};
+export type PipelineWorker = {
+  name: string;
+  label: string;
+  description: string;
+  cli: string;
+  provider_policy: string;
+  model_family: string;
+  work_dir: string;
+  model_tier: string;
+  budget_tokens: number;
+  max_concurrency: number;
+  permission_mode: string;
+  tool_allowlist: string[];
+  context: string;
+  run_timeout_minutes: number;
+};
+export type PipelineTeam = {
+  team: string;
+  workers: PipelineWorker[];
+  stages: { id: string; role: string; gates: { id: string; type: string }[]; outputs: string[] }[];
+  limits: { max_budget_tokens: number; default_budget_tokens: number; max_concurrency: number; max_run_timeout_minutes: number; default_run_timeout_minutes: number };
+  sync?: { team: string; registered: boolean; applied: boolean; pending?: string };
+  sync_error?: string;
+};
+export type PipelineTeamRes = {
+  team: PipelineTeam;
+  executors: { name: string; installed: boolean }[];
+  local_endpoint_up: boolean;
+  stage_names: Record<string, string>;
+};
+export type PipelineIntakeRes = {
+  lead_id: string;
+  project_id?: string;
+  code?: string;
+  title: string;
+  duplicate: boolean;
+  stage?: string;
+  stage_name?: string;
+  dispatch?: string;
+};
+
 export class ApiError extends Error {
   status?: number;
   reason_code?: string;
@@ -298,6 +354,20 @@ export const api = {
     req<{ ok: boolean; env_vars: string[] }>("/api/code/key", { method: "POST", body: JSON.stringify({ provider_id: providerId }) }),
   pipelineState: () =>
     req<PipelineStateRes>("/api/pipeline/state"),
+  pipelineAccess: () =>
+    req<PipelineAccess>("/api/pipeline/access"),
+  pipelineAccessRedeem: (invite: string) =>
+    req<PipelineAccess>("/api/pipeline/access", { method: "POST", body: JSON.stringify({ invite }) }),
+  pipelineSetup: () =>
+    req<PipelineSetup>("/api/pipeline/setup"),
+  pipelineSetupStart: () =>
+    req<PipelineSetup>("/api/pipeline/setup", { method: "POST", body: "{}" }),
+  pipelineTeam: () =>
+    req<PipelineTeamRes>("/api/pipeline/team"),
+  pipelineTeamUpdate: (body: { workers: PipelineWorker[]; stage_roles?: Record<string, string> }) =>
+    req<{ team: PipelineTeam }>("/api/pipeline/team", { method: "POST", body: JSON.stringify(body) }),
+  pipelineIntake: (text: string, source?: string) =>
+    req<PipelineIntakeRes>("/api/pipeline/intake", { method: "POST", body: JSON.stringify({ text, source }) }),
   pipelineDaemonStatus: () =>
     req<{ enabled: boolean; running: boolean }>("/api/pipeline/daemon/status"),
   pipelineDaemonStart: () =>
@@ -308,7 +378,7 @@ export const api = {
     req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
   pipelineLeadOp: (id: string, op: string) =>
     req<PipelineLeadOpRes>(`/api/pipeline/lead/${encodeURIComponent(id)}/op`, { method: "POST", body: JSON.stringify({ op }) }),
-  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string; price?: string }) =>
+  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string; price?: string; auto_run?: boolean }) =>
     req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
   pipelineProjectAudit: (id: string) =>
     req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),

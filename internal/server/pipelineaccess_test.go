@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -254,5 +255,57 @@ func TestParseScutilProxy(t *testing.T) {
 	}
 	if got := parseScutilProxy("<dictionary> {\n  HTTPSEnable : 0\n}\n"); got != "" {
 		t.Fatalf("disabled proxy parsed as %q", got)
+	}
+}
+
+func TestStageReviewArtifactPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FUSION_FACTORY_AI_CONFIG_ROOT", root)
+	docs := filepath.Join(root, "ai-0001", "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "requirements-brief.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := bpStage{ID: "S0", Reviews: []string{"requirements-brief"}}
+	got, ok := stageReviewArtifactPath("ai-0001", st)
+	if !ok || got != filepath.Join(docs, "requirements-brief.md") {
+		t.Fatalf("review artifact: got %q ok=%v", got, ok)
+	}
+	if _, ok := stageReviewArtifactPath("ai-0001", bpStage{Reviews: []string{"../secret"}}); ok {
+		t.Fatal("path-escaping name must not resolve")
+	}
+	if _, ok := stageReviewArtifactPath("ai-0001", bpStage{Reviews: []string{"missing"}, Outputs: []string{"requirements-brief.md"}}); !ok {
+		t.Fatal("outputs fallback should resolve")
+	}
+	if _, ok := stageReviewArtifactPath("", st); ok {
+		t.Fatal("empty code must not resolve")
+	}
+}
+
+func TestStudioModelEnvPicksLoopbackGateway(t *testing.T) {
+	t.Setenv("FUSION_GATEWAY_API_KEY", "")
+	t.Setenv("FUSION_CONSOLE_APIKEY_LOCALGW", "k-local")
+	t.Setenv("FUSION_CONSOLE_APIKEY_CLOUD", "k-cloud")
+	s := &Server{cfg: &config.Config{Provider: []config.Provider{
+		{ID: "cloud", BaseURL: "https://api.example.com/v1", APIKeyID: "cloud", Enabled: true},
+		{ID: "off", BaseURL: "http://127.0.0.1:1/v1", APIKeyID: "localgw", Enabled: false},
+		{ID: "gw", BaseURL: "http://127.0.0.1:11432", APIKeyID: "localgw", Enabled: true},
+	}}}
+	env, err := s.studioModelEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"FUSION_GATEWAY_URL=http://127.0.0.1:11432/v1": true, "FUSION_GATEWAY_API_KEY=k-local": true}
+	for _, e := range env {
+		delete(want, e)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing env %v in %v", want, env)
+	}
+	s.cfg.Provider = s.cfg.Provider[:1]
+	if _, err := s.studioModelEnv(); !errors.Is(err, errNoLocalGateway) {
+		t.Fatalf("cloud-only providers: want errNoLocalGateway, got %v", err)
 	}
 }

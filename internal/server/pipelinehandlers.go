@@ -458,6 +458,29 @@ func resolveGateArtifact(spec gateSpec, code, leadID, explicit string) (string, 
 	return matches[0], nil
 }
 
+// stageReviewArtifactPath finds the stage's first declared review artifact
+// (falling back to its outputs) under <config-root>/<code>/docs, with or
+// without a .md suffix.
+func stageReviewArtifactPath(code string, stage bpStage) (string, bool) {
+	if code == "" {
+		return "", false
+	}
+	dir := filepath.Join(factoryAIConfigRoot(), code, "docs")
+	for _, names := range [][]string{stage.Reviews, stage.Outputs} {
+		for _, n := range names {
+			if n == "" || strings.ContainsAny(n, "/\\*") || strings.HasPrefix(n, ".") {
+				continue
+			}
+			for _, cand := range []string{n, n + ".md"} {
+				if st, err := os.Stat(filepath.Join(dir, cand)); err == nil && !st.IsDir() {
+					return filepath.Join(dir, cand), true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
 // fileSHA256 returns the lowercase hex sha256 of a file's bytes — the
 // subject_hash bound into hash-bound approvals (Ruling 5).
 func fileSHA256(path string) (string, error) {
@@ -1034,6 +1057,9 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		// M3a quote price capture at G1: optional operator-entered price
 		// from the quote approval card; blank means decide without price.
 		Price string `json:"price"`
+		// AutoRun dispatches the next stage's role right after an approve
+		// moved the project (the workbench's "AI keeps going" behaviour).
+		AutoRun bool `json:"auto_run"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -1101,6 +1127,14 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		for _, leg := range approvalLegsForStage(stage) {
 			leadID := projectLeadID(eventsRes.Events)
 			path, err := resolveGateArtifact(leg.spec, proj.Code, leadID, req.Artifact)
+			// Unpatterned legs (G0 screen-accept) bind to the stage's review
+			// artifact — the file factory-ai hashes for the gate — which
+			// the daemon writes under the project docs.
+			if err != nil && req.Artifact == "" && leg.spec.pattern == "" {
+				if p, ok := stageReviewArtifactPath(proj.Code, stage); ok {
+					path, err = p, nil
+				}
+			}
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
@@ -1136,6 +1170,22 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		}
 		next := nextStageID(bp.Stages, openStage)
 		tr, err := s.factoryAI.projectTransition(proj.ID, next, "gate approved via console")
+		if err != nil && strings.Contains(err.Error(), "G5b") {
+			// "确认交付" is the operator recording that the customer took
+			// the delivery: fill in the draft + acceptance rows G5b wants
+			// instead of dead-ending on a gate the inbox can't satisfy.
+			if strings.Contains(err.Error(), "no delivery row") {
+				if _, derr := s.factoryAI.outboundSend(proj.ID, "email", "delivery-package.md"); derr != nil {
+					pipelineMutationError(w, derr)
+					return
+				}
+			}
+			if _, aerr := s.factoryAI.outboundAccept(proj.ID); aerr != nil {
+				pipelineMutationError(w, aerr)
+				return
+			}
+			tr, err = s.factoryAI.projectTransition(proj.ID, next, "gate approved via console")
+		}
 		if err != nil {
 			// The approval is already committed; the run is now blocked and
 			// recoverable by re-approval. Surface, never swallow.
@@ -1147,10 +1197,17 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		if len(bound) > 0 {
 			notice += fmt.Sprintf(" (approval bound to: %s)", strings.Join(bound, ", "))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":     true,
-			"notice": notice,
-		})
+		out := map[string]any{"ok": true, "notice": notice, "stage": tr.CurrentStage}
+		if req.AutoRun {
+			if _, ok := bp.stageByID(tr.CurrentStage); ok {
+				if _, err := s.factoryAI.runDispatch(proj.ID, tr.CurrentStage); err != nil {
+					out["dispatch"] = err.Error()
+				} else {
+					out["dispatch"] = "dispatched"
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
 	case "reject":
 		if _, err := s.factoryAI.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
 			pipelineMutationError(w, err)

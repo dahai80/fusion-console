@@ -47,6 +47,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/dahai80/fusion-console/internal/config"
 )
 
 // factoryAIPinnedVersion is the daemon release this console is built and
@@ -724,18 +726,62 @@ func (s *Server) ensureStudio(ctx context.Context, st *pipelineSetupState) error
 		}
 		py = vpy
 	}
+	modelEnv, err := s.studioModelEnv()
+	if err != nil {
+		return humanErr("执行团队还没有可用的模型：先在 Setup 页接入 fusion-gateway 并添加模型，再点重试", err)
+	}
 	st.setStep("studio", "running", "启动执行团队服务")
-	if err := spawnStudio(py); err != nil {
+	if err := spawnStudio(py, modelEnv); err != nil {
 		return humanErr("执行团队服务启动失败", err)
 	}
 	return nil
+}
+
+var errNoLocalGateway = errors.New("no enabled loopback model provider with a key")
+
+// studioModelEnv is what agent-studio needs to reach a model: it calls the
+// fusion-gateway at FUSION_GATEWAY_URL with FUSION_GATEWAY_API_KEY and
+// discovers the served model from /v1/models. The console already has that
+// gateway as a provider (the first-run onboarding sets it up), so hand over
+// the first enabled loopback provider and its keychain key — via the child
+// environment only, never written to disk. A loopback endpoint also satisfies
+// agent-studio's local-only privacy check.
+func (s *Server) studioModelEnv() ([]string, error) {
+	if os.Getenv("FUSION_GATEWAY_API_KEY") != "" {
+		return nil, nil // the operator configured agent-studio explicitly
+	}
+	if s.cfg == nil {
+		return nil, errNoLocalGateway
+	}
+	for _, p := range s.cfg.Provider {
+		if !p.Enabled || strings.TrimSpace(p.APIKeyID) == "" {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(p.BaseURL))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		if ip := net.ParseIP(u.Hostname()); !(strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback())) {
+			continue
+		}
+		key, err := config.GetAPIKey(p.APIKeyID)
+		if err != nil || strings.TrimSpace(key) == "" {
+			continue
+		}
+		base := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+		if !strings.HasSuffix(base, "/v1") {
+			base += "/v1"
+		}
+		return []string{"FUSION_GATEWAY_URL=" + base, "FUSION_GATEWAY_API_KEY=" + key, "FUSION_CLIENT_KEY=" + key}, nil
+	}
+	return nil, errNoLocalGateway
 }
 
 func studioLogFile() string {
 	return filepath.Join(os.Getenv("HOME"), ".fusion-agent-studio", "daemon-stdout.log")
 }
 
-func spawnStudio(py string) error {
+func spawnStudio(py string, extraEnv []string) error {
 	if err := os.MkdirAll(filepath.Dir(studioLogFile()), 0o755); err != nil {
 		return err
 	}
@@ -746,7 +792,7 @@ func spawnStudio(py string) error {
 	defer lf.Close()
 	start, _ := lf.Seek(0, io.SeekEnd)
 	cmd := exec.Command(py, "-m", "agent_runtime.daemon_server")
-	cmd.Env = append(os.Environ(), "no_proxy=127.0.0.1,localhost,::1", "NO_PROXY=127.0.0.1,localhost,::1")
+	cmd.Env = append(append(os.Environ(), "no_proxy=127.0.0.1,localhost,::1", "NO_PROXY=127.0.0.1,localhost,::1"), extraEnv...)
 	// agent-studio picks its socket as $FUSION_SOCKET_DIR/fusion-studio.sock
 	// (default /tmp); keep it on the path the console and factory-ai dial.
 	if sp := studioSocketPath(); sp != "/tmp/fusion-studio.sock" && filepath.Base(sp) == "fusion-studio.sock" {
@@ -929,7 +975,7 @@ func (s *Server) pipelineSetupSnapshot() pipelineBootstrapOut {
 	if bin, v := s.resolveFactoryAIBinary(); bin != "" {
 		out.EngineVersion = v
 	}
-	out.Ready = out.Enabled && out.DaemonRunning && out.StudioRunning
+	out.Ready = out.Enabled && out.DaemonRunning && out.StudioRunning && !out.Running && out.Error == ""
 	return out
 }
 
@@ -986,8 +1032,12 @@ func (s *Server) pipelineSelfHeal() {
 	st.procMu.Lock()
 	defer st.procMu.Unlock()
 	if !studioDaemonRunning() {
-		if py := s.studioPythonWithRuntime(); py != "" {
-			if err := spawnStudio(py); err != nil {
+		// Without a model the studio would start but every run would fail:
+		// leave it down so the status shows the real problem.
+		if modelEnv, merr := s.studioModelEnv(); merr != nil {
+			log.Printf("server: pipeline supervisor: agent-studio not restarted: %v", merr)
+		} else if py := s.studioPythonWithRuntime(); py != "" {
+			if err := spawnStudio(py, modelEnv); err != nil {
 				log.Printf("server: pipeline supervisor: agent-studio restart failed: %v", err)
 			} else {
 				log.Printf("server: pipeline supervisor: agent-studio restarted")
