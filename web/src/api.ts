@@ -58,7 +58,8 @@ export type Message = {
 
 // ApiError carries the daemon's structured reason_code (issue #45 F1) when
 // the backend classified the failure; plain Error otherwise.
-export type PipelineAccess = { allowed: boolean; holder?: string; expires?: number; reason?: string };
+export type PipelineAccess = { allowed: boolean; role?: "admin" | "member"; holder?: string; expires?: number; reason?: string };
+export type PipelineIssuedInvite = { id: string; name?: string; code: string; created: number; expires?: number };
 export type PipelineSetupStep = { id: string; label: string; status: "pending" | "running" | "done" | "error"; detail?: string };
 export type PipelineSetup = {
   access: PipelineAccess;
@@ -359,8 +360,14 @@ export const api = {
     req<PipelineStateRes>("/api/pipeline/state"),
   pipelineAccess: () =>
     req<PipelineAccess>("/api/pipeline/access"),
-  pipelineAccessRedeem: (invite: string) =>
-    req<PipelineAccess>("/api/pipeline/access", { method: "POST", body: JSON.stringify({ invite }) }),
+  pipelineAccessRedeem: (invite: string, force = false) =>
+    req<PipelineAccess>("/api/pipeline/access", { method: "POST", body: JSON.stringify({ invite, force }) }),
+  pipelineInvites: () =>
+    req<{ self: string; items: PipelineIssuedInvite[] }>("/api/pipeline/invites"),
+  pipelineInviteCreate: (name: string, days: number) =>
+    req<PipelineIssuedInvite>("/api/pipeline/invites", { method: "POST", body: JSON.stringify({ name, days }) }),
+  pipelineInviteDelete: (id: string) =>
+    req<{ ok: boolean }>(`/api/pipeline/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pipelineSetup: () =>
     req<PipelineSetup>("/api/pipeline/setup"),
   pipelineSetupStart: () =>

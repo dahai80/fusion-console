@@ -360,6 +360,17 @@ type FactoryAIConfig struct {
 	// Invite is the redeemed Pipeline invite (signed token, verified on
 	// every check). Empty = Pipeline locked.
 	Invite string `json:"invite,omitempty"`
+	// Issued lists the member codes this console minted (admin consoles only).
+	Issued []IssuedInvite `json:"issued,omitempty"`
+}
+
+// IssuedInvite is a member invite code minted from the Pipeline 邀请 tab.
+type IssuedInvite struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Code    string `json:"code"`
+	Created int64  `json:"created"`
+	Expires int64  `json:"expires,omitempty"`
 }
 
 // DefaultFactoryAI returns the disabled default for configs without a
