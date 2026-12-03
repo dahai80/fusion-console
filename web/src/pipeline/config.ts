@@ -115,7 +115,7 @@ export const leadSourceMeta: Record<LeadSource, { label: string; cls: string }> 
 export const leadStateMeta: Record<LeadState, { label: string }> = {
     intake: { label: "待筛选" },
     screening: { label: "筛选中" },
-    quoting: { label: "评估/报价" },
+    quoting: { label: "工作量评估" },
     rejected: { label: "已筛掉" },
     lost: { label: "未中标" },
 };
@@ -202,10 +202,10 @@ export const demoConfig: PipelineConfig = {
             gate: { artifact: "review-s0.md", verdict: "pass", human: true },
             desc: "已配置的源（P1）把需求送进统一队列；req 按 req-policy 过滤：技术栈匹配、预算下限、排期可行性，给出接/不接结论与理由。",
             entry: "任一已启用源出现新需求",
-            exit: "用户人工确认筛选结论（人工闸门）：值得投 → 进 S1 评估报价；不接 → 归档 docs/rejected/",
+            exit: "用户人工确认筛选结论（人工闸门）：值得投 → 进 S1 工作量评估；不接 → 归档 docs/rejected/",
         },
         {
-            id: "S1", name: "评估/报价", role: "req", docs: ["work-estimate.md", "quote-ai-XXXX.md"],
+            id: "S1", name: "工作量评估", role: "req", docs: ["work-estimate.md", "quote-ai-XXXX.md"],
             gate: { artifact: "quote-approval.md", verdict: "pass", human: true },
             desc: "干活之前先报价：req 粗估工作量 + 费率模板算价（参考 fusion-code #358 cost-per-task 遥测实证），生成报价单。用户批准后经对应源回程外发投标，等待中标。",
             entry: "S0 筛选通过（review-s0.md verdict=pass）",

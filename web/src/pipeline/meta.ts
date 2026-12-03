@@ -20,7 +20,7 @@ export const docMeta: Record<DocState, { icon: typeof Loader2; cls: string; labe
 // config carries real names, so a non-ID name always wins over the map.
 const stageNameLabels: Record<string, string> = {
     S0: "需求筛选",
-    S1: "评估报价",
+    S1: "工作量评估",
     S2: "立项PRD",
     S3: "开发",
     S4: "验收",

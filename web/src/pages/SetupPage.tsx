@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
-import { Code2, Cpu, Database, Download, ExternalLink, KeyRound, Network } from "lucide-react";
+import { Code2, Cpu, Database, Download, ExternalLink, KeyRound, Network, Workflow } from "lucide-react";
 import { api, type GatewayKey, type GatewayModelItem, type Provider } from "../api";
 import { CodePage } from "../CodePage";
+import { FactoryAISection } from "../FactoryAISection";
 import { GatewayBackendsPanel } from "../GatewayBackends";
 import { ModelsPage } from "../ModelsPage";
 import { RagPage } from "../RagPage";
 import { Badge, Button, Card } from "../components/ui";
 
-// Setup page: four inner tabs — Gateway status/keys, Models (providers),
-// Knowledge Base (fusion-rag) and Coding Agent (fusion-code + CLIs).
-type SetupTab = "gateway" | "models" | "knowledge" | "code";
+// Setup page: five inner tabs — Gateway status/keys, Models (providers),
+// Knowledge Base (fusion-rag), Coding Agent (fusion-code + CLIs) and the
+// Pipeline (factory-ai daemon install/lifecycle).
+type SetupTab = "gateway" | "models" | "knowledge" | "code" | "pipeline";
 const TABS: { id: SetupTab; label: string; icon: typeof Network }[] = [
   { id: "gateway", label: "Gateway", icon: Network },
   { id: "models", label: "Models", icon: Cpu },
   { id: "knowledge", label: "Knowledge Base", icon: Database },
   { id: "code", label: "Coding Agent", icon: Code2 },
+  { id: "pipeline", label: "Pipeline", icon: Workflow },
 ];
 const TAB_KEY = "fc-setup-tab";
 
@@ -49,6 +52,7 @@ export default function SetupPage() {
       {tab === "models" && <ModelsPage />}
       {tab === "knowledge" && <RagPage />}
       {tab === "code" && <CodePage />}
+      {tab === "pipeline" && <FactoryAISection />}
     </div>
   );
 }
