@@ -170,7 +170,16 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
   source yaml, fail visible),
   `GET/POST /api/pipeline/outbound/config` (M4c P4 outbound editor — get is
   read leg offline-degradable, update is a validated daemon-side mutation,
-  fail visible).
+  fail visible),
+  `GET /api/pipeline/install/status` + `POST /api/pipeline/install`
+  (Setup-tab factory-ai bootstrap — probe-based install source
+  workspace/brew/pypi, consented background install with the studio
+  job-state shape; `pipelineinstall.go` mirrors `studio.go`), plus
+  `GET /api/pipeline/daemon/status` and `POST /api/pipeline/daemon/start|stop`
+  (lifecycle via the factory-ai `scripts/start.sh`; with no script —
+  PyPI/Homebrew installs — start is a detached nohup of the resolved
+  binary and stop is a pkill on the exact path; socket-answering is the
+  liveness truth, script exit 0 without a live socket is a 502).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
   project **code** (resolved to the factory-ai project id server-side);
   `project/{id}/...` take the factory-ai project id (emitted per task as
