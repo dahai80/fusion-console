@@ -94,7 +94,7 @@ func (s *Server) pipelineClaims() (pipelineinvite.Claims, error) {
 		s.pipeSetup.cfgMu.Unlock()
 	}
 	if tok == "" {
-		return pipelineinvite.Claims{}, errors.New("Pipeline 目前邀请制开放")
+		return pipelineinvite.Claims{}, errors.New("Pipeline开发中")
 	}
 	return verifyPipelineInvite(tok, time.Now())
 }
