@@ -83,12 +83,29 @@ export type PipelineWorker = {
   model_family: string;
   work_dir: string;
   model_tier: string;
+  model: string;
   budget_tokens: number;
   max_concurrency: number;
   permission_mode: string;
   tool_allowlist: string[];
   context: string;
   run_timeout_minutes: number;
+};
+export type PipelineUserWorker = {
+  name: string;
+  agent: string;
+  model: string;
+  provider_id?: string;
+  permission_mode?: string;
+  work_dir?: string;
+  installed: boolean;
+};
+export type PipelineAvailableModel = {
+  id: string;
+  provider_id?: string;
+  provider_name?: string;
+  is_default?: boolean;
+  on_studio_gateway: boolean;
 };
 export type PipelineTeam = {
   team: string;
@@ -101,8 +118,12 @@ export type PipelineTeam = {
 export type PipelineTeamRes = {
   team: PipelineTeam;
   executors: { name: string; installed: boolean }[];
+  my_workers?: PipelineUserWorker[];
+  available_models?: PipelineAvailableModel[];
   local_endpoint_up: boolean;
   stage_names: Record<string, string>;
+  engine_supports_model?: boolean;
+  studio_supports_model?: boolean;
 };
 export type PipelineIntakeRes = {
   lead_id: string;
