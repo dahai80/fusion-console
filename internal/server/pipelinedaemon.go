@@ -99,78 +99,56 @@ func (s *Server) handlePipelineDaemonStatus(w http.ResponseWriter, r *http.Reque
 }
 
 // handlePipelineDaemonStart starts the daemon when down. Already-running is
-// an idempotent success (the button may race an external start). After the
-// script reports success the socket must actually answer — a script that
-// exits 0 without a listening daemon is a 502, not an OK.
+// an idempotent success (the button may race an external start). The start
+// goes through startFactoryAIDaemon: the console-managed binary first, the
+// legacy checkout lifecycle script second; the socket must answer before
+// this reports OK (fail visible otherwise).
 func (s *Server) handlePipelineDaemonStart(w http.ResponseWriter, r *http.Request) {
 	if !s.factoryAIEnabled() {
 		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
 		return
 	}
+	s.pipeSetup.mu.Lock()
+	s.pipeSetup.userStopped = false
+	s.pipeSetup.mu.Unlock()
 	if s.factoryAIDaemonRunning() {
 		writeJSON(w, http.StatusOK, map[string]any{"started": false, "running": true, "already": true})
 		return
 	}
-	script := s.factoryAIStartScript()
-	if factoryAIScriptMissing(w, script) {
-		return
-	}
-	out, err := factoryAIRunLifecycle(script, "start")
-	if err != nil {
-		log.Printf("server: pipeline daemon start failed: %v: %s", err, out)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": lifecycleFailure("start", err, out), "output": out})
-		return
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if s.factoryAIDaemonRunning() {
-			log.Printf("server: pipeline daemon started via %s", script)
-			writeJSON(w, http.StatusOK, map[string]any{"started": true, "running": true})
+	if err := s.startFactoryAIDaemon(); err != nil {
+		if errors.Is(err, errEngineMissing) {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{
+				"error": fmt.Sprintf("factory-ai engine not installed: run the Pipeline setup, or point factory_ai.start_script at a checkout lifecycle script (looked for %s)", s.factoryAIStartScript()),
+			})
 			return
 		}
-		time.Sleep(300 * time.Millisecond)
+		log.Printf("server: pipeline daemon start failed: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
 	}
-	log.Printf("server: pipeline daemon start script exited 0 but socket never answered: %s", out)
-	writeJSON(w, http.StatusBadGateway, map[string]string{
-		"error":  "start script exited 0 but the daemon socket never answered",
-		"output": out,
-	})
+	log.Printf("server: pipeline daemon started")
+	writeJSON(w, http.StatusOK, map[string]any{"started": true, "running": true})
 }
 
-// handlePipelineDaemonStop stops the daemon when running. Already-stopped is
-// an idempotent success; a script that exits 0 while the socket still
-// answers is a 502 (fail visible, same rule as start).
+// handlePipelineDaemonStop stops the daemon when running and tells the
+// supervisor to leave it down until the user starts it again.
 func (s *Server) handlePipelineDaemonStop(w http.ResponseWriter, r *http.Request) {
 	if !s.factoryAIEnabled() {
 		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
 		return
 	}
+	s.pipeSetup.mu.Lock()
+	s.pipeSetup.userStopped = true
+	s.pipeSetup.mu.Unlock()
 	if !s.factoryAIDaemonRunning() {
 		writeJSON(w, http.StatusOK, map[string]any{"stopped": false, "running": false, "already": true})
 		return
 	}
-	script := s.factoryAIStartScript()
-	if factoryAIScriptMissing(w, script) {
+	if err := s.stopFactoryAIDaemon(); err != nil {
+		log.Printf("server: pipeline daemon stop failed: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
-	out, err := factoryAIRunLifecycle(script, "stop")
-	if err != nil {
-		log.Printf("server: pipeline daemon stop failed: %v: %s", err, out)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": lifecycleFailure("stop", err, out), "output": out})
-		return
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if !s.factoryAIDaemonRunning() {
-			log.Printf("server: pipeline daemon stopped via %s", script)
-			writeJSON(w, http.StatusOK, map[string]any{"stopped": true, "running": false})
-			return
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-	log.Printf("server: pipeline daemon stop script exited 0 but socket still answers: %s", out)
-	writeJSON(w, http.StatusBadGateway, map[string]string{
-		"error":  "stop script exited 0 but the daemon socket still answers",
-		"output": out,
-	})
+	log.Printf("server: pipeline daemon stopped")
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": true, "running": false})
 }

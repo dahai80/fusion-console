@@ -85,6 +85,7 @@ func main() {
 		log.Fatalf("console: cannot listen on %s: %v (another fusion-console running? change server.port in %s)", addr, err, filepath.Join(dir, "config.json"))
 	}
 	srv := server.New(cfg, dir, st)
+	srv.StartPipelineSupervisor()
 	if *openBrowser {
 		url, err := armAutoLogin(srv, cfg)
 		if err != nil {

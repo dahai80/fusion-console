@@ -181,7 +181,7 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 `5d93915` 及之后）：`run.list` 已是状态聚合的必选 RPC，旧守护进程会让
 state 路由直接失败（502），而不是降级。
 
-**配置。** 按需开启：在 `config.json` 里加 `factory_ai` 段；没有该段时集成保持关闭。
+**开通。** Pipeline 邀请制开放：打开邀请链接（`/?pipeline_invite=<邀请码>`）或在锁定页粘贴邀请码，console 离线校验 Ed25519 签名后存为 `factory_ai.invite`。发邀请：`go run ./cmd/pipeline-invite -name <持有人> -days <天数>`（签名种子取自 `FUSION_PIPELINE_INVITE_KEY`）。解锁后三步向导自动安装固定版本的 factory-ai 引擎（发布包校验 sha256，失败回退 pip）、启动控制面和 agent-studio（模型取第一个启用的本机网关）、注册角色团队，并可编辑角色（执行器、模型族、隐私、档位、预算、并发、超时、权限、工具、上下文）；后台守护定时自愈。无需手改 `config.json`，下面的配置段仅供手动部署参考。
 
 ```json
 "factory_ai": { "enabled": true, "socket_path": "~/.fusion/factory-ai/factory-ai.sock" }
@@ -212,7 +212,7 @@ socket 路径按以下顺序解析：环境变量 `FUSION_FACTORY_AI_SOCKET` →
 | `FUSION_CONSOLE_HARNESS_PYTHON` | 能 `import fusion_harness` 的 Python 解释器 |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
 | `FUSION_FACTORY_AI_SOCKET` | factory-ai 守护进程 UDS socket（默认 `~/.fusion/factory-ai/factory-ai.sock`） |
-| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai 配置树根目录（默认 `~/fusion/business`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
+| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai 配置树根目录（默认 `<factory-ai 数据目录>/config`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
 | `FUSION_BUSINESS_DIR` | factory-ai 数据目录（默认 `~/.fusion/business`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 

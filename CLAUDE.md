@@ -118,9 +118,33 @@ NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
 harness `rpcError` string codes), and `pipelinehandlers.go` adapts RPC
 results into the PipelineConfig shape for `web/src/pipeline/`.
 
-- Opt-in via a `factory_ai` section in `config.json`
-  (`{"enabled": true, "socket_path": "..."}`); absent section = disabled.
-  Socket resolution: `FUSION_FACTORY_AI_SOCKET` env → `socket_path` →
+- Invite-only: every `/api/pipeline/*` route except `/api/pipeline/access`
+  is wrapped in `s.requirePipeline` (403 `{code:"pipeline_locked"}`) until an
+  Ed25519-signed invite (`fpi1.<payload>.<sig>`, verified offline against
+  `pipelineInvitePubKeys` in `pipelineaccess.go`) is redeemed via
+  `POST /api/pipeline/access` (or opening `/?pipeline_invite=<code>`); it is
+  stored as `factory_ai.invite`. Mint invites with
+  `go run ./cmd/pipeline-invite -name <holder> -days <n>` (signing seed in
+  `FUSION_PIPELINE_INVITE_KEY`, never committed; `-days 0` = no expiry).
+- One-click setup (`pipelinesetup.go`, `GET/POST /api/pipeline/setup`):
+  engine (pinned factory-ai release download + sha256 check into
+  `<console-dir>/engines/factory-ai/<ver>`, pip fallback into the managed venv
+  `<console-dir>/engines/pyenv`) → daemon spawn → agent-studio install/spawn
+  (model env from the first enabled loopback provider; refuses in plain
+  language when none) → `team.sync`. pip/Go downloads inherit the macOS system
+  proxy (scutil) and fall back to the tuna PyPI mirror. A supervisor
+  (`StartPipelineSupervisor`, 90s) self-heals daemon/studio unless the user
+  stopped the daemon. `factory_ai.enabled` is set by setup — no manual
+  config.json edit.
+- Team / intake: `GET/POST /api/pipeline/team` (proxies `team.get` /
+  `team.update` plus local executors and stage names), `POST
+  /api/pipeline/intake` (lead.create → project.create → first-stage
+  transition → run.dispatch, deduped by text hash).
+- Gate approve with `auto_run: true` dispatches the next stage. Unpatterned
+  approval legs (G0 screen-accept) bind to the stage's review artifact under
+  `<config-root>/<code>/docs`; S5 approve fills in the outbound draft +
+  acceptance rows G5b needs before archiving.
+- Socket resolution: `FUSION_FACTORY_AI_SOCKET` env → `socket_path` →
   default `~/.fusion/factory-ai/factory-ai.sock`.
 - Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
   `GET /api/pipeline/state`, `POST /api/pipeline/lead`,

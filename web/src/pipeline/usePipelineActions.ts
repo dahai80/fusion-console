@@ -19,23 +19,23 @@ export function usePipelineActions(refresh: () => void) {
     // async — the notice reports the queued run, completion shows up on refresh).
     const dispatchRun = (task: PipelineTask) => {
         setConfirmReq({
-            title: "确认派工",
-            body: `${task.id} 在 ${task.stageId} 阶段启动一次 agent 运行？`,
-            confirmLabel: "派工",
+            title: "让 AI 开始这一阶段？",
+            body: `「${task.title}」会派给这一阶段的角色，按 token 计费。`,
+            confirmLabel: "开始",
             onConfirm: () => dispatchRunConfirmed(task),
         });
     };
 
     const dispatchRunConfirmed = (task: PipelineTask) => {
         setBusy(`run:${task.id}`);
-        setNotice(`${task.id} 派工中…`);
+        setNotice(null);
         api.pipelineRun(task.id, task.stageId)
             .then((res) => {
-                setNotice(`${task.id} 已派工 · run ${res.run_id}（${res.status}）— 完成状态随刷新更新`);
+                setNotice(`「${task.title}」已派给 AI（${res.status === "running" ? "进行中" : res.status}）`);
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`${task.id} 派工失败：${failMsg(err)}`);
+                setNotice(`「${task.title}」派工失败：${failMsg(err)}`);
             })
             .finally(() => setBusy(null));
     };
@@ -44,14 +44,14 @@ export function usePipelineActions(refresh: () => void) {
     // draft, nothing is sent) and customer acceptance (outbound.accept).
     const outboundDraft = (task: PipelineTask) => {
         setBusy(`out:${task.id}`);
-        setNotice(`${task.id} 出库草稿生成中…`);
+        setNotice(null);
         api.pipelineOutbound(task.project_id ?? task.id, "delivery-package.md")
             .then((res) => {
-                setNotice(`${task.id} 出库草稿已生成：${res.draft_path}（未发送 · sha256 ${res.package_hash.slice(0, 12)}…）`);
+                setNotice(`「${task.title}」交付邮件草稿已生成，还没发出`);
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`${task.id} 出库草稿失败：${failMsg(err)}`);
+                setNotice(`「${task.title}」生成草稿失败：${failMsg(err)}`);
             })
             .finally(() => setBusy(null));
     };
@@ -61,9 +61,9 @@ export function usePipelineActions(refresh: () => void) {
     // (nothing sent, no receipt): the notice must say so instead of failing.
     const transmitDelivery = (task: PipelineTask) => {
         setConfirmReq({
-            title: "确认外发",
-            body: `${task.id} 的交付包将经 sidecar 真实发送？`,
-            confirmLabel: "外发",
+            title: "发给客户？",
+            body: `「${task.title}」的交付邮件会真实发出；没配好 SMTP 时只保存草稿。`,
+            confirmLabel: "发送",
             danger: true,
             onConfirm: () => transmitDeliveryConfirmed(task),
         });
@@ -71,25 +71,25 @@ export function usePipelineActions(refresh: () => void) {
 
     const transmitDeliveryConfirmed = (task: PipelineTask) => {
         setBusy(`tx:${task.id}`);
-        setNotice(`${task.id} 外发中…`);
+        setNotice(null);
         api.pipelineTransmit(task.project_id ?? task.id)
             .then((res) => {
                 setNotice(res.sent
-                    ? `${task.id} 已外发 · delivery ${res.delivery_id}${res.message_id ? ` · ${res.message_id}` : ""}`
-                    : `${task.id} 外发通道不可用，保持草稿模式（未发送 · delivery ${res.delivery_id}）`);
+                    ? `「${task.title}」已发给客户`
+                    : `「${task.title}」还没配好外发邮箱，只保存了草稿`);
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`${task.id} 外发失败：${failMsg(err)}`);
+                setNotice(`「${task.title}」发送失败：${failMsg(err)}`);
             })
             .finally(() => setBusy(null));
     };
 
     const acceptDelivery = (task: PipelineTask) => {
         setConfirmReq({
-            title: "确认验收",
-            body: `记录 ${task.id} 的客户收货确认？该操作不可撤销。`,
-            confirmLabel: "验收",
+            title: "客户已确认收货？",
+            body: `记录「${task.title}」客户已确认，项目随后归档，不能撤销。`,
+            confirmLabel: "确认",
             danger: true,
             onConfirm: () => acceptDeliveryConfirmed(task),
         });
@@ -99,28 +99,28 @@ export function usePipelineActions(refresh: () => void) {
     // open stage run (overlay only; the next dispatch stays operator-triggered).
     const resumeTask = (task: PipelineTask) => {
         setBusy(`res:${task.id}`);
-        setNotice(`${task.id} 恢复中…`);
+        setNotice(null);
         api.pipelineProjectResume(task.project_id ?? task.id)
             .then((res) => {
-                setNotice(`${task.id} 已恢复 · ${res.stage} 回到 ${res.state} — 派工需手动触发`);
+                setNotice(`「${task.title}」已恢复，可以重新让 AI 开始`);
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`${task.id} 恢复失败：${failMsg(err)}`);
+                setNotice(`「${task.title}」恢复失败：${failMsg(err)}`);
             })
             .finally(() => setBusy(null));
     };
 
     const acceptDeliveryConfirmed = (task: PipelineTask) => {
         setBusy(`acc:${task.id}`);
-        setNotice(`${task.id} 验收确认中…`);
+        setNotice(null);
         api.pipelineAccept(task.project_id ?? task.id)
             .then((res) => {
-                setNotice(`${task.id} 验收已记录 · ${res.delivery_id ?? "delivery"}${res.accepted_at ? ` · ${res.accepted_at}` : ""}`);
+                setNotice(`「${task.title}」客户确认已记录`);
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`${task.id} 验收失败：${failMsg(err)}`);
+                setNotice(`「${task.title}」记录确认失败：${failMsg(err)}`);
             })
             .finally(() => setBusy(null));
     };
