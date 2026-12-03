@@ -24,13 +24,15 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, streamPOST, ApiError, type AgentInfo, type ChatTurn, type Conversation, type DispatchRun, type Provider, type WorkerSettings, type WorkerStatus } from "../api";
 import { applyAgentEvent, applyChatEvent, approvalAfter, createPacer, emptyTurn, followDelay, FOLLOW_MAX_FAILURES, isNetworkError, newTurnId, replayTurn, type TurnKind, type TurnView } from "../chatTurn";
-import { mergeEntries, supersedeWith } from "../chatTimeline";
+import { mergeEntries, sameRows, settleLocal, supersedeWith } from "../chatTimeline";
 import { useStudio, StudioStatusCard } from "../StudioBootstrap";
 import { notifyFeedbackError, notifyFeedbackSuggestion } from "../feedbackBus";
 import { Button, ConfirmDialog, Input, PromptDialog, Select, Textarea, type ConfirmRequest, type PromptRequest } from "../components/ui";
 import RunDrawer from "../components/RunDrawer";
 import DispatchPanel from "../components/DispatchPanel";
 import { beginBrainTurn, brainEvent, endBrainTurn, type BrainActivity } from "../components/brainActivity";
+import TurnProgress, { Elapsed, turnState } from "../components/TurnProgress";
+import TurnRail, { type RailTurn } from "../components/TurnRail";
 import { DispatchReopen, useDispatchRail } from "../components/DispatchStatus";
 
 // Plain file paths cited by workers (~/fusion/…/report.pptx, /Users/…) become
@@ -91,7 +93,23 @@ export default function WorkPage(props: ChatPageProps) {
   );
 }
 
-type ChatEntry = { role: string; content: string; meta?: string };
+// local: a row this browser added that the server has not confirmed yet
+// (see chatTimeline.supersedeWith) — "failed" rows offer a retry.
+type ChatEntry = { role: string; content: string; meta?: string; local?: "sending" | "failed" };
+
+// The open conversation survives a remount (switching to Pipeline and back)
+// and a reload (phones reload backgrounded tabs): without it the page came
+// back blank while the message sat in the first conversation of the list,
+// and the next send split the chat into a second conversation.
+const ACTIVE_KEY = "fc.chat.active";
+const readActive = () => { try { return sessionStorage.getItem(ACTIVE_KEY); } catch { return null; } };
+const rememberActive = (id: number | null) => {
+  try {
+    if (id === null) sessionStorage.removeItem(ACTIVE_KEY);
+    else sessionStorage.setItem(ACTIVE_KEY, String(id));
+  } catch { /* storage disabled — the session just is not restored */ }
+};
+const BUSY_HINT = "上一条回复还在生成，结束后再发";
 
 const RESUME_RECONNECTING = "连接断了，正在重连… 这一轮在后台继续，不用重发";
 const RESUME_FOLLOWING = "已重新连上，回复还在后台生成";
@@ -128,8 +146,26 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   // Shown while a turn is followed after its stream broke (phone locked,
   // network switched): the server keeps running it, the bubble keeps filling.
   const [resumeNote, setResumeNote] = useState("");
+  // Short-lived gray hint under the timeline (e.g. Enter pressed mid-reply).
+  const [hint, setHint] = useState("");
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flashHint = (text: string) => {
+    setHint(text);
+    clearTimeout(hintTimer.current);
+    hintTimer.current = setTimeout(() => setHint(""), 2600);
+  };
   const activeRef = useRef(active);
   activeRef.current = active;
+  // Conversation to reopen after a remount / reload, until the list serves it.
+  const restoreId = useRef<string | null>(readActive());
+  // Row that just received its first message: plays the arrival highlight.
+  const [arrivedId, setArrivedId] = useState<number | null>(null);
+  useEffect(() => { if (active) rememberActive(active.ID); }, [active?.ID]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (arrivedId === null) return;
+    const t = setTimeout(() => setArrivedId(null), 1500);
+    return () => clearTimeout(t);
+  }, [arrivedId]);
   const followTok = useRef(0);
   const followingConv = useRef<number | null>(null);
   const [unread, setUnread] = useState<Record<string, number>>({});
@@ -192,7 +228,16 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           setDispatchStale(false);
         }).catch(() => { if (!stopped) setDispatchStale(true); }),
         api.workersStatus().then(data => { if (!stopped) setBusyWorkers((data.workers ?? []).filter(w => w.busy)); }),
-        api.conversations().then(data => { if (!stopped) setConvs(data.conversations ?? []); }),
+        api.conversations().then(data => {
+          if (stopped) return;
+          const list = data.conversations ?? [];
+          setConvs(list);
+          // A remembered conversation that was deleted meanwhile: start fresh.
+          if (restoreId.current && !list.some((c) => String(c.ID) === restoreId.current)) {
+            restoreId.current = null;
+            rememberActive(null);
+          }
+        }),
       ]);
       if (!stopped) timer = setTimeout(poll, 4000);
     };
@@ -210,10 +255,23 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!intent || intent.nonce === consumedIntent.current) return;
     consumedIntent.current = intent.nonce;
+    restoreId.current = null;
     if (intent.kind === "new") { onIntentDone(); void newChat(); return; }
     const c = convs.find((x) => String(x.ID) === intent.id);
     if (c) { onIntentDone(); void openConv(c); }
   }, [intent, convs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reopen the remembered conversation as soon as the list carries it (at
+  // once after a page switch — Shell keeps the list — or after the first
+  // poll on a reload). A conversation opened or a message sent in the
+  // meantime wins.
+  useEffect(() => {
+    const id = restoreId.current;
+    if (!id) return;
+    if (active) { restoreId.current = null; return; }
+    const c = convs.find((x) => String(x.ID) === id);
+    if (c) { restoreId.current = null; void openConv(c); }
+  }, [convs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Completed runs post a receipt into their originating conversation.
   useEffect(() => {
@@ -231,7 +289,8 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           // bubble) untouched.
           setEntries((cur) => {
             if (fresh.length === cur.length && latest?.meta === cur.at(-1)?.meta) return cur;
-            return supersedeWith(cur, fresh);
+            const next = supersedeWith(cur, fresh);
+            return sameRows(next, cur) ? cur : next;
           });
         }
       } catch { /* transient — next tick retries */ }
@@ -253,7 +312,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   const deleteConv = async (c: Conversation) => {
     try {
       await api.deleteConversation(c.ID);
-      if (active?.ID === c.ID) { setActive(null); setEntries([]); }
+      if (active?.ID === c.ID) { setActive(null); setEntries([]); rememberActive(null); }
       await refreshConvs();
     } catch (ex) {
       setErr((ex as Error).message);
@@ -322,8 +381,11 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           const r = await api.messages(f.conv).catch(() => null);
           if (r && mine()) {
             const fresh = (r.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
-            setEntries((cur) => supersedeWith(cur, fresh));
-            if (f.sent !== null && fresh.filter((m) => m.role === "user").at(-1)?.content !== f.sent) {
+            const lost = f.sent !== null && fresh.filter((m) => m.role === "user").at(-1)?.content !== f.sent;
+            // A message that never arrived goes back into the composer
+            // instead of staying on screen as a pending row.
+            setEntries((cur) => lost ? supersedeWith(cur.filter((m) => !m.local), fresh) : supersedeWith(cur, fresh));
+            if (lost) {
               if (f.restore) setInput((cur) => cur || f.restore!);
               setErr("消息没发出去，已放回输入框，网络恢复后再发");
             }
@@ -338,7 +400,10 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           const act = turn.events.reduce<BrainActivity>((a, ev) => brainEvent(a, ev), beginBrainTurn(f.conv, turn.request));
           setBrainActivity(turn.running ? act : endBrainTurn(act));
         }
-        if (!turn.running) return mine();
+        if (!turn.running) {
+          if (mine()) setEntries((e) => e.map((m) => (m.local ? { ...m, local: undefined } : m)));
+          return mine();
+        }
         setResumeNote(RESUME_FOLLOWING);
         await sleep(2000);
       }
@@ -363,10 +428,14 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   };
 
   const openConv = async (c: Conversation) => {
+    restoreId.current = null;
     setActive(c);
+    activeRef.current = c;
     setErr("");
     setConvDrawer(false);
     const r = await api.messages(c.ID);
+    // A quicker click on another conversation already took over the view.
+    if (activeRef.current?.ID !== c.ID) return;
     setEntries((r.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta })));
     setTeamTyped([]);
     if (unread[c.ID] > 0) {
@@ -661,12 +730,17 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
   };
   const studioReady = studio?.daemon_running || studio?.installed;
 
-  const newChat = async () => {
-    const r = await api.createConversation("chat " + new Date().toLocaleString(), "chat");
-    await refreshConvs();
+  // New chat is a draft: no server conversation until the first message,
+  // so the list never fills with empty "chat <date>" rows; send() creates
+  // the conversation and selects it.
+  const newChat = () => {
+    restoreId.current = null;
+    rememberActive(null);
     setActive(null);
     setEntries([]);
-    await api.messages(r.id).catch(() => {});
+    setErr("");
+    setConvDrawer(false);
+    if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => composerRef.current?.focus());
   };
 
   const pickFiles = () => fileInputRef.current?.click();
@@ -718,9 +792,36 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     rec.start();
   };
 
-  const send = async () => {
-    const text = input.trim();
-    if (!text || busy) return;
+  // settleSent ends the local life of the rows send() added. A clean turn
+  // just drops the markers (the streamed bubble stays as it is); a turn that
+  // reported an error asks the server what it kept, and a message it never
+  // stored stays on screen as "not delivered" with a retry.
+  const settleSent = async (conv: number, check: boolean) => {
+    if (activeRef.current?.ID !== conv) return;
+    if (!check) {
+      setEntries((e) => e.map((m) => (m.local ? { ...m, local: undefined } : m)));
+      return;
+    }
+    const r = await api.messages(conv).catch(() => null);
+    if (!r || activeRef.current?.ID !== conv) return;
+    const fresh = (r.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
+    setEntries((cur) => settleLocal(cur, fresh));
+  };
+
+  const retrySend = (index: number) => {
+    const row = entries[index];
+    if (!row || busy) { if (busy) flashHint(BUSY_HINT); return; }
+    // Drop the failed question and its error bubble, then send it again.
+    setEntries((e) => e.filter((m, i) => !(m.local === "failed" && i >= index)));
+    void send(row.content);
+  };
+
+  // send posts the composer text, or `retry` — a message that was not
+  // delivered, re-sent from its bubble (the composer is left alone then).
+  const send = async (retry?: string) => {
+    const text = (retry ?? input).trim();
+    if (!text) return;
+    if (busy) { flashHint(BUSY_HINT); return; }
     if (matchMedia("(pointer: coarse)").matches && document.activeElement instanceof HTMLTextAreaElement) {
       document.activeElement.blur();
     }
@@ -736,7 +837,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     // metadata), so a single call can never push a whole large document into
     // the context and the chat bubble stays small.
     let full = text;
-    if (attachments.length > 0) {
+    if (retry === undefined && attachments.length > 0) {
       const parts = attachments.map((a) =>
         `\n\n[attachment: ${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB) — GET /api/attachments/read?stored=${a.stored}&offset=0&max_bytes=65536; follow next_offset until eof, do not read the whole file at once]`);
       full = text + parts.join("");
@@ -762,18 +863,28 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     }
     setBusy(true);
     setErr("");
-    setInput("");
-    setAttachments([]);
+    if (retry === undefined) {
+      setInput("");
+      setAttachments([]);
+    }
     let brainConversation: number | undefined;
     let ownBusy = true;
+    let sawError = false;
     const turnId = newTurnId();
     try {
       let conv = active;
       if (!conv) {
+        // Show the message at once, before the conversation round trip.
+        setEntries([{ role: "user", content: full, local: "sending" }, { role: "assistant", content: "", local: "sending" }]);
         const r = await api.createConversation(text.slice(0, 40), "chat");
         conv = { ID: r.id, Title: text.slice(0, 40), Kind: "chat", User: "", AgentName: "", Workdir: "", CreatedAt: "" };
+        restoreId.current = null;
         setActive(conv);
+        activeRef.current = conv;
+        setArrivedId(conv.ID);
         await refreshConvs();
+      } else {
+        setEntries((e) => [...e, { role: "user", content: full, local: "sending" }, { role: "assistant", content: "", local: "sending" }]);
       }
       const idx = conv.ID;
       // The user may switch conversations while this turn streams (switching
@@ -781,7 +892,6 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       // conversation is still the one on screen, or conv A's stream paints
       // into conv B's timeline until the turn ends.
       const onConv = () => activeRef.current?.ID === idx;
-      if (onConv()) setEntries((e) => [...e, { role: "user", content: full }, { role: "assistant", content: "" }]);
       if (conv.Kind !== "team") {
         brainConversation = idx;
         setBrainActivity(beginBrainTurn(idx, text));
@@ -800,19 +910,30 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         if (ev.type === "budget") setBudget({ spent: (ev.spent as number) ?? 0, limit: (ev.limit as number) ?? 0 });
         // Feedback trigger paths: stream errors offer to draft an issue; the
         // suggest_feedback tool fetches the stashed brain draft for the card.
-        if (ev.type === "error") notifyFeedbackError(String(ev.text ?? ""));
+        if (ev.type === "error") { sawError = true; notifyFeedbackError(String(ev.text ?? "")); }
         if (ev.type === "tool" && ev.tool === "suggest_feedback") {
           api.feedbackDraftLatest(idx).then((d) => notifyFeedbackSuggestion(d)).catch(() => {});
         }
       });
       reveal.flushNow();
+      await settleSent(idx, sawError);
     } catch (ex) {
       if (isNetworkError(ex) && brainConversation !== undefined) {
         // The stream broke, not the turn: the server keeps running it.
         ownBusy = await followTurn({ conv: brainConversation, kind: "chat", turnId, sent: full, restore: text });
       } else {
         const message = isNetworkError(ex) ? NETWORK_DOWN : (ex as Error).message;
-        if (isNetworkError(ex)) setInput((cur) => cur || text);
+        if (isNetworkError(ex)) {
+          // Never reached the server: the text goes back into the composer.
+          setInput((cur) => cur || text);
+          setEntries((e) => e.filter((m) => !m.local));
+        } else if (brainConversation !== undefined) {
+          await settleSent(brainConversation, true);
+        } else {
+          // The conversation could not even be created: keep the question.
+          setEntries((e) => e.filter((m) => !(m.local && m.role === "assistant" && !m.content))
+            .map((m) => (m.local ? { ...m, local: "failed" as const } : m)));
+        }
         setErr(message);
         notifyFeedbackError(message);
         setBrainActivity(prev => prev && prev.conversation === brainConversation ? brainEvent(prev, { type: "error", text: message }) : prev);
@@ -967,6 +1088,49 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     return m ? detectedAgents.find((a) => a.name === m[1]) : null;
   })();
 
+  // Progress line: on the reply bubble of the turn the brain is (or was
+  // last) working on in this conversation.
+  const brainHere = brainActivity && active && active.Kind !== "team" && brainActivity.conversation === active.ID ? brainActivity : null;
+  const progressUser = brainHere
+    ? entries.reduce((at, m, i) => (m.role === "user" && m.content.startsWith(brainHere.request) ? i : at), -1)
+    : -1;
+  const progressAt = progressUser < 0 ? -1 : entries.findIndex((m, i) => i > progressUser && m.role === "assistant");
+  const railTurns: RailTurn[] = [];
+  entries.forEach((m, i) => {
+    if (m.role !== "user") return;
+    let reply = "";
+    for (let j = i + 1; j < entries.length && entries[j].role !== "user"; j++) {
+      if (entries[j].role === "assistant" && entries[j].content) { reply = entries[j].content; break; }
+    }
+    const state = m.local === "failed" ? "fail" : i === progressUser && brainHere && !brainHere.finished ? turnState(brainHere) : "done";
+    railTurns.push({ entry: i, question: m.content, reply, state });
+  });
+  // Conversation list: what a conversation is doing right now — the live
+  // brain turn (this browser streams it) or background runs it dispatched.
+  const convLive = (id: number): { state: "run" | "wait"; text: string; since: number } | null => {
+    if (brainActivity && !brainActivity.finished && brainActivity.conversation === id) {
+      const step = brainActivity.steps.at(-1);
+      return {
+        state: turnState(brainActivity) === "wait" ? "wait" : "run",
+        text: step ? (step.detail ? `${step.label} · ${step.detail}` : step.label) : brainActivity.phase,
+        since: brainActivity.startedAt,
+      };
+    }
+    const bg = (runs ?? []).filter((r) => r.conversation_id === id && (r.status === "running" || r.status === "queued"));
+    if (!bg.length) return null;
+    const r = bg[0];
+    return {
+      state: "run",
+      text: `@${r.worker} ${r.status === "queued" ? "queued" : "running"}${bg.length > 1 ? ` +${bg.length - 1}` : ""}`,
+      since: r.status === "running" ? Date.now() - r.elapsed_s * 1000 : 0,
+    };
+  };
+  // Phones keep the list in a drawer: the menu button carries a dot when
+  // another conversation is working, finished something unseen, or waits.
+  const others = convs.filter((c) => c.ID !== active?.ID);
+  const elsewhere = others.some((c) => convLive(c.ID)?.state === "wait") ? "wait"
+    : others.some((c) => unread[c.ID] > 0 || convLive(c.ID)) ? "news" : null;
+
   return (
     <div className="chat-layout flex h-full">
       {convDrawer && (
@@ -1027,21 +1191,34 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           {sideTab === "team" && studioReady && teamsLive.length === 0 && (
             <p className="px-3 py-2 text-xs text-zinc-400">No live teams yet — create one from chat (orchestrate on) or with New team.</p>
           )}
-          {sideTab === "chat" && convs.map((c) => (
+          {sideTab === "chat" && convs.map((c) => {
+            const live = convLive(c.ID);
+            return (
             <div
               key={c.ID}
               className={`group flex w-full items-center gap-1 rounded-xl pr-1 text-sm ${
                 active?.ID === c.ID
                   ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
                   : "hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60"
-              }`}
+              } ${arrivedId === c.ID ? "conv-sent" : ""}`}
             >
               <button
                 onClick={() => openConv(c)}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
+                className={`flex min-w-0 flex-1 gap-2 rounded-xl px-3 py-2 text-left ${live ? "items-start" : "items-center"}`}
               >
-                {c.Kind === "agent" ? <Bot size={14} className="shrink-0" /> : <MessageSquare size={14} className="shrink-0" />}
-                <span className="truncate">{c.Title || `#${c.ID}`}</span>
+                {c.Kind === "agent" ? <Bot size={14} className={`shrink-0 ${live ? "mt-0.5" : ""}`} /> : <MessageSquare size={14} className={`shrink-0 ${live ? "mt-0.5" : ""}`} />}
+                {live ? (
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{c.Title || `#${c.ID}`}</span>
+                    <span className="conv-live" data-state={live.state} title={live.text}>
+                      <span className="conv-bars" aria-hidden="true"><i /><i /><i /></span>
+                      <span className="min-w-0 flex-1 truncate">{live.text}</span>
+                      {live.since > 0 && <Elapsed since={live.since} />}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="truncate">{c.Title || `#${c.ID}`}</span>
+                )}
                 {unread[c.ID] > 0 && (
                   <span className="ml-auto flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-indigo-500 px-1.5 text-[10px] font-semibold text-white" title={`${unread[c.ID]} finished background run(s) not seen yet`}>
                     {unread[c.ID]}
@@ -1063,7 +1240,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 <Trash2 size={13} />
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
       </aside>
       <ConfirmDialog request={confirmReq} onCancel={() => setConfirmReq(null)} />
@@ -1074,9 +1252,13 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           <button
             onClick={() => setConvDrawer(true)}
             title="Conversations"
-            className="lg:hidden flex items-center rounded-xl border border-zinc-200/80 px-2.5 py-1.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
+            className="relative lg:hidden flex items-center rounded-xl border border-zinc-200/80 px-2.5 py-1.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
           >
             <Menu size={16} />
+            {elsewhere && (
+              <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-white dark:ring-zinc-950 ${elsewhere === "wait" ? "bg-amber-500" : "bg-indigo-500"}`}
+                aria-label="Another conversation has news" />
+            )}
           </button>
           <div className="chat-tool-settings">
             <button
@@ -1243,6 +1425,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         )}
 
 
+        <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={messageListRef} className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
           {entries.length === 0 && (
             <div className="flex h-full items-center justify-center text-sm text-zinc-400">
@@ -1250,17 +1433,19 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
             </div>
           )}
           {entries.map((m, i) => (
-            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div key={i} data-turn={m.role === "user" ? i : undefined}
+              className={`flex ${m.role === "user" ? "flex-col items-end" : "justify-start"}`}>
               <div
                 className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
                   m.role === "user"
-                    ? "bg-indigo-600 text-white"
+                    ? `bg-indigo-600 text-white ${m.local === "failed" ? "opacity-70" : ""}`
                     : "bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800"
-                }`}
+                } ${progressAt === i ? "min-w-[min(18rem,85%)]" : ""}`}
               >
+                {progressAt === i && brainActivity && <TurnProgress key={brainActivity.startedAt} activity={brainActivity} />}
                 {m.role === "user" ? (
                   <p className="whitespace-pre-wrap">{m.content}</p>
-                ) : (
+                ) : progressAt === i && !m.content ? null : (
                   <div className="md">
                     <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>{linkifyArtifactPaths(m.content || "…")}</ReactMarkdown>
                   </div>
@@ -1301,9 +1486,15 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                   } catch { return null; }
                 })()}
               </div>
+              {m.role === "user" && m.local === "failed" && (
+                <button type="button" onClick={() => retrySend(i)}
+                  className="mt-1 rounded-md px-1 text-xs text-red-500 hover:underline">
+                  未送达 · 重试
+                </button>
+              )}
             </div>
           ))}
-          {busy && (
+          {busy && progressAt < 0 && (
             <div className="flex items-center gap-2 px-4 py-2 text-xs text-zinc-400">
               <Loader2 size={14} className="animate-spin text-indigo-500" /> working…
             </div>
@@ -1314,6 +1505,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               {workingWorkers.length} agent{workingWorkers.length > 1 ? "s" : ""} working in background: {workingWorkers.join(", ")}
             </div>
           )}
+        </div>
+        <TurnRail turns={railTurns} listRef={messageListRef} />
         </div>
 
         {approval && (
@@ -1333,6 +1526,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           </p>
         )}
         {err && <p className="px-4 pb-1 text-sm text-red-500">{err}</p>}
+        {hint && !err && <p role="status" className="px-4 pb-1 text-sm text-zinc-400">{hint}</p>}
 
         <div className="relative border-t border-zinc-200/80 dark:border-zinc-800 p-3">
           {mentionOptions.length > 0 && (
@@ -1387,7 +1581,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               }
             />
             <div className="flex flex-col gap-2">
-              <Button onClick={send} disabled={busy || !input.trim()}
+              <Button onClick={() => send()} disabled={busy || !input.trim()}
                 title={mentionedAgent ? `Run with ${mentionedAgent.name}` : "Send as chat"}>
                 {mentionedAgent ? <Bot size={16} /> : <Send size={16} />}
               </Button>

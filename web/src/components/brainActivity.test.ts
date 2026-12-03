@@ -27,3 +27,24 @@ test("shows public activity, retains a transport failure, and resets for a new t
   assert.equal(failed.detail, "Provider unavailable");
   assert.equal(beginBrainTurn(9, "New task").lastHandoff, "");
 });
+
+test("steps form a timeline: one row per action, closed when the turn ends", () => {
+  let s = beginBrainTurn(3, "List open issues");
+  assert.deepEqual(s.steps.map((x) => [x.label, x.state]), [["Processing request", "run"]]);
+  s = brainEvent(s, { type: "tool", tool: "list_agents", status: "running", detail: "list_agents" });
+  s = brainEvent(s, { type: "tool", tool: "list_agents", status: "done" });
+  s = brainEvent(s, { type: "tool", tool: "read_artifact", status: "running", detail: "issues.md" });
+  s = brainEvent(s, { type: "tool", tool: "read_artifact", status: "progress", detail: "page 2" });
+  s = brainEvent(s, { type: "delta", text: "Here" });
+  s = brainEvent(s, { type: "delta", text: " they are" });
+  assert.deepEqual(s.steps.map((x) => x.label), ["Processing request", "Checking available workers", "Reading an artifact", "Writing reply"]);
+  assert.equal(s.steps[2].detail, "page 2");
+  assert.equal(s.steps.at(-1)?.state, "run");
+  const done = endBrainTurn(s);
+  assert.ok(done.steps.every((x) => x.state === "done"));
+  assert.ok(done.endedAt >= done.startedAt);
+  const failed = endBrainTurn(brainEvent(s, { type: "error", text: "boom" }));
+  assert.equal(failed.steps.at(-1)?.state, "fail");
+  const waiting = brainEvent(beginBrainTurn(4, "clean"), { type: "approval", detail: "rm old trees" });
+  assert.equal(waiting.steps.at(-1)?.state, "wait");
+});
