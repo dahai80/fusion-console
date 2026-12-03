@@ -120,12 +120,19 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
 
 - Invite-only: every `/api/pipeline/*` route except `/api/pipeline/access`
   is wrapped in `s.requirePipeline` (403 `{code:"pipeline_locked"}`) until an
-  Ed25519-signed invite (`fpi1.<payload>.<sig>`, verified offline against
-  `pipelineInvitePubKeys` in `pipelineaccess.go`) is redeemed via
-  `POST /api/pipeline/access` (or opening `/?pipeline_invite=<code>`); it is
-  stored as `factory_ai.invite`. Mint invites with
-  `go run ./cmd/pipeline-invite -name <holder> -days <n>` (signing seed in
+  Ed25519-signed invite (format and tiers in `internal/pipelineinvite`,
+  verified offline against `pipelineInvitePubKeys` / `pipelineMemberPubKeys`
+  in `pipelineaccess.go`) is redeemed via `POST /api/pipeline/access` (or
+  opening `/?pipeline_invite=<code>`); it is stored as `factory_ai.invite`.
+  Two tiers: an admin code (root-signed, carries the member-signing seed)
+  also unlocks the Settings 邀请 tab (`GET/POST /api/pipeline/invites`,
+  `DELETE /api/pipeline/invites/{id}`, `s.requirePipelineAdmin`), which mints
+  member codes recorded in `factory_ai.issued`; a member code unlocks
+  Pipeline only and does not replace a stored admin code unless the redeem
+  body sets `force`. Legacy `fpi1.` codes count as member codes. Mint with
+  `go run ./cmd/pipeline-invite -role admin|member -days <n>` (root seed in
   `FUSION_PIPELINE_INVITE_KEY`, never committed; `-days 0` = no expiry).
+  v2 codes avoid substrings dashboards redact (`eyJ…`, `sk-…`, `gh?_…`).
 - One-click setup (`pipelinesetup.go`, `GET/POST /api/pipeline/setup`):
   engine (pinned factory-ai release download + sha256 check into
   `<console-dir>/engines/factory-ai/<ver>`, pip fallback into the managed venv

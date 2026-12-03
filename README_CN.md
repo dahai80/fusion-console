@@ -192,7 +192,7 @@ brew install dahai80/fusion-mlx/factory-ai
 已是状态聚合的必选 RPC，旧守护进程会让
 state 路由直接失败（502），而不是降级。
 
-**开通。** Pipeline 邀请制开放：打开邀请链接（`/?pipeline_invite=<邀请码>`）或在锁定页粘贴邀请码，console 离线校验 Ed25519 签名后存为 `factory_ai.invite`。发邀请：`go run ./cmd/pipeline-invite -name <持有人> -days <天数>`（签名种子取自 `FUSION_PIPELINE_INVITE_KEY`）。解锁后三步向导自动安装固定版本的 factory-ai 引擎（发布包校验 sha256，失败回退 pip）、启动控制面和 agent-studio（模型取第一个启用的本机网关）、注册角色团队，并可编辑角色（执行器、模型族、隐私、档位、预算、并发、超时、权限、工具、上下文）；后台守护定时自愈。无需手改 `config.json`，下面的配置段仅供手动部署参考。
+**开通。** Pipeline 邀请制开放：打开邀请链接（`/?pipeline_invite=<邀请码>`）或在锁定页粘贴邀请码，console 离线校验 Ed25519 签名后存为 `factory_ai.invite`。发邀请：`go run ./cmd/pipeline-invite -role admin|member -days <天数>`（签名种子取自 `FUSION_PIPELINE_INVITE_KEY`）。超级邀请码（admin）开通后，设置里多一个「邀请」页，可生成、复制、删除普通邀请码；普通邀请码（member）只开通 Pipeline。解锁后三步向导自动安装固定版本的 factory-ai 引擎（发布包校验 sha256，失败回退 pip）、启动控制面和 agent-studio（模型取第一个启用的本机网关）、注册角色团队，并可编辑角色（执行器、模型族、隐私、档位、预算、并发、超时、权限、工具、上下文）；后台守护定时自愈。无需手改 `config.json`，下面的配置段仅供手动部署参考。
 
 ```json
 "factory_ai": { "enabled": true, "socket_path": "~/.fusion/factory-ai/factory-ai.sock" }

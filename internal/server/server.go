@@ -257,6 +257,9 @@ func (s *Server) routes() {
 	// auth-gated, registered before the SPA fallback.
 	m.HandleFunc("GET /api/pipeline/access", s.auth.Require(s.handlePipelineAccessGet))
 	m.HandleFunc("POST /api/pipeline/access", s.auth.Require(s.handlePipelineAccessRedeem))
+	m.HandleFunc("GET /api/pipeline/invites", s.auth.Require(s.requirePipelineAdmin(s.handlePipelineInvitesList)))
+	m.HandleFunc("POST /api/pipeline/invites", s.auth.Require(s.requirePipelineAdmin(s.handlePipelineInviteCreate)))
+	m.HandleFunc("DELETE /api/pipeline/invites/{id}", s.auth.Require(s.requirePipelineAdmin(s.handlePipelineInviteDelete)))
 	m.HandleFunc("GET /api/pipeline/setup", s.auth.Require(s.requirePipeline(s.handlePipelineSetupGet)))
 	m.HandleFunc("POST /api/pipeline/setup", s.auth.Require(s.requirePipeline(s.handlePipelineSetupStart)))
 	m.HandleFunc("GET /api/pipeline/team", s.auth.Require(s.requirePipeline(s.handlePipelineTeamGet)))

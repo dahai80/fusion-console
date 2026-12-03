@@ -1,14 +1,14 @@
 package server
 
-// Pipeline access: the Pipeline page is invite-only. An invite is an
-// Ed25519-signed token minted offline by the maintainer (cmd/pipeline-invite)
-// and verified here against the embedded public key — no network, no
-// account server, nothing to keep running. The redeemed token is stored in
-// config.json (factory_ai.invite) and re-verified on every check, so an
-// expired invite locks the page again without any extra state.
+// Pipeline access: the Pipeline page is invite-only. Invites are
+// Ed25519-signed codes verified offline against the embedded public keys
+// (internal/pipelineinvite) — no network, no account server. The redeemed
+// code is stored in config.json (factory_ai.invite) and re-verified on every
+// check, so an expired code locks the page again without extra state.
 //
-// Token format: "fpi1." + b64url(payload JSON) + "." + b64url(signature),
-// where the signature covers the "fpi1.<payload>" prefix.
+// Two tiers: an admin code (root-signed) unlocks Pipeline and lets this
+// console mint, list and remove member codes from the 邀请 tab; a member code
+// unlocks Pipeline only. v1 codes ("fpi1.…") stay valid as member codes.
 
 import (
 	"crypto/ed25519"
@@ -18,118 +18,93 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/pipelineinvite"
 )
 
-const pipelineInvitePrefix = "fpi1."
-
-// pipelineInvitePubKeys are the accepted invite-signing public keys
-// (base64 std). Rotating the signing key appends the new key here; dropping
-// an old key revokes every invite it signed. Tests swap this slice.
+// pipelineInvitePubKeys are the accepted root public keys (base64 std):
+// they sign admin codes (and v1 / member codes). Rotating appends here;
+// dropping a key revokes everything it signed. Tests swap this slice.
 var pipelineInvitePubKeys = []string{
 	"TQUJOBT/kacV6rzP6afEgMTW1K27NjRMAGDRsNEZHs4=",
 }
 
-type pipelineInvite struct {
-	Sub string `json:"sub"`           // who the invite was issued to
-	Iat int64  `json:"iat"`           // issued at (unix)
-	Exp int64  `json:"exp,omitempty"` // expiry (unix); 0 = no expiry
-	Jti string `json:"jti"`           // random id, for the maintainer's own records
+// pipelineMemberPubKeys are the accepted member-signing public keys. The
+// member key is derived from the root seed (pipelineinvite.DeriveMemberSeed)
+// and its seed rides inside admin codes, so admin consoles mint member codes
+// without the root key. Tests swap this slice.
+var pipelineMemberPubKeys = []string{
+	"Z2m1uiLU1Cp+rJNk6kWDnVu9JeKJpE0lbS5DT+3KJVk=",
 }
 
-// extractInviteToken accepts the bare token, an invite link carrying it in
-// the "invite" query/fragment parameter, or text with the token embedded.
-func extractInviteToken(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if i := strings.Index(raw, pipelineInvitePrefix); i >= 0 {
-		tok := raw[i:]
-		if j := strings.IndexAny(tok, " \t\r\n&#\"'"); j >= 0 {
-			tok = tok[:j]
+func decodePubKeys(in []string) []ed25519.PublicKey {
+	out := make([]ed25519.PublicKey, 0, len(in))
+	for _, k := range in {
+		if b, err := base64.StdEncoding.DecodeString(k); err == nil && len(b) == ed25519.PublicKeySize {
+			out = append(out, ed25519.PublicKey(b))
 		}
-		if u, err := url.QueryUnescape(tok); err == nil {
-			tok = u
-		}
-		return tok
 	}
-	return raw
+	return out
 }
+
+// extractInviteToken accepts the bare code, an invite link, or text with the
+// code inside.
+func extractInviteToken(raw string) string { return pipelineinvite.Extract(raw) }
 
 var (
 	errInviteMalformed = errors.New("邀请码格式不对，请复制完整的邀请链接或邀请码")
+	errInviteTruncated = errors.New("邀请码不完整（中间被省略了），请复制完整的邀请码")
 	errInviteSignature = errors.New("邀请码无效：签名校验没通过")
 	errInviteExpired   = errors.New("邀请码已过期，请联系发放人重新获取")
 )
 
-// verifyPipelineInvite checks the signature against every accepted key and
-// the expiry against now.
-func verifyPipelineInvite(token string, now time.Time) (pipelineInvite, error) {
-	var inv pipelineInvite
-	if !strings.HasPrefix(token, pipelineInvitePrefix) {
-		return inv, errInviteMalformed
+// verifyPipelineInvite checks signature, tier and expiry, mapping failures
+// to the Chinese messages the page shows.
+func verifyPipelineInvite(token string, now time.Time) (pipelineinvite.Claims, error) {
+	c, err := pipelineinvite.Verify(token, decodePubKeys(pipelineInvitePubKeys), decodePubKeys(pipelineMemberPubKeys), now)
+	switch {
+	case err == nil:
+		return c, nil
+	case errors.Is(err, pipelineinvite.ErrTruncated):
+		return c, errInviteTruncated
+	case errors.Is(err, pipelineinvite.ErrSignature):
+		return c, errInviteSignature
+	case errors.Is(err, pipelineinvite.ErrExpired):
+		return c, errInviteExpired
 	}
-	rest := strings.TrimPrefix(token, pipelineInvitePrefix)
-	dot := strings.IndexByte(rest, '.')
-	if dot <= 0 || dot == len(rest)-1 {
-		return inv, errInviteMalformed
-	}
-	payloadB64, sigB64 := rest[:dot], rest[dot+1:]
-	payload, err := base64.RawURLEncoding.DecodeString(payloadB64)
-	if err != nil {
-		return inv, errInviteMalformed
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(sigB64)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return inv, errInviteMalformed
-	}
-	signed := []byte(pipelineInvitePrefix + payloadB64)
-	ok := false
-	for _, k := range pipelineInvitePubKeys {
-		pub, err := base64.StdEncoding.DecodeString(k)
-		if err != nil || len(pub) != ed25519.PublicKeySize {
-			continue
-		}
-		if ed25519.Verify(ed25519.PublicKey(pub), signed, sig) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return inv, errInviteSignature
-	}
-	if err := json.Unmarshal(payload, &inv); err != nil || strings.TrimSpace(inv.Sub) == "" {
-		return inv, errInviteMalformed
-	}
-	if inv.Exp > 0 && now.Unix() > inv.Exp {
-		return inv, errInviteExpired
-	}
-	return inv, nil
+	return c, errInviteMalformed
 }
 
 type pipelineAccessOut struct {
 	Allowed bool   `json:"allowed"`
+	Role    string `json:"role,omitempty"` // "admin" | "member"
 	Holder  string `json:"holder,omitempty"`
 	Expires int64  `json:"expires,omitempty"`
 	Reason  string `json:"reason,omitempty"` // human-readable lock reason
 }
 
-func (s *Server) pipelineAccess() pipelineAccessOut {
+func (s *Server) pipelineClaims() (pipelineinvite.Claims, error) {
 	tok := ""
 	if s.cfg != nil {
+		s.pipeSetup.cfgMu.Lock()
 		tok = strings.TrimSpace(s.cfg.FactoryAI.Invite)
+		s.pipeSetup.cfgMu.Unlock()
 	}
 	if tok == "" {
-		return pipelineAccessOut{Reason: "Pipeline 目前邀请制开放"}
+		return pipelineinvite.Claims{}, errors.New("Pipeline 目前邀请制开放")
 	}
-	inv, err := verifyPipelineInvite(tok, time.Now())
+	return verifyPipelineInvite(tok, time.Now())
+}
+
+func (s *Server) pipelineAccess() pipelineAccessOut {
+	c, err := s.pipelineClaims()
 	if err != nil {
 		return pipelineAccessOut{Reason: err.Error()}
 	}
-	return pipelineAccessOut{Allowed: true, Holder: inv.Sub, Expires: inv.Exp}
+	return pipelineAccessOut{Allowed: true, Role: c.Role, Holder: c.Holder, Expires: c.Exp}
 }
 
 func (s *Server) pipelineAllowed() bool { return s.pipelineAccess().Allowed }
@@ -146,24 +121,50 @@ func (s *Server) requirePipeline(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requirePipelineAdmin guards invite management: only a console unlocked
+// with an admin code may list, mint or remove member codes.
+func (s *Server) requirePipelineAdmin(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := s.pipelineClaims()
+		if err != nil {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": "pipeline_locked"})
+			return
+		}
+		if c.Role != pipelineinvite.RoleAdmin {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "只有超级邀请码开通的 console 能管理邀请码", "code": "pipeline_admin_only"})
+			return
+		}
+		h(w, r)
+	}
+}
+
 func (s *Server) handlePipelineAccessGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.pipelineAccess())
 }
 
-// handlePipelineAccessRedeem verifies and stores an invite. Accepts the bare
-// token or a whole invite link.
+// handlePipelineAccessRedeem verifies and stores a code (bare, link, or text
+// containing it), replacing the stored one. A member code does not replace a
+// valid admin code unless "force" is set, so opening a member link on the
+// admin's own console (e.g. to test it) cannot silently drop admin rights.
 func (s *Server) handlePipelineAccessRedeem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Invite string `json:"invite"`
+		Force  bool   `json:"force"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
 	}
 	tok := extractInviteToken(req.Invite)
-	inv, err := verifyPipelineInvite(tok, time.Now())
+	c, err := verifyPipelineInvite(tok, time.Now())
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if cur, curErr := s.pipelineClaims(); curErr == nil && cur.Role == pipelineinvite.RoleAdmin && c.Role != pipelineinvite.RoleAdmin && !req.Force {
+		out := s.pipelineAccess()
+		out.Reason = "这台 console 已用超级邀请码开通，普通邀请码没有替换它"
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	s.pipeSetup.cfgMu.Lock()
@@ -174,6 +175,97 @@ func (s *Server) handlePipelineAccessRedeem(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("save config: %v", err)})
 		return
 	}
-	log.Printf("server: pipeline invite redeemed (holder=%s jti=%s)", inv.Sub, inv.Jti)
+	log.Printf("server: pipeline invite redeemed (role=%s id=%s)", c.Role, c.ID)
 	writeJSON(w, http.StatusOK, s.pipelineAccess())
+}
+
+type pipelineInvitesOut struct {
+	Self  string                `json:"self"` // this console's admin code
+	Items []config.IssuedInvite `json:"items"`
+}
+
+func (s *Server) handlePipelineInvitesList(w http.ResponseWriter, r *http.Request) {
+	s.pipeSetup.cfgMu.Lock()
+	out := pipelineInvitesOut{Self: strings.TrimSpace(s.cfg.FactoryAI.Invite), Items: append([]config.IssuedInvite{}, s.cfg.FactoryAI.Issued...)}
+	s.pipeSetup.cfgMu.Unlock()
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handlePipelineInviteCreate mints a member code with the member seed the
+// stored admin code carries, and records it for the 邀请 tab.
+func (s *Server) handlePipelineInviteCreate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Days int    `json:"days"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if n := []rune(name); len(n) > 40 {
+		name = string(n[:40])
+	}
+	if req.Days < 0 || req.Days > 3650 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "有效期要在 0～3650 天之间（0 = 长期）"})
+		return
+	}
+	c, err := s.pipelineClaims()
+	if err != nil || len(c.MemberSeed) != ed25519.SeedSize {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "只有超级邀请码开通的 console 能生成邀请码", "code": "pipeline_admin_only"})
+		return
+	}
+	now := time.Now()
+	var exp int64
+	if req.Days > 0 {
+		exp = now.Add(time.Duration(req.Days) * 24 * time.Hour).Unix()
+	}
+	code, err := pipelineinvite.Mint(ed25519.NewKeyFromSeed(c.MemberSeed), pipelineinvite.RoleMember, exp, nil)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	mc, _ := verifyPipelineInvite(code, now)
+	item := config.IssuedInvite{ID: mc.ID, Name: name, Code: code, Created: now.Unix(), Expires: exp}
+	s.pipeSetup.cfgMu.Lock()
+	s.cfg.FactoryAI.Issued = append([]config.IssuedInvite{item}, s.cfg.FactoryAI.Issued...)
+	err = s.cfg.Save(s.cfgDir)
+	s.pipeSetup.cfgMu.Unlock()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("save config: %v", err)})
+		return
+	}
+	log.Printf("server: pipeline member invite minted id=%s", item.ID)
+	writeJSON(w, http.StatusOK, item)
+}
+
+// handlePipelineInviteDelete drops a record from the issued list. Codes are
+// verified offline, so a code already handed out keeps working.
+func (s *Server) handlePipelineInviteDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.pipeSetup.cfgMu.Lock()
+	kept := s.cfg.FactoryAI.Issued[:0:0]
+	found := false
+	for _, it := range s.cfg.FactoryAI.Issued {
+		if it.ID == id {
+			found = true
+			continue
+		}
+		kept = append(kept, it)
+	}
+	var err error
+	if found {
+		s.cfg.FactoryAI.Issued = kept
+		err = s.cfg.Save(s.cfgDir)
+	}
+	s.pipeSetup.cfgMu.Unlock()
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "没有这条邀请码记录"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("save config: %v", err)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -23,7 +23,15 @@ import (
 	"time"
 
 	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/pipelineinvite"
 )
+
+type testV1Payload struct {
+	Sub string `json:"sub"`
+	Iat int64  `json:"iat"`
+	Exp int64  `json:"exp,omitempty"`
+	Jti string `json:"jti"`
+}
 
 // withTestInviteKey swaps the accepted public keys for a fresh test key and
 // returns a minting func.
@@ -40,17 +48,17 @@ func withTestInviteKey(t *testing.T) func(sub string, exp int64) string {
 }
 
 func mintTestInvite(priv ed25519.PrivateKey, sub string, exp int64) string {
-	payload, _ := json.Marshal(pipelineInvite{Sub: sub, Iat: time.Now().Unix(), Exp: exp, Jti: "t1"})
+	payload, _ := json.Marshal(testV1Payload{Sub: sub, Iat: time.Now().Unix(), Exp: exp, Jti: "t1"})
 	p64 := base64.RawURLEncoding.EncodeToString(payload)
-	sig := ed25519.Sign(priv, []byte(pipelineInvitePrefix+p64))
-	return pipelineInvitePrefix + p64 + "." + base64.RawURLEncoding.EncodeToString(sig)
+	sig := ed25519.Sign(priv, []byte(pipelineinvite.PrefixV1+p64))
+	return pipelineinvite.PrefixV1 + p64 + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 func TestVerifyPipelineInvite(t *testing.T) {
 	mint := withTestInviteKey(t)
 	now := time.Now()
 	good := mint("alice", now.Add(time.Hour).Unix())
-	if inv, err := verifyPipelineInvite(good, now); err != nil || inv.Sub != "alice" {
+	if inv, err := verifyPipelineInvite(good, now); err != nil || inv.Holder != "alice" {
 		t.Fatalf("good invite: %v %+v", err, inv)
 	}
 	if _, err := verifyPipelineInvite(mint("bob", 0), now); err != nil {
@@ -60,9 +68,9 @@ func TestVerifyPipelineInvite(t *testing.T) {
 		t.Fatalf("expired: got %v", err)
 	}
 	// Tampered payload (signature no longer matches).
-	parts := strings.Split(strings.TrimPrefix(good, pipelineInvitePrefix), ".")
-	forged, _ := json.Marshal(pipelineInvite{Sub: "mallory", Iat: now.Unix()})
-	tampered := pipelineInvitePrefix + base64.RawURLEncoding.EncodeToString(forged) + "." + parts[1]
+	parts := strings.Split(strings.TrimPrefix(good, pipelineinvite.PrefixV1), ".")
+	forged, _ := json.Marshal(testV1Payload{Sub: "mallory", Iat: now.Unix()})
+	tampered := pipelineinvite.PrefixV1 + base64.RawURLEncoding.EncodeToString(forged) + "." + parts[1]
 	if _, err := verifyPipelineInvite(tampered, now); err != errInviteSignature {
 		t.Fatalf("tampered: got %v", err)
 	}
@@ -121,7 +129,7 @@ func TestPipelineRoutesLockedWithoutInvite(t *testing.T) {
 		t.Fatalf("redeem: %d %s", rec.Code, rec.Body.String())
 	}
 	loaded, err := config.Load(s.cfgDir)
-	if err != nil || !strings.HasPrefix(loaded.FactoryAI.Invite, pipelineInvitePrefix) {
+	if err != nil || !strings.HasPrefix(loaded.FactoryAI.Invite, pipelineinvite.PrefixV1) {
 		t.Fatalf("invite not persisted: %v %q", err, loaded.FactoryAI.Invite)
 	}
 	rec = httptest.NewRecorder()
@@ -307,5 +315,151 @@ func TestStudioModelEnvPicksLoopbackGateway(t *testing.T) {
 	s.cfg.Provider = s.cfg.Provider[:1]
 	if _, err := s.studioModelEnv(); !errors.Is(err, errNoLocalGateway) {
 		t.Fatalf("cloud-only providers: want errNoLocalGateway, got %v", err)
+	}
+}
+
+// withTestTierKeys installs fresh root + derived member keys and returns the
+// root private key and member seed.
+func withTestTierKeys(t *testing.T) (ed25519.PrivateKey, []byte) {
+	t.Helper()
+	rootPub, root, _ := ed25519.GenerateKey(rand.Reader)
+	memberSeed := pipelineinvite.DeriveMemberSeed(root.Seed())
+	memberPub := ed25519.NewKeyFromSeed(memberSeed).Public().(ed25519.PublicKey)
+	oldR, oldM := pipelineInvitePubKeys, pipelineMemberPubKeys
+	pipelineInvitePubKeys = []string{base64.StdEncoding.EncodeToString(rootPub)}
+	pipelineMemberPubKeys = []string{base64.StdEncoding.EncodeToString(memberPub)}
+	t.Cleanup(func() { pipelineInvitePubKeys, pipelineMemberPubKeys = oldR, oldM })
+	return root, memberSeed
+}
+
+func TestInviteTiers(t *testing.T) {
+	root, memberSeed := withTestTierKeys(t)
+	now := time.Now()
+	admin, err := pipelineinvite.Mint(root, pipelineinvite.RoleAdmin, 0, memberSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := verifyPipelineInvite(admin, now)
+	if err != nil || c.Role != pipelineinvite.RoleAdmin || !bytes.Equal(c.MemberSeed, memberSeed) {
+		t.Fatalf("admin: %v %+v", err, c)
+	}
+	member, _ := pipelineinvite.Mint(ed25519.NewKeyFromSeed(memberSeed), pipelineinvite.RoleMember, now.Add(time.Hour).Unix(), nil)
+	if c, err := verifyPipelineInvite(member, now); err != nil || c.Role != pipelineinvite.RoleMember || c.MemberSeed != nil {
+		t.Fatalf("member: %v %+v", err, c)
+	}
+	// The member key cannot sign an admin code.
+	forged, _ := pipelineinvite.Mint(ed25519.NewKeyFromSeed(memberSeed), pipelineinvite.RoleAdmin, 0, memberSeed)
+	if _, err := verifyPipelineInvite(forged, now); err != errInviteSignature {
+		t.Fatalf("member-signed admin code: %v", err)
+	}
+	// Display safety: no dashboard-masked shapes, and the board's elided
+	// form is reported as truncated.
+	for _, code := range []string{admin, member} {
+		if strings.Contains(code, "eyJ") || strings.Contains(code, "sk-") {
+			t.Fatalf("mask-like code %s", code)
+		}
+		if _, err := verifyPipelineInvite(code[:12]+"…"+code[len(code)-20:], now); err != errInviteTruncated {
+			t.Fatalf("elided: %v", err)
+		}
+		wrapped := "邀请码：\n" + code[:40] + "\n" + code[40:] + "\n请查收"
+		if got := extractInviteToken(wrapped); got != code {
+			t.Fatalf("wrapped extract: %q", got)
+		}
+		if got := extractInviteToken("http://127.0.0.1:11480/?pipeline_invite=" + code); got != code {
+			t.Fatalf("link extract: %q", got)
+		}
+	}
+}
+
+func TestInviteAdminBoundary(t *testing.T) {
+	root, memberSeed := withTestTierKeys(t)
+	s := newPipelineTestServer(t, filepath.Join(t.TempDir(), "down.sock"))
+	s.cfgDir = t.TempDir()
+	m := http.NewServeMux()
+	m.HandleFunc("GET /api/pipeline/invites", s.requirePipelineAdmin(s.handlePipelineInvitesList))
+	m.HandleFunc("POST /api/pipeline/invites", s.requirePipelineAdmin(s.handlePipelineInviteCreate))
+	m.HandleFunc("DELETE /api/pipeline/invites/{id}", s.requirePipelineAdmin(s.handlePipelineInviteDelete))
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return rec
+	}
+	redeem := func(code string) {
+		body, _ := json.Marshal(map[string]string{"invite": code})
+		rec := httptest.NewRecorder()
+		s.handlePipelineAccessRedeem(rec, httptest.NewRequest("POST", "/api/pipeline/access", bytes.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("redeem: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Locked: no management.
+	if rec := do("GET", "/api/pipeline/invites", ""); rec.Code != 403 || !strings.Contains(rec.Body.String(), "pipeline_locked") {
+		t.Fatalf("locked list: %d %s", rec.Code, rec.Body.String())
+	}
+	// Member console: unlocked but no management, no minting.
+	member, _ := pipelineinvite.Mint(ed25519.NewKeyFromSeed(memberSeed), pipelineinvite.RoleMember, 0, nil)
+	redeem(member)
+	if acc := s.pipelineAccess(); !acc.Allowed || acc.Role != "member" {
+		t.Fatalf("member access: %+v", acc)
+	}
+	for _, rq := range [][3]string{{"GET", "/api/pipeline/invites", ""}, {"POST", "/api/pipeline/invites", `{"name":"x"}`}, {"DELETE", "/api/pipeline/invites/abc", ""}} {
+		if rec := do(rq[0], rq[1], rq[2]); rec.Code != 403 || !strings.Contains(rec.Body.String(), "pipeline_admin_only") {
+			t.Fatalf("member %s %s: %d %s", rq[0], rq[1], rec.Code, rec.Body.String())
+		}
+	}
+	// Legacy v1 code: member tier.
+	redeem(mintTestInvite(root, "老链接", 0))
+	if acc := s.pipelineAccess(); !acc.Allowed || acc.Role != "member" || acc.Holder != "老链接" {
+		t.Fatalf("v1 access: %+v", acc)
+	}
+	// Admin console: mint, list, delete.
+	admin, _ := pipelineinvite.Mint(root, pipelineinvite.RoleAdmin, 0, memberSeed)
+	redeem(admin)
+	if acc := s.pipelineAccess(); acc.Role != "admin" {
+		t.Fatalf("admin access: %+v", acc)
+	}
+	rec := do("POST", "/api/pipeline/invites", `{"name":"张三","days":30}`)
+	if rec.Code != 200 {
+		t.Fatalf("mint: %d %s", rec.Code, rec.Body.String())
+	}
+	var item config.IssuedInvite
+	_ = json.Unmarshal(rec.Body.Bytes(), &item)
+	if c, err := verifyPipelineInvite(item.Code, time.Now()); err != nil || c.Role != "member" || item.Name != "张三" || item.Expires == 0 {
+		t.Fatalf("minted code: %v %+v %+v", err, c, item)
+	}
+	if rec := do("POST", "/api/pipeline/invites", `{"days":-1}`); rec.Code != 400 {
+		t.Fatalf("bad days: %d", rec.Code)
+	}
+	rec = do("GET", "/api/pipeline/invites", "")
+	var list pipelineInvitesOut
+	_ = json.Unmarshal(rec.Body.Bytes(), &list)
+	if rec.Code != 200 || list.Self != admin || len(list.Items) != 1 || list.Items[0].ID != item.ID {
+		t.Fatalf("list: %d %+v", rec.Code, list)
+	}
+	loaded, _ := config.Load(s.cfgDir)
+	if len(loaded.FactoryAI.Issued) != 1 {
+		t.Fatalf("issued not persisted: %+v", loaded.FactoryAI.Issued)
+	}
+	if rec := do("DELETE", "/api/pipeline/invites/"+item.ID, ""); rec.Code != 200 || len(s.cfg.FactoryAI.Issued) != 0 {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do("DELETE", "/api/pipeline/invites/"+item.ID, ""); rec.Code != 404 {
+		t.Fatalf("delete again: %d", rec.Code)
+	}
+	// A member code does not replace the admin code by accident...
+	redeem(item.Code)
+	if acc := s.pipelineAccess(); acc.Role != "admin" || s.cfg.FactoryAI.Invite != admin {
+		t.Fatalf("member code downgraded admin console: %+v", acc)
+	}
+	// ...only when forced.
+	body, _ := json.Marshal(map[string]any{"invite": item.Code, "force": true})
+	rec = httptest.NewRecorder()
+	s.handlePipelineAccessRedeem(rec, httptest.NewRequest("POST", "/api/pipeline/access", bytes.NewReader(body)))
+	if rec.Code != 200 || s.pipelineAccess().Role != "member" {
+		t.Fatalf("forced redeem: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do("GET", "/api/pipeline/invites", ""); rec.Code != 403 {
+		t.Fatalf("downgraded console still manages: %d", rec.Code)
 	}
 }
