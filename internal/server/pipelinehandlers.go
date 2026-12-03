@@ -389,29 +389,22 @@ func stageHasAnyGate(bp *bpConfig, stage bpStage) bool {
 }
 
 // factoryAIConfigRoot resolves the pipeline.yaml / project tree root
-// (Ruling 5): FUSION_BUSINESS_CONFIG_ROOT, then ~/fusion/business.
+// (Ruling 5): FUSION_FACTORY_AI_CONFIG_ROOT / FUSION_BUSINESS_CONFIG_ROOT,
+// then <factory-ai data dir>/config (the daemon's own default).
 func factoryAIConfigRoot() string {
-	if p := strings.TrimSpace(os.Getenv("FUSION_BUSINESS_CONFIG_ROOT")); p != "" {
-		return p
+	for _, k := range []string{"FUSION_FACTORY_AI_CONFIG_ROOT", "FUSION_BUSINESS_CONFIG_ROOT"} {
+		if p := strings.TrimSpace(os.Getenv(k)); p != "" {
+			return p
+		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "~/fusion/business"
-	}
-	return filepath.Join(home, "fusion", "business")
+	// The daemon's default config root is <data dir>/config.
+	return filepath.Join(factoryAIHome(), "config")
 }
 
 // factoryAIDataDir resolves the lead tree root (Ruling 5):
 // FUSION_BUSINESS_DIR, then ~/.fusion/business.
 func factoryAIDataDir() string {
-	if p := strings.TrimSpace(os.Getenv("FUSION_BUSINESS_DIR")); p != "" {
-		return p
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "~/.fusion/business"
-	}
-	return filepath.Join(home, ".fusion", "business")
+	return factoryAIHome()
 }
 
 // resolveGateArtifact locates the artifact file backing a gate decision.
@@ -691,7 +684,7 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 	stages := make([]pipelineStageOut, 0, len(bp.Stages))
 	for _, st := range bp.Stages {
 		stages = append(stages, pipelineStageOut{
-			ID: st.ID, Name: st.ID, Role: st.Role,
+			ID: st.ID, Name: pipelineStageName(st.ID), Role: st.Role,
 			Docs: mergeDeclaredDocs(st), Gate: stageGate(bp, st),
 		})
 	}
@@ -737,9 +730,19 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 	}
 
 	tasks := make([]pipelineTaskOut, 0, len(projects))
+	leadTitle := map[string]string{}
+	for _, l := range leads {
+		if t := strings.TrimSpace(l.Title); t != "" {
+			leadTitle[l.ID] = t
+		}
+	}
 	for _, proj := range projects {
 		evs := eventsByProject[proj.ID]
-		task := pipelineTaskOut{ID: proj.Code, Title: proj.Code, Docs: map[string]string{}, ProjectID: proj.ID}
+		title := proj.Code
+		if t, ok := leadTitle[proj.LeadID]; ok {
+			title = t
+		}
+		task := pipelineTaskOut{ID: proj.Code, Title: title, Docs: map[string]string{}, ProjectID: proj.ID}
 		if d, ok := pendingDelivery[proj.ID]; ok {
 			task.DeliveryID = d.DeliveryID
 			task.DeliveryApproved = d.Approved

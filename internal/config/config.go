@@ -354,6 +354,12 @@ type FactoryAIConfig struct {
 	// console runs for the browser-side start/stop controls. Empty resolves
 	// to the default factory-ai checkout location.
 	StartScript string `json:"start_script"`
+	// Binary is the factory-ai daemon the console starts itself (set by the
+	// Pipeline one-click setup). Empty = resolve managed install / PATH.
+	Binary string `json:"binary,omitempty"`
+	// Invite is the redeemed Pipeline invite (signed token, verified on
+	// every check). Empty = Pipeline locked.
+	Invite string `json:"invite,omitempty"`
 }
 
 // DefaultFactoryAI returns the disabled default for configs without a
