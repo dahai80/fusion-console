@@ -9,7 +9,7 @@ import TeamEditor from "./TeamEditor";
 export function AccessGate({ access, onUnlocked }: { access: PipelineAccess; onUnlocked: (a: PipelineAccess) => void }) {
     const [code, setCode] = useState("");
     const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState(access.reason && access.reason !== "Pipeline 目前邀请制开放" ? access.reason : "");
+    const [err, setErr] = useState(access.reason && access.reason !== "Pipeline开发中" ? access.reason : "");
     const redeem = () => {
         if (!code.trim()) return;
         setBusy(true);
@@ -25,7 +25,7 @@ export function AccessGate({ access, onUnlocked }: { access: PipelineAccess; onU
                 <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">
                     <KeyRound size={20} />
                 </div>
-                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline 邀请制开放</h1>
+                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline开发中</h1>
                 <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); redeem(); }}>
                     <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus placeholder="粘贴邀请链接或邀请码"
                         className="min-w-0 flex-1 rounded-xl border border-zinc-200/80 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/50 dark:border-zinc-700/80 dark:bg-zinc-900" />
