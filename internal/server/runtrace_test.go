@@ -28,6 +28,9 @@ func TestRunTraceFailAndCap(t *testing.T) {
 	tr.add("Bash", "go test")
 	tr.fail()
 	steps, counts := tr.snapshot()
+	if steps[0].At == 0 || steps[1].At < steps[0].At {
+		t.Fatalf("steps need call times: %+v", steps)
+	}
 	if len(steps) != 2 || !steps[1].Fail || steps[0].Fail {
 		t.Fatalf("fail should mark the last call: %+v", steps)
 	}

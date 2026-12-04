@@ -3,14 +3,17 @@ package server
 import (
 	"strings"
 	"sync"
+	"time"
 )
 
 // runStep is one tool call of a background run, as the dispatch card draws
 // it: K is the kind (look | run | edit | web | agent | tool), S the one-line
-// summary, Fail set once the call reported an error.
+// summary, At the call time (unix ms) for the card's step timings, Fail set
+// once the call reported an error.
 type runStep struct {
 	K    string `json:"k"`
 	S    string `json:"s,omitempty"`
+	At   int64  `json:"at"`
 	Fail bool   `json:"fail,omitempty"`
 }
 
@@ -57,7 +60,7 @@ func (t *runTrace) add(name, detail string) {
 	}
 	k := toolKind(name)
 	t.counts[k]++
-	t.steps = append(t.steps, runStep{K: k, S: truncateRunes(strings.TrimSpace(detail), 160)})
+	t.steps = append(t.steps, runStep{K: k, S: truncateRunes(strings.TrimSpace(detail), 160), At: time.Now().UnixMilli()})
 	if len(t.steps) > runTraceKeep {
 		t.steps = append(t.steps[:0:0], t.steps[len(t.steps)-runTraceKeep:]...)
 	}

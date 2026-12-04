@@ -721,7 +721,14 @@ export type DispatchRun = {
   result: string;
   error?: string;
   read: boolean;
+  // Tool-call trace of a background run (in memory on the server): the
+  // newest steps plus per-kind counts covering every call ("fail" included).
+  steps?: RunStep[];
+  calls?: Record<string, number>;
 };
+
+// One tool call of a background run: k = look | run | edit | web | agent | tool.
+export type RunStep = { k: string; s?: string; at?: number; fail?: boolean };
 
 // Harness sidecar report (issue #78): funnel snapshot + failure attribution
 // for one conversation, fetched on demand from the run view.
