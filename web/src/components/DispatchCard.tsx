@@ -3,6 +3,8 @@ import { Bot, Brain, CheckCircle, CirclePause, Clock, ExternalLink, Loader2, Max
 import type { DispatchRun, HarnessReport } from "../api";
 import { api } from "../api";
 import type { BrainActivity } from "./brainActivity";
+import TurnProgress from "./TurnProgress";
+import { mixTitle, runActivity, runMix, totalCalls } from "./dispatchTrace";
 import "./dispatch-card.css";
 
 const states = {
@@ -44,6 +46,32 @@ function DispatchStages({ run }: { run: DispatchRun }) {
   </ol>;
 }
 
+// RunProgress is the chat's progress line on a dispatch card: current tool
+// step and elapsed time while the worker runs, the folded step count after,
+// and a thin bar under it showing the run's call mix (failed calls in red).
+export function RunProgress({ run, liveDetail, maxSteps = 3, defaultOpen }: {
+  run: DispatchRun; liveDetail?: string; maxSteps?: number; defaultOpen?: boolean;
+}) {
+  const mix = runMix(run);
+  const title = mixTitle(mix);
+  const labels = { run: "Running", wait: run.status === "queued" ? "Queued" : "Blocked", fail: "Error", done: "Done" };
+  const activity = runActivity(run, liveDetail);
+  const total = totalCalls(run);
+  // The head names what the worker is on right now (the step list carries
+  // the kinds); a finished run without a trace shows no step count at all.
+  const current = activity.steps.at(-1);
+  const summary = run.status === "running" ? [current?.label, current?.detail].filter(Boolean).join(" · ")
+    : run.status === "queued" || run.status === "blocked" ? current?.detail ?? ""
+    : total ? `${total} step${total === 1 ? "" : "s"}` : "";
+  return <div className="dispatch-progress">
+    <TurnProgress activity={activity} labels={labels} maxSteps={maxSteps} total={total} summary={summary}
+      defaultOpen={defaultOpen ?? (run.status === "running" ? undefined : false)} />
+    {mix.length > 0 && <div className="dispatch-mix" role="img" aria-label={title} title={title} data-live={run.status === "running"}>
+      {mix.map(m => <i key={m.kind} data-kind={m.kind} style={{ flexGrow: m.n }} />)}
+    </div>}
+  </div>;
+}
+
 export function BrainCard({ activity, runningCount }: { activity: BrainActivity | null; runningCount?: number }) {
   const live = !!activity && !activity.finished;
   // Background dispatches count as brain activity too: with no streaming
@@ -82,8 +110,9 @@ export function BrainCard({ activity, runningCount }: { activity: BrainActivity 
 export function DispatchCard({ run, liveDetail, actions, onExpand }: {
   run: DispatchRun; liveDetail?: string; actions: ReactNode; onExpand: () => void;
 }) {
-  const note = run.status === "error" ? run.error || run.detail :
-    run.status === "running" ? liveDetail || run.detail : run.status === "blocked" ? run.detail : "";
+  // Running and blocked details live in the progress line; only the error
+  // text stays as its own line.
+  const note = run.status === "error" ? run.error || run.detail : "";
   return <div className="dispatch-card" data-status={run.status}>
     <div className="dispatch-top">
       <span className="dispatch-id">#{run.id}</span>
@@ -98,7 +127,7 @@ export function DispatchCard({ run, liveDetail, actions, onExpand }: {
       aria-haspopup="dialog" aria-label={`Expand run #${run.id}: ${run.task}`} title="Maximize — full details">
       <span className="dispatch-title">{run.task}</span><Maximize2 size={12} aria-hidden="true" />
     </button>
-    <DispatchStages run={run} />
+    <RunProgress run={run} liveDetail={liveDetail} />
     {note && <p className="dispatch-note" title={note}>{note}</p>}
   </div>;
 }
@@ -170,6 +199,7 @@ export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
       </header>
       <div className="dispatch-content">
         <DispatchStages run={run} />
+        <RunProgress run={run} liveDetail={liveDetail} maxSteps={40} defaultOpen />
         <dl className="dispatch-facts">
           {started && <div><dt>Started</dt><dd>{started}</dd></div>}
           {ended && <div><dt>Finished</dt><dd>{ended}</dd></div>}

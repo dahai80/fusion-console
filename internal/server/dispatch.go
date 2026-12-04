@@ -41,6 +41,8 @@ type dispatchArgs struct {
 	// usage, when set, receives the run's final accounting so a background
 	// run can store it on its own dispatch_runs row.
 	usage *dispatchUsage
+	// trace, when set, records the run's tool calls for the dispatch card.
+	trace *runTrace
 }
 
 // dispatchUsage is the cost/token accounting of one finished dispatch.
@@ -77,6 +79,11 @@ type bgRun struct {
 	// RetryInFlight: another run for the same conversation+worker is queued or
 	// running — soften the failure receipt so it does not read as the outcome.
 	RetryInFlight bool `json:"-"`
+	// Tool-call trace (in memory only): the last steps plus per-kind counts,
+	// filled from trace when the registry is listed.
+	trace *runTrace
+	Steps []runStep      `json:"steps,omitempty"`
+	Calls map[string]int `json:"calls,omitempty"`
 }
 
 // dispatchToken returns the local loopback secret used by the MCP sidecar
@@ -307,6 +314,9 @@ func (r *dispatchRegistry) list(convID int64) []bgRun {
 		if run.Status == "running" {
 			run.ElapsedS = int(time.Since(run.StartedAt).Seconds())
 		}
+		if run.trace != nil {
+			run.Steps, run.Calls = run.trace.snapshot()
+		}
 		out = append(out, run)
 	}
 	return out
@@ -431,6 +441,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		ConversationID: convID,
 		User:           user,
 		Status:         "queued",
+		trace:          &runTrace{},
 	}
 	if err := s.persistRun(run); err != nil {
 		return "", err
@@ -469,6 +480,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		// the receipt and the weekly report show what the run used.
 		used := &dispatchUsage{}
 		args.usage = used
+		args.trace = run.trace
 		final, err := s.finishDispatch(ctx, convID, user, "run_agent", args, wk, cli, settings, budget, nil)
 
 		s.bg.mu.Lock()
@@ -754,7 +766,10 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 			switch ev.Type {
 			case agent.EventText:
 				full += capStream(ev.Text)
+			case agent.EventToolFail:
+				args.trace.fail()
 			case agent.EventTool:
+				args.trace.add(ev.ToolName, ev.ToolDetail)
 				s.runs.progress(args.Agent, ev.ToolDetail)
 				if send != nil {
 					send(map[string]any{"type": "tool", "tool": callName, "status": "progress",

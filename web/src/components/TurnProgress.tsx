@@ -38,28 +38,34 @@ const MAX_STEPS = 5;
 
 // TurnProgress is the status line on top of the reply bubble: live it shows
 // the step the brain is on and a short step timeline; once the turn ends it
-// folds into one summary line that expands back into the timeline.
-export default function TurnProgress({ activity }: { activity: BrainActivity }) {
+// folds into one summary line that expands back into the timeline. Dispatch
+// cards reuse it with their own state names, a shorter timeline and the
+// run's full call count (the server keeps only the newest steps).
+export default function TurnProgress({ activity, labels, maxSteps = MAX_STEPS, total, defaultOpen, summary: summaryText }: {
+  activity: BrainActivity; labels?: Partial<Record<TurnState, string>>; maxSteps?: number; total?: number; defaultOpen?: boolean; summary?: string;
+}) {
   const state = turnState(activity);
   const live = state === "run" || state === "wait";
   const [open, setOpen] = useState<boolean | null>(null);
-  const expanded = open ?? live;
-  const current = activity.steps.at(-1);
   const steps = activity.steps;
-  const shown = expanded ? steps.slice(-MAX_STEPS) : [];
-  const hidden = steps.length - shown.length;
-  const summary = live
+  // Nothing to unfold (e.g. a run without a trace): the line stays a plain status.
+  const expanded = steps.length > 0 && (open ?? defaultOpen ?? live);
+  const current = steps.at(-1);
+  const count = Math.max(total ?? 0, steps.length);
+  const shown = expanded ? steps.slice(-maxSteps) : [];
+  const hidden = count - shown.length;
+  const summary = summaryText ?? (live
     ? current?.label ?? ""
-    : `${steps.length} step${steps.length === 1 ? "" : "s"}`;
+    : `${count} step${count === 1 ? "" : "s"}`);
   return (
     <div className="turn-progress" data-state={state}>
       <button type="button" className="turn-progress-head" onClick={() => setOpen(!expanded)} aria-expanded={expanded}
         title={expanded ? "Hide steps" : "Show steps"}>
         <span className="turn-dot" aria-hidden="true" />
-        <strong>{stateLabel[state]}</strong>
+        <strong>{labels?.[state] ?? stateLabel[state]}</strong>
         <span className="turn-progress-summary">{summary}</span>
         <span className="turn-progress-time"><Elapsed since={activity.startedAt} until={activity.endedAt || undefined} /></span>
-        {expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+        {steps.length > 0 && (expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />)}
       </button>
       {expanded && (
         <ol className="turn-steps">
@@ -73,7 +79,7 @@ export default function TurnProgress({ activity }: { activity: BrainActivity }) 
                 <span className="turn-step-label">{s.label}</span>
                 {s.detail && <span className="turn-step-detail" title={s.detail}>{s.detail}</span>}
                 <span className="turn-step-time">
-                  {s.state === "run" || s.state === "wait" ? <Elapsed since={s.at} /> : end ? fmtSecs((end - s.at) / 1000) : ""}
+                  {s.state === "run" || s.state === "wait" ? <Elapsed since={s.at} until={activity.endedAt || undefined} /> : end ? fmtSecs((end - s.at) / 1000) : ""}
                 </span>
               </li>
             );

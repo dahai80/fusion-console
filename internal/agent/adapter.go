@@ -15,13 +15,16 @@ import (
 type EventType string
 
 const (
-	EventText   EventType = "text"   // assistant text block
-	EventTool   EventType = "tool"   // tool call name + one-line summary
-	EventResult EventType = "result" // final result text
-	EventUsage  EventType = "usage"  // cost/token accounting
-	EventError  EventType = "error"
-	EventNotice EventType = "notice" // non-fatal visibility signal (drift/version hints)
-	EventDone   EventType = "done"
+	EventText EventType = "text" // assistant text block
+	EventTool EventType = "tool" // tool call name + one-line summary
+	// EventToolFail marks the most recent tool call as failed (claude
+	// tool_result is_error, codex non-zero exit). It carries no text.
+	EventToolFail EventType = "tool_fail"
+	EventResult   EventType = "result" // final result text
+	EventUsage    EventType = "usage"  // cost/token accounting
+	EventError    EventType = "error"
+	EventNotice   EventType = "notice" // non-fatal visibility signal (drift/version hints)
+	EventDone     EventType = "done"
 )
 
 // Protocol family identifiers shared with internal/config. Adapters are

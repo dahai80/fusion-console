@@ -242,3 +242,21 @@ aside.dispatch-rail[hidden] { display: none; }
 .dark .dispatch-report-agent { color: var(--color-indigo-300); }
 .dark .dispatch-report-mode { border-color: var(--color-zinc-700); color: var(--color-zinc-300); }
 .dark .dispatch-report-decisive,.dark .dispatch-report-handoff { color: var(--color-zinc-400); }
+/* Progress line on dispatch cards: the chat's turn-progress, toned by the
+   run status, plus the call-mix bar (one segment per tool kind). */
+.dispatch-progress .turn-progress { margin: .4rem 0 0; padding-bottom: 0; border-bottom: 0; font-size: .72rem; }
+.dispatch-progress .turn-progress[data-state] { --tp-tone: var(--dispatch-tone); }
+.dispatch-progress .turn-steps { margin-top: .25rem; }
+.dispatch-mix { display: flex; gap: 2px; height: 3px; margin-top: .45rem; }
+.dispatch-mix i { min-width: 3px; border-radius: 2px; background: var(--color-zinc-300); transition: flex-grow .4s cubic-bezier(.2,.8,.2,1); }
+.dark .dispatch-mix i { background: var(--color-zinc-600); }
+.dispatch-mix i[data-kind=look] { background: var(--color-sky-400); }
+.dispatch-mix i[data-kind=run] { background: var(--color-indigo-500); }
+.dispatch-mix i[data-kind=edit] { background: var(--color-emerald-500); }
+.dispatch-mix i[data-kind=web] { background: var(--color-violet-400); }
+.dispatch-mix i[data-kind=agent] { background: var(--color-amber-400); }
+.dispatch-mix i[data-kind=fail] { background: var(--color-red-500); }
+.dispatch-dialog .dispatch-progress { margin: -.25rem 0 1rem; }
+@media(prefers-reduced-motion:no-preference){
+  .dispatch-mix[data-live=true] i:not([data-kind=fail]):nth-last-child(1 of :not([data-kind=fail])) { animation: turn-pulse 1.6s ease-in-out infinite; }
+}

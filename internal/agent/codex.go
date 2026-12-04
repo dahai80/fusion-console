@@ -67,7 +67,11 @@ func parseCodexJSON(raw map[string]any, st *parseState) []Event {
 			if agg, _ := item["aggregated_output"].(string); agg != "" {
 				detail = detail + " :: " + truncateString(agg, 200)
 			}
-			return []Event{{Type: EventTool, ToolName: "shell", ToolDetail: detail}}
+			events := []Event{{Type: EventTool, ToolName: "shell", ToolDetail: detail}}
+			if item["exit_code"] != nil && num(item["exit_code"]) != 0 {
+				events = append(events, Event{Type: EventToolFail})
+			}
+			return events
 		case "file_change", "patch_apply":
 			return []Event{{Type: EventTool, ToolName: strOr(itemType, "file_change"), ToolDetail: truncateString(str(item["changes"]), 200)}}
 		case "mcp_tool_call":
