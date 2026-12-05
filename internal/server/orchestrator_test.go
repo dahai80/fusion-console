@@ -191,6 +191,9 @@ func TestProviderEnv(t *testing.T) {
 	if env == nil || env["ANTHROPIC_BASE_URL"] != "https://anth.example" || env["ANTHROPIC_AUTH_TOKEN"] != "sk-test-anthropic" || env["ANTHROPIC_MODEL"] != "claude-sonnet-5-5" {
 		t.Fatalf("anthropic env wrong: %v", env)
 	}
+	if env["FUSION_AUTH_TOKEN"] != "" || env["FUSION_CLIENT_KEY"] != "" {
+		t.Fatalf("plain claude must not receive FUSION_* credentials: %v", env)
+	}
 	if model != "" {
 		t.Fatalf("anthropic path must not force --model, got %q", model)
 	}
@@ -205,6 +208,21 @@ func TestProviderEnv(t *testing.T) {
 	}
 	if env, model, _ := s.providerEnv("fusion-code", s.workerConfig("fusion-code")); env != nil || model != "" {
 		t.Fatalf("no provider configured must be empty: %v %q", env, model)
+	}
+
+	// fusion-code reads the FUSION_* family, never ANTHROPIC_* — both must
+	// ride along so the run authenticates (run #106: "Missing API key").
+	for i := range s.cfg.Orchestrator.Workers {
+		if s.cfg.Orchestrator.Workers[i].Agent == "fusion-code" {
+			s.cfg.Orchestrator.Workers[i].ProviderID = "p-anth"
+		}
+	}
+	env, _, _ = s.providerEnv("fusion-code", s.workerConfig("fusion-code"))
+	if env == nil || env["ANTHROPIC_BASE_URL"] != "https://anth.example" || env["ANTHROPIC_AUTH_TOKEN"] != "sk-test-anthropic" {
+		t.Fatalf("fusion-code anthropic env wrong: %v", env)
+	}
+	if env["FUSION_BASE_URL"] != "https://anth.example" || env["FUSION_AUTH_TOKEN"] != "sk-test-anthropic" || env["FUSION_CLIENT_KEY"] != "sk-test-anthropic" {
+		t.Fatalf("fusion-code FUSION_* env wrong: %v", env)
 	}
 
 	// Agent-settings override beats the wizard worker config: an OpenAI-only
@@ -232,6 +250,9 @@ func TestProviderEnv(t *testing.T) {
 	env, model, _ = s.providerEnv("fusion-code", s.workerConfig("fusion-code"))
 	if env == nil || env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:11432" || env["FUSION_BASE_URL"] != "http://127.0.0.1:11432" || env["ANTHROPIC_AUTH_TOKEN"] != "sk-test-gw" || env["ANTHROPIC_MODEL"] != "glm-5" {
 		t.Fatalf("gateway anthropic env wrong: %v", env)
+	}
+	if env["FUSION_AUTH_TOKEN"] != "sk-test-gw" || env["FUSION_CLIENT_KEY"] != "sk-test-gw" {
+		t.Fatalf("gateway path must inject FUSION_* credentials for fusion-code: %v", env)
 	}
 	if model != "glm-5" {
 		t.Fatalf("gateway anthropic path must force --model for fusion-code (settings.json model outranks env), got %q", model)
