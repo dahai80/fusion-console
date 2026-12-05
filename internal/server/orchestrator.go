@@ -1030,6 +1030,14 @@ func (s *Server) providerEnv(cli string, wk *config.WorkerConfig) (map[string]st
 		if model != "" {
 			env["ANTHROPIC_MODEL"] = model
 		}
+		// fusion-code ignores ANTHROPIC_* entirely (its seam client resolves
+		// x-api-key from FUSION_CLIENT_KEY and Bearer from FUSION_AUTH_TOKEN),
+		// so the ANTHROPIC_* family alone authenticates nothing on it — the
+		// request reaches the endpoint with no credential and fails with
+		// "Missing API key" (run #106: code-research worker, 2026-12-05).
+		if cmdBase == "fusion-code" {
+			fusionCodeEnv(env, prov.BaseURL, key)
+		}
 		log.Printf("orchestrator: worker %s forced to provider %s (anthropic_compat) model=%q via env", cli, pid, model)
 		return env, "", ""
 	case "gateway":
@@ -1049,6 +1057,11 @@ func (s *Server) providerEnv(cli string, wk *config.WorkerConfig) (map[string]st
 			env["ANTHROPIC_AUTH_TOKEN"] = key
 			if model != "" {
 				env["ANTHROPIC_MODEL"] = model
+			}
+			// fusion-code reads the FUSION_* credential family, never
+			// ANTHROPIC_* (see fusionCodeEnv).
+			if cmdBase == "fusion-code" {
+				fusionCodeEnv(env, "", key)
 			}
 			log.Printf("orchestrator: worker %s forced to provider %s (gateway, anthropic protocol) model=%q via env", cli, pid, model)
 			// fusion-code's settings.json `model` field outranks
@@ -1077,6 +1090,20 @@ func (s *Server) providerEnv(cli string, wk *config.WorkerConfig) (map[string]st
 		}
 	}
 	return env, model, ""
+}
+
+// fusionCodeEnv adds the credential family the fusion-code CLI actually
+// reads. Its seam client resolves the x-api-key from FUSION_CLIENT_KEY and
+// the Bearer token from FUSION_AUTH_TOKEN, and dials FUSION_BASE_URL for the
+// endpoint — the ANTHROPIC_* family is silently ignored (verified against
+// 0.8.5 and 0.8.83 sources: zero references). Callers already set
+// FUSION_BASE_URL on the gateway path, so an empty base leaves it untouched.
+func fusionCodeEnv(env map[string]string, base, key string) {
+	if base != "" {
+		env["FUSION_BASE_URL"] = base
+	}
+	env["FUSION_AUTH_TOKEN"] = key
+	env["FUSION_CLIENT_KEY"] = key
 }
 
 // normalizeRepo extracts the short name used by older planner calls.
