@@ -115,6 +115,13 @@ const RESUME_RECONNECTING = "连接断了，正在重连… 这一轮在后台�
 const RESUME_FOLLOWING = "已重新连上，回复还在后台生成";
 const NETWORK_DOWN = "连不上 console，请检查网络后重试";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+// Fetch aborted by the screen-off resume watchdog (AbortError is a
+// DOMException, not a TypeError, so isNetworkError does not see it).
+const isAbort = (ex: unknown) => ex instanceof DOMException && ex.name === "AbortError";
+// A hidden page this long comes back with a dead SSE socket: Android freezes
+// the tab and silently drops the connection, and the pending fetch may then
+// hang forever without an error to recover from.
+const SCREEN_OFF_MIN_MS = 5000;
 
 function ChatPage({ convs, setConvs, refreshConvs, intent, onIntentDone }: ChatPageProps) {
   // Sidebar history tabs: chats vs teams. The Teams tab bootstraps the
@@ -168,6 +175,10 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   }, [arrivedId]);
   const followTok = useRef(0);
   const followingConv = useRef<number | null>(null);
+  // Live stream abort handle for the screen-off resume watchdog (null unless
+  // a chat / agent stream is in flight in this page).
+  const streamCtl = useRef<AbortController | null>(null);
+  const hiddenAt = useRef(0);
   const [unread, setUnread] = useState<Record<string, number>>({});
   // H5 (mobile) drawers: the conversation rail and the dispatch rail are
   // hidden below md/lg — on phones they open as overlay drawers instead.
@@ -426,6 +437,51 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     setEntries((e) => [...e, { role: "assistant", content: "" }]);
     if (await followTurn({ conv: c.ID, kind: turn.kind, turnId: turn.id, sent: null, restore: null })) setBusy(false);
   };
+
+  // Screen-off resume: when the phone comes back after the page was frozen,
+  // the SSE socket is silently dead. A live stream (no follow loop yet) hangs
+  // forever with no error, so the watchdog aborts it — the send catch then
+  // replays through followTurn. A follow loop that was mid-probe may hang the
+  // same way, so it is restarted from the server's turn snapshot. Short
+  // visibility flickers (notification shade, app switch) leave streams alone.
+  useEffect(() => {
+    const onHide = () => { hiddenAt.current = Date.now(); };
+    const onShow = () => {
+      const gone = hiddenAt.current;
+      hiddenAt.current = 0;
+      if (!gone || Date.now() - gone < SCREEN_OFF_MIN_MS) return;
+      const conv = activeRef.current;
+      if (!conv) return;
+      if (streamCtl.current !== null) {
+        streamCtl.current.abort();
+        return;
+      }
+      if (followingConv.current === null) return;
+      followTok.current++; // orphan the possibly-hung follow loop
+      followingConv.current = null;
+      setResumeNote("");
+      (async () => {
+        const r = await api.conversationTurn(conv.ID).catch(() => null);
+        if (!activeRef.current || activeRef.current.ID !== conv.ID) return;
+        if (r?.turn?.running) {
+          setBusy(true);
+          setEntries((e) => (e.at(-1)?.role === "assistant" ? e : [...e, { role: "assistant" as const, content: "" }]));
+          if (await followTurn({ conv: conv.ID, kind: r.turn.kind, turnId: r.turn.id, sent: null, restore: null })) setBusy(false);
+          return;
+        }
+        const r2 = await api.messages(conv.ID).catch(() => null);
+        if (!activeRef.current || activeRef.current.ID !== conv.ID) return;
+        if (r2) {
+          const fresh = (r2.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
+          setEntries((cur) => supersedeWith(cur, fresh));
+        }
+        setBusy(false);
+      })();
+    };
+    const onVis = () => { if (document.hidden) onHide(); else onShow(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openConv = async (c: Conversation) => {
     restoreId.current = null;
@@ -871,6 +927,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     let ownBusy = true;
     let sawError = false;
     const turnId = newTurnId();
+    const ctl = new AbortController();
+    streamCtl.current = ctl;
     try {
       let conv = active;
       if (!conv) {
@@ -914,16 +972,16 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         if (ev.type === "tool" && ev.tool === "suggest_feedback") {
           api.feedbackDraftLatest(idx).then((d) => notifyFeedbackSuggestion(d)).catch(() => {});
         }
-      });
+      }, ctl.signal);
       reveal.flushNow();
       await settleSent(idx, sawError);
     } catch (ex) {
-      if (isNetworkError(ex) && brainConversation !== undefined) {
+      if ((isNetworkError(ex) || isAbort(ex)) && brainConversation !== undefined) {
         // The stream broke, not the turn: the server keeps running it.
         ownBusy = await followTurn({ conv: brainConversation, kind: "chat", turnId, sent: full, restore: text });
       } else {
-        const message = isNetworkError(ex) ? NETWORK_DOWN : (ex as Error).message;
-        if (isNetworkError(ex)) {
+        const message = isNetworkError(ex) || isAbort(ex) ? NETWORK_DOWN : (ex as Error).message;
+        if (isNetworkError(ex) || isAbort(ex)) {
           // Never reached the server: the text goes back into the composer.
           setInput((cur) => cur || text);
           setEntries((e) => e.filter((m) => !m.local));
@@ -939,6 +997,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         setBrainActivity(prev => prev && prev.conversation === brainConversation ? brainEvent(prev, { type: "error", text: message }) : prev);
       }
     } finally {
+      if (streamCtl.current === ctl) streamCtl.current = null;
       setBrainActivity(prev => prev && prev.conversation === brainConversation ? endBrainTurn(prev) : prev);
       if (ownBusy) setBusy(false);
     }
@@ -1016,6 +1075,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     let convId: number | undefined;
     let ownBusy = true;
     const turnId = newTurnId();
+    const ctl = new AbortController();
+    streamCtl.current = ctl;
     try {
       let conv = active;
       if (!conv || conv.Kind !== "agent" || conv.AgentName !== agent) {
@@ -1036,18 +1097,19 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         view = applyAgentEvent(view, ev);
         reveal.tick();
         if (ev.type === "error") notifyFeedbackError(String(ev.text ?? ""));
-      });
+      }, ctl.signal);
       reveal.flushNow();
     } catch (ex) {
-      if (isNetworkError(ex) && convId !== undefined) {
+      if ((isNetworkError(ex) || isAbort(ex)) && convId !== undefined) {
         ownBusy = await followTurn({ conv: convId, kind: "agent", turnId, sent: text, restore: text });
       } else {
-        if (isNetworkError(ex)) setInput((cur) => cur || text);
-        const agentErr = isNetworkError(ex) ? NETWORK_DOWN : (ex as Error).message;
+        if (isNetworkError(ex) || isAbort(ex)) setInput((cur) => cur || text);
+        const agentErr = isNetworkError(ex) || isAbort(ex) ? NETWORK_DOWN : (ex as Error).message;
         setErr(agentErr);
         notifyFeedbackError(agentErr);
       }
     } finally {
+      if (streamCtl.current === ctl) streamCtl.current = null;
       if (ownBusy) setBusy(false);
     }
   };
