@@ -22,9 +22,10 @@ const subscribeWide = (notify: () => void) => {
 // (formerly the Dashboard's Workers tab). Tapping a card drops down the
 // common changes (taking work, model, spending cap, memory); 详细变更 opens
 // the full sheet, and "新建 Worker" uses the same sheet with a short form.
-// `embedded` (the onboarding wizard) drops the summary row while the list is
-// empty, since the wizard already says there are no workers.
-export default function WorkersSection({ onGoTools, onChanged, embedded }: { onGoTools?: () => void; onChanged?: () => void; embedded?: boolean }) {
+// The summary row is dropped while the list is empty: the empty-state card
+// already says there are no workers and carries its own create button.
+// `embedded` (the onboarding wizard) is accepted for call-site compatibility.
+export default function WorkersSection({ onGoTools, onChanged }: { onGoTools?: () => void; onChanged?: () => void; embedded?: boolean }) {
   const [orch, setOrch] = useState<Orchestrator | null>(null);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -77,7 +78,7 @@ export default function WorkersSection({ onGoTools, onChanged, embedded }: { onG
 
   return (
     <div className="space-y-3">
-      {!(embedded && orch !== null && workers.length === 0) && <div className="flex items-center justify-between gap-3">
+      {!(orch !== null && workers.length === 0) && <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           {orch === null ? (loadErr ? "" : "读取中…") : workers.length === 0 ? "还没有 Worker" : (
             <>{workers.length} 个 Worker{busy > 0 && <span className="text-amber-600 dark:text-amber-400"> · {busy} 个在干活</span>}</>

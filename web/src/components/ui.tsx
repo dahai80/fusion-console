@@ -47,7 +47,7 @@ export function Textarea({ className = "", ...props }: React.TextareaHTMLAttribu
 export function Select({ className = "", ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`w-full rounded-xl border border-zinc-200/80 dark:border-zinc-700/80 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${className}`}
+      className={`w-full rounded-xl border border-zinc-200/80 dark:border-zinc-700/80 bg-white dark:bg-zinc-900 px-3 py-2 text-sm pointer-coarse:text-base focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${className}`}
       {...props}
     />
   );
@@ -59,6 +59,40 @@ export function Card({ className = "", ...props }: React.HTMLAttributes<HTMLDivE
       className={`rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm shadow-zinc-900/5 ${className}`}
       {...props}
     />
+  );
+}
+
+// Segmented tab strip shared by the Setup and Agents pages. Block-level with
+// fit width so consecutive strips stack instead of flowing onto one line.
+// Below sm the unselected tabs collapse to icons (label kept as tooltip and
+// accessible name) so five tabs fit a phone width without overlapping.
+export function SegmentedTabs<T extends string>({
+  label, tabs, value, onChange, strong = false, className = "",
+}: {
+  label: string;
+  tabs: { id: T; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[];
+  value: T;
+  onChange: (id: T) => void;
+  strong?: boolean;
+  className?: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label}
+      className={`flex w-full gap-1 overflow-x-auto rounded-xl bg-zinc-200/60 p-1 [scrollbar-width:none] dark:bg-zinc-800/60 sm:w-fit ${className}`}>
+      {tabs.map(({ id, label: text, icon: Icon }) => {
+        const on = value === id;
+        return (
+          <button key={id} type="button" role="tab" aria-selected={on} aria-label={text} title={text} onClick={() => onChange(id)}
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors sm:py-1.5 ${
+              strong ? "font-semibold sm:px-4" : "font-medium"} ${
+              on ? "flex-1 bg-white text-zinc-900 shadow-sm dark:bg-zinc-900 dark:text-white sm:flex-none"
+                : "shrink-0 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>
+            <Icon size={15} className="shrink-0" />
+            <span className={on ? "" : "hidden sm:inline"}>{text}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

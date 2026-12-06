@@ -43,8 +43,10 @@ export default function Login({ onDone }: { onDone: (u: string) => void }) {
           <h1 className="text-lg font-semibold">fusion-console</h1>
         </div>
         <form onSubmit={submit} className="space-y-3">
-          <Input value={user} onChange={(e) => setUser(e.target.value)} placeholder="user" autoFocus />
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="password" />
+          <Input value={user} onChange={(e) => setUser(e.target.value)} placeholder="user" autoFocus
+            name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="password"
+            name="password" autoComplete="current-password" />
           {err && <p className="text-sm text-red-500">{err}</p>}
           {hint && <p className="text-xs text-zinc-400">{hint}</p>}
           <Button type="submit" disabled={busy || !password} className="w-full">Sign in</Button>
