@@ -6,7 +6,7 @@ import { FactoryAISection } from "../FactoryAISection";
 import { GatewayBackendsPanel } from "../GatewayBackends";
 import { ModelsPage } from "../ModelsPage";
 import { RagPage } from "../RagPage";
-import { Badge, Button, Card } from "../components/ui";
+import { Badge, Button, Card, SegmentedTabs } from "../components/ui";
 
 // Setup page: five inner tabs — Gateway status/keys, Models (providers),
 // Knowledge Base (fusion-rag), Coding Agent (fusion-code + CLIs) and the
@@ -38,15 +38,7 @@ export default function SetupPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-6 pt-6">
-        <div role="tablist" aria-label="Setup sections" className="flex gap-1 overflow-x-auto rounded-xl bg-zinc-200/60 p-1 dark:bg-zinc-800/60 sm:inline-flex">
-          {TABS.map(({ id, label, icon: Icon }) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:flex-none sm:py-1.5 ${
-                tab === id ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>
-              <Icon size={15} className="shrink-0" /> {label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs label="Setup sections" tabs={TABS} value={tab} onChange={setTab} />
       </div>
       {tab === "gateway" && <GatewaySection />}
       {tab === "models" && <ModelsPage />}
@@ -200,20 +192,19 @@ function GatewaySection() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-6">
-      <h2 className="text-lg font-semibold">Gateway</h2>
+    <div className="mx-auto max-w-4xl space-y-4 p-6">
       <Card className="space-y-3 p-4">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
             <p className="font-medium flex items-center gap-2">
-              <Network size={16} /> {status?.base_url || "…"}
+              <Network size={16} className="shrink-0" /> <span className="truncate font-mono text-[13px]">{status?.base_url || "…"}</span>
               {status?.reachable ? <Badge tone="ok">running</Badge> : <Badge tone="warn">not reachable</Badge>}
             </p>
-            <p className="text-xs text-zinc-500 mt-1">
+            <p className="text-xs text-zinc-500 mt-1 truncate" title={status?.installed ? status.binary : undefined}>
               {status?.installed ? `installed: ${status.binary}` : "binary not installed by console"}
             </p>
           </div>
-          <span className="ml-auto flex gap-1.5">
+          <span className="ml-auto flex shrink-0 gap-1.5 whitespace-nowrap">
             {status?.reachable ? (
               <>
                 <Button onClick={openAdmin}>

@@ -5,6 +5,7 @@ import WorkersSection from "./WorkersSection";
 import BrainSection from "./BrainSection";
 import ToolsSection from "./ToolsSection";
 import MemorySection from "./MemorySection";
+import { SegmentedTabs } from "../components/ui";
 
 // Agents page: two top-level tabs — Coding agents (workers, brain, skills,
 // and the command-line tools workers run on) and Memory (Tools) (the
@@ -56,27 +57,11 @@ export default function AgentsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 pb-10 pt-4 sm:px-6 sm:pt-6">
-        <div role="tablist" aria-label="Agents sections" className="mb-3 flex gap-1 overflow-x-auto rounded-xl bg-zinc-200/60 p-1 dark:bg-zinc-800/60 sm:inline-flex">
-          {TOPS.map(({ id, label, icon: Icon }) => (
-            <button key={id} role="tab" aria-selected={top === id} onClick={() => setTop(id)}
-              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-none ${
-                top === id ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>
-              <Icon size={15} className="shrink-0" /> {label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs label="Agents sections" tabs={TOPS} value={top} onChange={setTop} strong className="mb-3" />
         {top === "memory" && <MemorySection />}
         {top === "coding" && (
           <>
-            <div role="tablist" aria-label="Coding agents" className="mb-4 flex gap-1 overflow-x-auto rounded-xl bg-zinc-200/60 p-1 dark:bg-zinc-800/60 sm:inline-flex">
-              {TABS.map(({ id, label, icon: Icon }) => (
-                <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:flex-none sm:py-1.5 ${
-                    tab === id ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>
-                  <Icon size={15} className="shrink-0" /> {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs label="Coding agents" tabs={TABS} value={tab} onChange={setTab} className="mb-4" />
             {tab === "workers" && <WorkersSection onGoTools={goTools} />}
             {tab === "brain" && <BrainSection onGoTools={goTools} />}
             {tab === "skills" && <SkillsPanel />}

@@ -55,8 +55,7 @@ export function FactoryAISection() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-6">
-      <h2 className="text-lg font-semibold">Pipeline (factory-ai)</h2>
+    <div className="mx-auto max-w-4xl space-y-4 p-6">
       {err && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-500">{err}</p>}
       {!st && <p className="text-sm text-zinc-400">loading…</p>}
       {st && (
