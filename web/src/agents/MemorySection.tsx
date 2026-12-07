@@ -44,7 +44,7 @@ export default function MemorySection() {
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           系统级长期记忆中枢（fm-server，127.0.0.1:{st?.port ?? 11435}）。安装 = 克隆 dahai80/fusion-memory 并编译 fm-server，需要 git 与 Rust 工具链。
         </p>
-        <Button variant="ghost" onClick={() => { setErr(""); void load(); }}><RefreshCw size={14} /> 刷新</Button>
+        <Button variant="ghost" className="shrink-0 whitespace-nowrap" onClick={() => { setErr(""); void load(); }}><RefreshCw size={14} /> 刷新</Button>
       </div>
       {err && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{err}</p>}
       <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-sm shadow-zinc-900/5 dark:border-zinc-800 dark:bg-zinc-900">
