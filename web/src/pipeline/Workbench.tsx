@@ -9,6 +9,7 @@ import { loadPipelineConfig, type PipelineConfig, type PipelineTask } from "./co
 import { SetupError, SetupSteps } from "./Onboarding";
 import SettingsSheet from "./SettingsSheet";
 import TaskDrawer from "./TaskDrawer";
+import { agoText } from "../agents/workerModel";
 import { roleLabelOf, roleLabels } from "./TeamEditor";
 import { fmtTokens, kindTone, taskView, totalTokens, type TaskView } from "./taskView";
 import { usePipelineActions } from "./usePipelineActions";
@@ -358,19 +359,44 @@ function TaskCard({ task, view, selected, onClick }: { task: PipelineTask; view:
     );
 }
 
+const RECENT_DONE = 2;
+
+// Done / rejected projects. The newest deliveries stay visible next to the
+// header so a project that just shipped is one click away; the rest fold.
 function DoneBar({ tasks, onOpen }: { tasks: PipelineTask[]; onOpen: (id: string) => void }) {
     const [open, setOpen] = useState(false);
     const done = tasks.filter((t) => t.state === "done").length;
+    const sorted = useMemo(() => [...tasks].sort((a, b) => (Date.parse(b.finished_at ?? "") || 0) - (Date.parse(a.finished_at ?? "") || 0)), [tasks]);
+    const recent = sorted.filter((t) => t.state === "done").slice(0, RECENT_DONE);
+    const rest = sorted.filter((t) => !recent.includes(t));
+    const label = (
+        <>
+            <Check size={13} className="text-emerald-500" />已完成 <b className="text-zinc-700 dark:text-zinc-300">{done}</b>
+            {tasks.length - done > 0 && <> · 已终止 {tasks.length - done}</>}
+        </>
+    );
     return (
         <div className="text-xs text-zinc-500">
-            <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 hover:text-zinc-700 dark:hover:text-zinc-300">
-                <Check size={13} className="text-emerald-500" />已完成 <b className="text-zinc-700 dark:text-zinc-300">{done}</b>
-                {tasks.length - done > 0 && <> · 已终止 {tasks.length - done}</>}
-                <ChevronRight size={12} className={`transition-transform ${open ? "rotate-90" : ""}`} />
-            </button>
-            {open && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                {rest.length > 0 ? (
+                    <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "收起" : `展开其余 ${rest.length} 个`}
+                        className="flex items-center gap-1.5 hover:text-zinc-700 dark:hover:text-zinc-300">
+                        {label}
+                        <ChevronRight size={12} className={`transition-transform ${open ? "rotate-90" : ""}`} />
+                    </button>
+                ) : <span className="flex items-center gap-1.5">{label}</span>}
+                {recent.map((t) => (
+                    <button key={t.id} type="button" onClick={() => onOpen(t.id)}
+                        title={t.finished_at ? `${new Date(t.finished_at).toLocaleString("zh-CN", { hour12: false })} 交付` : undefined}
+                        className="flex max-w-[260px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-zinc-700 transition-colors [animation:pl-rise_.25s_ease-out] hover:border-emerald-400 hover:bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-zinc-300 dark:hover:border-emerald-700">
+                        <span className="truncate">{t.title}</span>
+                        {t.finished_at && <span className="shrink-0 text-zinc-400">{agoText(t.finished_at)}</span>}
+                    </button>
+                ))}
+            </div>
+            {open && rest.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                    {tasks.map((t) => (
+                    {rest.map((t) => (
                         <button key={t.id} type="button" onClick={() => onOpen(t.id)}
                             className={`rounded-lg border px-2 py-1 ${t.state === "done" ? "border-emerald-200 text-zinc-700 dark:border-emerald-900 dark:text-zinc-300" : "border-zinc-200 text-zinc-400 line-through dark:border-zinc-800"}`}>
                             {t.title}
