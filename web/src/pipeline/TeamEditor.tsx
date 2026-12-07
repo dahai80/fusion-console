@@ -16,7 +16,10 @@ const FAMILIES = ["glm", "qwen", "kimi", "deepseek", "claude", "gpt", "gemini"];
 const NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const policyLabel: Record<string, string> = { "local-only": "仅本地", "cloud-allowed-with-approval": "可用云模型" };
 const tierLabel: Record<string, string> = { "": "自动", cheap: "省钱", strong: "最强" };
-const permLabel: Record<string, string> = { "": "默认", default: "逐项确认", acceptEdits: "自动改文件", plan: "只出方案", bypassPermissions: "全部放行" };
+// agent-studio rejects acceptEdits/bypassPermissions at team registration and the
+// engine rejects studio's own names, so only these modes are offered.
+const permLabel: Record<string, string> = { "": "默认", default: "逐项确认", plan: "只出方案" };
+const permOK = (m: string | undefined) => m !== undefined && Object.prototype.hasOwnProperty.call(permLabel, m);
 
 const blankWorker = (name: string, cli: string, policy: string): PipelineWorker => ({
     name, label: "", description: "", cli, provider_policy: policy, model_family: "", work_dir: "", model_tier: "", model: "",
@@ -150,7 +153,7 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                 model: wk.model,
                 ...(wk.agent ? { cli: wk.agent } : {}),
                 ...(fam ? { model_family: fam } : {}),
-                ...(wk.permission_mode ? { permission_mode: wk.permission_mode } : {}),
+                ...(wk.permission_mode && permOK(wk.permission_mode) ? { permission_mode: wk.permission_mode } : {}),
                 work_dir: wk.work_dir ?? "",
             });
             return;
@@ -375,7 +378,7 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                                             <Seg value={w.model_tier} options={tierLabel} onChange={(v) => patch(w.name, { model_tier: v })} />
                                         </Field>
                                         <Field label="权限">
-                                            <select value={w.permission_mode} onChange={(e) => patch(w.name, { permission_mode: e.target.value })} className={inputCls}>
+                                            <select value={permOK(w.permission_mode) ? w.permission_mode : ""} onChange={(e) => patch(w.name, { permission_mode: e.target.value })} className={inputCls}>
                                                 {Object.entries(permLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                             </select>
                                         </Field>

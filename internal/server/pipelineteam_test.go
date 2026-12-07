@@ -161,3 +161,32 @@ func TestPipelineTeamUpdateLegacyEngineCompatibility(t *testing.T) {
 		t.Fatalf("body = %s, want code engine_outdated", rec2.Body.String())
 	}
 }
+
+func TestPipelineTeamUpdateDropsPermModesAgentStudioRejects(t *testing.T) {
+	fb := startFakeFactoryAI(t, func(method string) string {
+		if method == "team.update" {
+			return rpcResult(`{"team":"factory-ai","workers":[],"stages":[],"limits":{}}`)
+		}
+		return rpcErr(-32601, "unknown")
+	})
+	s := newPipelineTestServer(t, fb.sock)
+
+	body := `{"workers":[{"name":"req","cli":"claude","permission_mode":"bypassPermissions"},` +
+		`{"name":"prd","cli":"claude","permission_mode":"acceptEdits"},` +
+		`{"name":"rnd","cli":"claude","permission_mode":"plan"}]}`
+	rec := httptest.NewRecorder()
+	s.handlePipelineTeamUpdate(rec, httptest.NewRequest(http.MethodPost, "/api/pipeline/team", bytes.NewBufferString(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	reqs := fb.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("reqs = %#v", reqs)
+	}
+	if strings.Contains(reqs[0], "bypassPermissions") || strings.Contains(reqs[0], "acceptEdits") {
+		t.Fatalf("unsupported permission modes forwarded: %s", reqs[0])
+	}
+	if !strings.Contains(reqs[0], `"permission_mode":"plan"`) {
+		t.Fatalf("supported mode lost: %s", reqs[0])
+	}
+}
