@@ -85,6 +85,7 @@ type pipelineSetupState struct {
 	procMu               sync.Mutex // one start attempt at a time (setup job vs supervisor)
 	studioModelCheckedAt time.Time
 	studioModelSupported bool
+	autoReinstallAt      time.Time // last supervisor-initiated setup after a pin bump
 }
 
 func newSetupSteps() []pipelineSetupStep {
@@ -1141,12 +1142,50 @@ func (s *Server) pipelineSelfHeal() {
 		}
 	}
 	if !s.factoryAIDaemonRunning() {
-		if err := s.startFactoryAIDaemon(); err != nil && !errors.Is(err, errEngineMissing) {
-			log.Printf("server: pipeline supervisor: daemon restart failed: %v", err)
-		} else if err == nil {
+		err := s.startFactoryAIDaemon()
+		switch {
+		case err == nil:
 			log.Printf("server: pipeline supervisor: daemon restarted")
+		case errors.Is(err, errEngineMissing):
+			// A console update can raise factoryAIPinnedVersion while the old
+			// daemon keeps running; after the next reboot nothing satisfies the
+			// pin and the pipeline stays down silently. If the pipeline was set
+			// up before, rerun setup (same as the user's retry) to install it.
+			prev := ""
+			if s.cfg != nil {
+				prev = strings.TrimSpace(s.cfg.FactoryAI.Binary)
+			}
+			st.mu.Lock()
+			due := engineReinstallDue(prev, st.autoReinstallAt, time.Now())
+			if due && !st.running {
+				st.autoReinstallAt = time.Now()
+				st.running = true
+				st.steps = newSetupSteps()
+				st.errMsg, st.errRaw = "", ""
+				st.logs = nil
+				go s.runPipelineSetup()
+			} else {
+				due = false
+			}
+			st.mu.Unlock()
+			if due {
+				log.Printf("server: pipeline supervisor: engine %s not installed (was %s), rerunning setup", factoryAIPinnedVersion, prev)
+			}
+		default:
+			log.Printf("server: pipeline supervisor: daemon restart failed: %v", err)
 		}
 	}
+}
+
+// engineAutoReinstallEvery throttles supervisor-initiated setup so a failing
+// download is retried at most twice an hour, not every tick.
+const engineAutoReinstallEvery = 30 * time.Minute
+
+// engineReinstallDue reports whether the supervisor should rerun setup for a
+// missing pinned engine: only when a previous setup recorded a binary (a fresh
+// install stays a manual choice) and the last automatic attempt is old enough.
+func engineReinstallDue(prevBin string, last, now time.Time) bool {
+	return prevBin != "" && (last.IsZero() || now.Sub(last) >= engineAutoReinstallEvery)
 }
 
 // ---------- helpers ----------
