@@ -114,6 +114,10 @@ type pipelineTaskOut struct {
 	Detail    string            `json:"detail,omitempty"`
 	Docs      map[string]string `json:"docs"`
 	ProjectID string            `json:"project_id,omitempty"`
+	// FinishedAt is when a terminal project ended (archived_at for done,
+	// newest audit event for rejected) so the done bar can surface the most
+	// recent deliveries without the user expanding it.
+	FinishedAt string `json:"finished_at,omitempty"`
 	// M3a per-task budget pause: true while the project's open stage run
 	// overlay is paused (stage.paused with no resume after it) — the resume
 	// button wires on this field alone.
@@ -599,6 +603,15 @@ func lastEventStage(events []auditEvent) string {
 	return stage
 }
 
+func lastEventTs(events []auditEvent) string {
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Ts != "" {
+			return events[i].Ts
+		}
+	}
+	return ""
+}
+
 func terminalDetail(events []auditEvent, status string) string {
 	for i := len(events) - 1; i >= 0; i-- {
 		ev := events[i]
@@ -777,10 +790,15 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 		case "archived":
 			task.State = "done"
 			task.StageID = lastEventStage(evs)
+			task.FinishedAt = proj.ArchivedAt
+			if task.FinishedAt == "" {
+				task.FinishedAt = lastEventTs(evs)
+			}
 		case "rejected", "lost_bid":
 			task.State = "rejected"
 			task.StageID = lastEventStage(evs)
 			task.Detail = terminalDetail(evs, proj.Status)
+			task.FinishedAt = lastEventTs(evs)
 		default:
 			open, gateFailed := openStageFromEvents(evs)
 			task.StageID = open
