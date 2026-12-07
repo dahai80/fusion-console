@@ -7,10 +7,13 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/dahai80/fusion-console/internal/config"
 )
@@ -25,7 +28,16 @@ func fusionCodeSettingsPath() (string, error) {
 }
 
 // codeKeyEnvNames are the env vars that count as "an API key is configured".
-var codeKeyEnvNames = []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+// FUSION_AUTH_TOKEN / FUSION_CLIENT_KEY are what the fusion-code CLI itself
+// authenticates with (see fusionCodeEnv in orchestrator.go).
+var codeKeyEnvNames = []string{"FUSION_AUTH_TOKEN", "FUSION_CLIENT_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+
+// fusionCodeEnvNames is the FUSION_* family codeKeyEnv writes. A rebind
+// clears whatever of it the new provider does not set, because fusion-code
+// reads these first and a stale pair would keep it on the old provider.
+var fusionCodeEnvNames = []string{"FUSION_BASE_URL", "FUSION_AUTH_TOKEN", "FUSION_CLIENT_KEY"}
+
+var errCodeKeyNotInjectable = errors.New("provider type is not injectable")
 
 // codeKeyConfigured reports whether fusion-code's settings.json env already
 // carries an API key (set by the console or by hand).
@@ -50,6 +62,48 @@ func codeKeyConfigured() bool {
 		}
 	}
 	return false
+}
+
+// codeKeyEnv builds the settings.json env block that binds prov to
+// fusion-code. fusion-code is a claude fork whose seam client ignores
+// ANTHROPIC_* entirely: it dials FUSION_BASE_URL and authenticates with
+// FUSION_CLIENT_KEY (x-api-key) / FUSION_AUTH_TOKEN (Bearer), so the
+// Anthropic-protocol paths carry that family alongside ANTHROPIC_* — the
+// same mapping the orchestrator's providerEnv applies to fusion-code workers.
+func codeKeyEnv(prov *config.Provider, key string) (map[string]string, error) {
+	env := map[string]string{}
+	switch prov.Type {
+	case config.ProviderAnthropic:
+		env["ANTHROPIC_BASE_URL"] = prov.BaseURL
+		env["ANTHROPIC_AUTH_TOKEN"] = key
+		if prov.Model != "" {
+			env["ANTHROPIC_MODEL"] = prov.Model
+		}
+		fusionCodeEnv(env, prov.BaseURL, key)
+	case config.ProviderGateway:
+		env["OPENAI_BASE_URL"] = prov.BaseURL
+		env["OPENAI_API_KEY"] = key
+		if prov.Model != "" {
+			env["OPENAI_MODEL"] = prov.Model
+		}
+		// The gateway is dual-protocol on one base URL; fusion-code speaks
+		// the Anthropic protocol and appends /v1/messages itself, so strip
+		// the OpenAI-style /v1 suffix the provider config carries.
+		base := strings.TrimSuffix(strings.TrimSuffix(prov.BaseURL, "/"), "/v1")
+		fusionCodeEnv(env, base, key)
+	case config.ProviderOpenAICompat:
+		// OpenAI-only endpoint: fusion-code cannot reach it over the
+		// Anthropic protocol, so no FUSION_* family (the orchestrator
+		// refuses this pairing for the same reason).
+		env["OPENAI_BASE_URL"] = prov.BaseURL
+		env["OPENAI_API_KEY"] = key
+		if prov.Model != "" {
+			env["OPENAI_MODEL"] = prov.Model
+		}
+	default:
+		return nil, errCodeKeyNotInjectable
+	}
+	return env, nil
 }
 
 // handleCodeKey binds a console provider to fusion-code: POST
@@ -83,22 +137,9 @@ func (s *Server) handleCodeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	env := map[string]string{}
-	switch prov.Type {
-	case config.ProviderAnthropic:
-		env["ANTHROPIC_BASE_URL"] = prov.BaseURL
-		env["ANTHROPIC_AUTH_TOKEN"] = key
-		if prov.Model != "" {
-			env["ANTHROPIC_MODEL"] = prov.Model
-		}
-	case config.ProviderOpenAICompat, config.ProviderGateway:
-		env["OPENAI_BASE_URL"] = prov.BaseURL
-		env["OPENAI_API_KEY"] = key
-		if prov.Model != "" {
-			env["OPENAI_MODEL"] = prov.Model
-		}
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider type is not injectable"})
+	env, err := codeKeyEnv(prov, key)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -107,36 +148,51 @@ func (s *Server) handleCodeKey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	names, err := mergeCodeKeyEnv(path, env)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("server: fusion-code key bound to provider %s (env: %v)", prov.ID, names)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "env_vars": names})
+}
+
+// mergeCodeKeyEnv merges env into the settings file's env block, keeping
+// every other key, and returns the written names (sorted). FUSION_* names
+// the new binding does not set are removed so fusion-code cannot keep
+// dialing a previously bound provider.
+func mergeCodeKeyEnv(path string, env map[string]string) ([]string, error) {
 	settings := map[string]any{}
 	if data, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(data, &settings) != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "settings.json is not valid JSON — fix it by hand first"})
-			return
+			return nil, errors.New("settings.json is not valid JSON — fix it by hand first")
 		}
 	}
 	envBlock, _ := settings["env"].(map[string]any)
 	if envBlock == nil {
 		envBlock = map[string]any{}
 	}
+	for _, name := range fusionCodeEnvNames {
+		if _, ok := env[name]; !ok {
+			delete(envBlock, name)
+		}
+	}
 	names := make([]string, 0, len(env))
 	for name, value := range env {
 		envBlock[name] = value
 		names = append(names, name)
 	}
+	sort.Strings(names)
 	settings["env"] = envBlock
 	encoded, err := json.MarshalIndent(settings, "", "    ")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return nil, err
 	}
 	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return nil, err
 	}
-	log.Printf("server: fusion-code key bound to provider %s (env: %v)", prov.ID, names)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "env_vars": names})
+	return names, nil
 }
