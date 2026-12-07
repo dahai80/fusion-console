@@ -275,6 +275,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/pipeline/lead/{id}/op", s.auth.Require(s.requirePipeline(s.handlePipelineLeadOp)))
 	m.HandleFunc("POST /api/pipeline/task/{id}/gate", s.auth.Require(s.requirePipeline(s.handlePipelineGate)))
 	m.HandleFunc("POST /api/pipeline/task/{id}/run", s.auth.Require(s.requirePipeline(s.handlePipelineTaskRun)))
+	m.HandleFunc("GET /api/pipeline/task/{id}/files", s.auth.Require(s.requirePipeline(s.handlePipelineTaskFiles)))
+	m.HandleFunc("GET /api/pipeline/task/{id}/file", s.auth.Require(s.requirePipeline(s.handlePipelineTaskFile)))
 	m.HandleFunc("POST /api/pipeline/project/{id}/outbound", s.auth.Require(s.requirePipeline(s.handlePipelineProjectOutbound)))
 	m.HandleFunc("POST /api/pipeline/project/{id}/transmit", s.auth.Require(s.requirePipeline(s.handlePipelineProjectTransmit)))
 	m.HandleFunc("POST /api/pipeline/project/{id}/accept", s.auth.Require(s.requirePipeline(s.handlePipelineProjectAccept)))
