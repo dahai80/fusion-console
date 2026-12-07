@@ -671,7 +671,13 @@ func (s *Server) stopFactoryAIDaemon() error {
 	if err != nil {
 		return err
 	}
+	// The pid file may hold a launcher wrapper (the pip-installed engine is a
+	// python shim that runs the Go daemon as a child) rather than the daemon
+	// itself. Signalling only that pid left the daemon orphaned and still
+	// serving, so an engine upgrade never took effect. Signal the whole
+	// process group the daemon was started in (detachProcess -> setsid).
 	_ = p.Signal(syscall.SIGTERM)
+	signalProcessGroup(pid, syscall.SIGTERM)
 	for i := 0; i < 40; i++ {
 		if !s.factoryAIDaemonRunning() {
 			_ = os.Remove(factoryAIPidFile())
@@ -680,6 +686,7 @@ func (s *Server) stopFactoryAIDaemon() error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	_ = p.Kill()
+	signalProcessGroup(pid, syscall.SIGKILL)
 	time.Sleep(300 * time.Millisecond)
 	if s.factoryAIDaemonRunning() {
 		return errors.New("daemon still answers after kill")
