@@ -37,7 +37,7 @@ const testBPLeads = `[{"id":"lead-1","source":"email","external_ref":"ref-1","ti
 
 const testBPProjects = `[` +
 	`{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"},` +
-	`{"id":"proj-2","lead_id":"lead-2","code":"ai-1002","repo_url":"","status":"archived","created_at":"t2"},` +
+	`{"id":"proj-2","lead_id":"lead-2","code":"ai-1002","repo_url":"","status":"archived","created_at":"t2","archived_at":"2026-12-07T07:57:20Z"},` +
 	`{"id":"proj-3","lead_id":"lead-3","code":"ai-1003","repo_url":"","status":"rejected","created_at":"t3"},` +
 	`{"id":"proj-4","lead_id":"lead-4","code":"ai-1004","repo_url":"","status":"active","created_at":"t4"}]`
 
@@ -233,6 +233,16 @@ func TestPipelineStateAggregates(t *testing.T) {
 	}
 	if detail, _ := states["ai-1003"]["detail"].(string); !strings.Contains(detail, "below policy floor") {
 		t.Errorf("ai-1003 detail = %v, want the reject reason", detail)
+	}
+	// finished_at feeds the done bar's "most recent deliveries" row.
+	if got := states["ai-1002"]["finished_at"]; got != "2026-12-07T07:57:20Z" {
+		t.Errorf("ai-1002 finished_at = %v, want archived_at", got)
+	}
+	if got := states["ai-1003"]["finished_at"]; got != "t" {
+		t.Errorf("ai-1003 finished_at = %v, want the newest event ts", got)
+	}
+	if _, has := states["ai-1001"]["finished_at"]; has {
+		t.Errorf("ai-1001 finished_at present on an open project")
 	}
 	if task := states["ai-1004"]; task["state"] != "gated" || task["stageId"] != "S1" {
 		t.Errorf("ai-1004 = %#v, want gated at S1 (gate.failed after start)", task)
