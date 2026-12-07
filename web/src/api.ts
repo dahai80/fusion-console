@@ -432,6 +432,10 @@ export const api = {
     req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
   pipelineRetro: (projectId: string) =>
     req<PipelineRetroRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/retro`),
+  pipelineFiles: (code: string) =>
+    req<PipelineFilesRes>(`/api/pipeline/task/${encodeURIComponent(code)}/files`),
+  pipelineFileUrl: (code: string, path: string) =>
+    `/api/pipeline/task/${encodeURIComponent(code)}/file?path=${encodeURIComponent(path)}`,
   pipelineSourceBrowse: (id: string, limit?: number) =>
     req<PipelineBrowseRes>(`/api/pipeline/source/${encodeURIComponent(id)}/browse${limit ? `?limit=${limit}` : ""}`),
   pipelineSourceIngest: (id: string, uid: number) =>
@@ -520,6 +524,10 @@ export type PipelineRetro = {
   variance_pct: number | null;
   generated_at: string;
 };
+
+export type PipelineFileKind = "html" | "doc" | "code" | "data" | "image" | "other";
+export type PipelineFile = { path: string; size: number; mtime: string; kind: PipelineFileKind };
+export type PipelineFilesRes = { dir: string; files: PipelineFile[]; preview?: string; truncated?: boolean };
 
 export type PipelineRetroRes = {
   source?: "api" | "offline";
