@@ -146,6 +146,15 @@ func (s *Store) migrate() error {
 	if err := addColumn(s.db, "dispatch_runs", "dismissed", "ALTER TABLE dispatch_runs ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	// Task-efficiency P1 (issue #163): retries/redispatches of the same
+	// request share one work_item_id and get distinct attempt numbers, so
+	// the bill view can show every attempt and sum to the item total.
+	if err := addColumn(s.db, "dispatch_runs", "work_item_id", "ALTER TABLE dispatch_runs ADD COLUMN work_item_id TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn(s.db, "dispatch_runs", "attempt", "ALTER TABLE dispatch_runs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	return s.migrateConversationModelColumns()
 }
 
@@ -826,9 +835,14 @@ type DispatchRunRow struct {
 	Result       string
 	Error        string
 	Read         bool
+	WorkItemID   string
+	Attempt      int
 }
 
-// CreateDispatchRun inserts a row and returns its ID.
+// CreateDispatchRun inserts a row and returns its ID. Rows are bound to a
+// work item on insert (issue #163): a prior run with the same conversation,
+// worker and task text keeps its work_item_id and this run becomes the next
+// attempt; otherwise the run starts a new work item keyed by its own row id.
 func (s *Store) CreateDispatchRun(r *DispatchRunRow) (int64, error) {
 	res, err := s.db.Exec(
 		`INSERT INTO dispatch_runs (conv_id, user, worker, agent, task, status, started_at, finished_at,
@@ -839,7 +853,31 @@ func (s *Store) CreateDispatchRun(r *DispatchRunRow) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("store: create dispatch run: %w", err)
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("store: create dispatch run: last insert id: %w", err)
+	}
+	if r.ConvID > 0 && r.Worker != "" {
+		var wi string
+		var maxAttempt int
+		scanErr := s.db.QueryRow(
+			`SELECT COALESCE(MAX(work_item_id),''), COALESCE(MAX(attempt),0) FROM dispatch_runs
+			 WHERE conv_id=? AND worker=? AND task=? AND work_item_id<>'' AND id<>?`,
+			r.ConvID, r.Worker, r.Task, id).Scan(&wi, &maxAttempt)
+		switch {
+		case scanErr == nil && wi != "":
+			r.WorkItemID, r.Attempt = wi, maxAttempt+1
+		default:
+			if scanErr != nil && scanErr != sql.ErrNoRows {
+				return id, fmt.Errorf("store: work item lookup run %d: %w", id, scanErr)
+			}
+			r.WorkItemID, r.Attempt = fmt.Sprintf("WI-%d", id), 1
+		}
+		if _, err := s.db.Exec(`UPDATE dispatch_runs SET work_item_id=?, attempt=? WHERE id=?`, r.WorkItemID, r.Attempt, id); err != nil {
+			return id, fmt.Errorf("store: bind work item run %d: %w", id, err)
+		}
+	}
+	return id, nil
 }
 
 // SaveDispatchRun writes the full row back (status transitions and final
@@ -895,7 +933,8 @@ func (s *Store) ListDispatchRuns(limit int) ([]*DispatchRunRow, error) {
 	}
 	rows, err := s.db.Query(
 		`SELECT id, conv_id, user, worker, agent, task, status, started_at, finished_at,
-		  elapsed_s, cost_usd, tokens_in, tokens_out, detail, result, error, read, requires_repo, repo
+		  elapsed_s, cost_usd, tokens_in, tokens_out, detail, result, error, read, requires_repo, repo,
+		  work_item_id, attempt
 		 FROM dispatch_runs WHERE dismissed=0 ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list dispatch runs: %w", err)
@@ -906,7 +945,8 @@ func (s *Store) ListDispatchRuns(limit int) ([]*DispatchRunRow, error) {
 		var r DispatchRunRow
 		if err := rows.Scan(&r.ID, &r.ConvID, &r.User, &r.Worker, &r.Agent, &r.Task, &r.Status,
 			&r.StartedAt, &r.FinishedAt, &r.ElapsedS, &r.CostUSD, &r.TokensIn, &r.TokensOut,
-			&r.Detail, &r.Result, &r.Error, &r.Read, &r.RequiresRepo, &r.Repo); err != nil {
+			&r.Detail, &r.Result, &r.Error, &r.Read, &r.RequiresRepo, &r.Repo,
+			&r.WorkItemID, &r.Attempt); err != nil {
 			return nil, fmt.Errorf("store: scan dispatch run: %w", err)
 		}
 		out = append(out, &r)
@@ -918,9 +958,77 @@ func (s *Store) ListDispatchRuns(limit int) ([]*DispatchRunRow, error) {
 	return out, rows.Err()
 }
 
-// DismissDispatchRun takes one run off the task rail. The row is kept: the
-// weekly report is built from dispatch_runs, and deleting here made every
-// dismissed run vanish from it.
+// GetDispatchRun reads one run row by id; a missing id returns (nil, nil).
+func (s *Store) GetDispatchRun(id int64) (*DispatchRunRow, error) {
+	row := s.db.QueryRow(
+		`SELECT id, conv_id, user, worker, agent, task, status, started_at, finished_at,
+		  elapsed_s, cost_usd, tokens_in, tokens_out, detail, result, error, read, requires_repo, repo,
+		  work_item_id, attempt
+		 FROM dispatch_runs WHERE id=?`, id)
+	var r DispatchRunRow
+	err := row.Scan(&r.ID, &r.ConvID, &r.User, &r.Worker, &r.Agent, &r.Task, &r.Status,
+		&r.StartedAt, &r.FinishedAt, &r.ElapsedS, &r.CostUSD, &r.TokensIn, &r.TokensOut,
+		&r.Detail, &r.Result, &r.Error, &r.Read, &r.RequiresRepo, &r.Repo,
+		&r.WorkItemID, &r.Attempt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get dispatch run %d: %w", id, err)
+	}
+	return &r, nil
+}
+
+// ListDispatchRunsByWorkItem returns every run bound to one work item,
+// attempt order, dismissed rows included — superseded failed attempts are
+// part of the item's bill and must stay visible (issue #163).
+func (s *Store) ListDispatchRunsByWorkItem(workItemID string) ([]*DispatchRunRow, error) {
+	if workItemID == "" {
+		return nil, fmt.Errorf("store: list dispatch runs by work item: empty id")
+	}
+	rows, err := s.db.Query(
+		`SELECT id, conv_id, user, worker, agent, task, status, started_at, finished_at,
+		  elapsed_s, cost_usd, tokens_in, tokens_out, detail, result, error, read, requires_repo, repo,
+		  work_item_id, attempt
+		 FROM dispatch_runs WHERE work_item_id=? ORDER BY attempt ASC, id ASC`, workItemID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list dispatch runs by work item: %w", err)
+	}
+	defer rows.Close()
+	var out []*DispatchRunRow
+	for rows.Next() {
+		var r DispatchRunRow
+		if err := rows.Scan(&r.ID, &r.ConvID, &r.User, &r.Worker, &r.Agent, &r.Task, &r.Status,
+			&r.StartedAt, &r.FinishedAt, &r.ElapsedS, &r.CostUSD, &r.TokensIn, &r.TokensOut,
+			&r.Detail, &r.Result, &r.Error, &r.Read, &r.RequiresRepo, &r.Repo,
+			&r.WorkItemID, &r.Attempt); err != nil {
+			return nil, fmt.Errorf("store: scan dispatch run by work item: %w", err)
+		}
+		out = append(out, &r)
+	}
+	return out, rows.Err()
+}
+
+// ConversationDispatchTotals aggregates every dispatch run of one
+// conversation — the "stage" row of the bill view (the multi-step plan
+// chain), independent of cost_log and never summed with it.
+type ConversationDispatchTotals struct {
+	Runs    int
+	Tokens  int
+	CostUSD float64
+}
+
+func (s *Store) ConversationDispatchTotals(convID int64) (ConversationDispatchTotals, error) {
+	var t ConversationDispatchTotals
+	err := s.db.QueryRow(
+		`SELECT COUNT(*), COALESCE(SUM(tokens_in+tokens_out),0), COALESCE(SUM(cost_usd),0)
+		 FROM dispatch_runs WHERE conv_id=?`, convID).
+		Scan(&t.Runs, &t.Tokens, &t.CostUSD)
+	if err != nil {
+		return t, fmt.Errorf("store: conversation dispatch totals: %w", err)
+	}
+	return t, nil
+}
 func (s *Store) DismissDispatchRun(id int64) error {
 	_, err := s.db.Exec(`UPDATE dispatch_runs SET dismissed=1 WHERE id=?`, id)
 	if err != nil {

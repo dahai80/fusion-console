@@ -111,7 +111,7 @@ jobs:
             go test ./internal/harness -count=1
           done
       - name: Test updater artifact selection and verification
-        run: python3 -m unittest discover -s scripts -p test_console_updater.py
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   cross-build:
     runs-on: ubuntu-latest

@@ -1,37 +1,40 @@
 // Command pipeline-invite mints Pipeline invite codes for fusion-console.
 //
-// The signing key (base64 Ed25519 seed) is read from the
+// The root signing key (base64 Ed25519 seed) is read from the
 // FUSION_PIPELINE_INVITE_KEY environment variable and never printed. The
-// console verifies invites offline against the public key embedded in
-// internal/server/pipelineaccess.go.
+// console verifies codes offline against the public keys embedded in
+// internal/server/pipelineaccess.go (see internal/pipelineinvite for the
+// format and the two tiers).
 //
-//	pipeline-invite -name alice -days 365     # print an invite link + code
-//	pipeline-invite -genkey > /dev/null       # print a fresh public key; the
-//	                                          # seed goes to -keyout (0600)
-//	pipeline-invite -verify <code>            # decode and verify an invite
+//	pipeline-invite -role admin  -days 0      # admin code: unlocks + mints member codes
+//	pipeline-invite -role member -days 365    # member code: unlocks Pipeline only
+//	pipeline-invite -pubkeys                  # print the root and member public keys
+//	pipeline-invite -genkey -keyout <file>    # new root key; prints its public key
+//	pipeline-invite -verify <code>            # decode and verify a code
 package main
 
 import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/dahai80/fusion-console/internal/pipelineinvite"
 )
 
 func main() {
-	name := flag.String("name", "", "who the invite is for (shown in the console)")
+	role := flag.String("role", pipelineinvite.RoleMember, "admin | member")
 	days := flag.Int("days", 365, "validity in days (0 = no expiry)")
 	base := flag.String("url", "http://127.0.0.1:11480", "console base URL used in the printed link")
-	genkey := flag.Bool("genkey", false, "generate a new signing key")
+	genkey := flag.Bool("genkey", false, "generate a new root signing key")
 	keyout := flag.String("keyout", "", "with -genkey: file to write the base64 seed to (0600)")
-	verify := flag.String("verify", "", "verify an invite code against the key in the environment")
+	pubkeys := flag.Bool("pubkeys", false, "print the root and member public keys for the key in the environment")
+	verify := flag.String("verify", "", "verify a code against the key in the environment")
 	flag.Parse()
 
 	if *genkey {
@@ -49,37 +52,36 @@ func main() {
 		return
 	}
 
-	priv := loadKey()
+	root := loadKey()
+	memberSeed := pipelineinvite.DeriveMemberSeed(root.Seed())
+	member := ed25519.NewKeyFromSeed(memberSeed)
+	rootPub, memberPub := root.Public().(ed25519.PublicKey), member.Public().(ed25519.PublicKey)
+
+	if *pubkeys {
+		fmt.Printf("root:   %s\nmember: %s\n", base64.StdEncoding.EncodeToString(rootPub), base64.StdEncoding.EncodeToString(memberPub))
+		return
+	}
 	if *verify != "" {
-		tok := strings.TrimSpace(*verify)
-		if i := strings.Index(tok, "fpi1."); i >= 0 {
-			tok = tok[i:]
+		c, err := pipelineinvite.Verify(pipelineinvite.Extract(*verify), []ed25519.PublicKey{rootPub}, []ed25519.PublicKey{memberPub}, time.Now())
+		if err != nil {
+			fail(err.Error())
 		}
-		parts := strings.Split(strings.TrimPrefix(tok, "fpi1."), ".")
-		if len(parts) != 2 {
-			fail("malformed invite")
-		}
-		sig, _ := base64.RawURLEncoding.DecodeString(parts[1])
-		payload, _ := base64.RawURLEncoding.DecodeString(parts[0])
-		ok := ed25519.Verify(priv.Public().(ed25519.PublicKey), []byte("fpi1."+parts[0]), sig)
-		fmt.Printf("signature ok: %v\npayload: %s\n", ok, payload)
+		fmt.Printf("ok: v%d role=%s id=%s exp=%d holder=%s\n", c.Version, c.Role, c.ID, c.Exp, c.Holder)
 		return
 	}
 
-	if strings.TrimSpace(*name) == "" {
-		fail("-name is required")
-	}
-	jti := make([]byte, 6)
-	_, _ = rand.Read(jti)
-	now := time.Now()
-	inv := map[string]any{"sub": strings.TrimSpace(*name), "iat": now.Unix(), "jti": hex.EncodeToString(jti)}
+	var exp int64
 	if *days > 0 {
-		inv["exp"] = now.Add(time.Duration(*days) * 24 * time.Hour).Unix()
+		exp = time.Now().Add(time.Duration(*days) * 24 * time.Hour).Unix()
 	}
-	payload, _ := json.Marshal(inv)
-	p64 := base64.RawURLEncoding.EncodeToString(payload)
-	sig := ed25519.Sign(priv, []byte("fpi1."+p64))
-	tok := "fpi1." + p64 + "." + base64.RawURLEncoding.EncodeToString(sig)
+	var seed []byte
+	if *role == pipelineinvite.RoleAdmin {
+		seed = memberSeed
+	}
+	tok, err := pipelineinvite.Mint(root, *role, exp, seed)
+	if err != nil {
+		fail(err.Error())
+	}
 	fmt.Printf("code: %s\nlink: %s/?pipeline_invite=%s\n", tok, strings.TrimRight(*base, "/"), url.QueryEscape(tok))
 }
 

@@ -58,7 +58,7 @@ export function StudioStatusCard({ showRunningChip = false }: { showRunningChip?
         {installing ? (
           <p className="flex shrink-0 items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {studio.phase === "starting" ? "启动 daemon…" : "安装中…"}</p>
         ) : (
-          <div className="flex shrink-0 flex-wrap gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap gap-1.5">
             {studio.installed ? (
               <button onClick={() => void install("auto")} className={btnCls}>启动 agent-studio</button>
             ) : (

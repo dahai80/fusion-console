@@ -184,8 +184,10 @@ function Shell() {
       setPage("onboard");
       return;
     }
-    // An invite link must reach the Pipeline page even on a fresh console.
-    if (q.has("pipeline_invite")) return;
+    // An invite link must reach the Pipeline page even on a fresh console, and
+    // any explicit deep link (?tab= / ?team= / ?dashboard) wins over the
+    // wizard; it stays one click away in the account menu.
+    if (["pipeline_invite", "tab", "team", "dashboard"].some((k) => q.has(k))) return;
     api.providers().then((r) => {
       if (!(r.providers ?? []).some((p) => p.enabled)) {
         setPage("onboard");

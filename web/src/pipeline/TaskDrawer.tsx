@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, FileText, Loader2, MailCheck, PackageCheck, Play, RotateCw, Send, X } from "lucide-react";
-import { api, type PipelineRetro } from "../api";
+import { api, type PipelineFile, type PipelineRetro } from "../api";
 import { Button } from "../components/ui";
 import type { PipelineStage, PipelineTask } from "./config";
+import ProjectFiles, { docFile, FileViewer, useProjectFiles } from "./ProjectFiles";
 import { roleLabels } from "./TeamEditor";
 import { eventLabel, fmtTokens, humanRunError, kindTone, totalTokens, type TaskView } from "./taskView";
 import type { usePipelineActions } from "./usePipelineActions";
@@ -25,6 +26,9 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
     const [events, setEvents] = useState<AuditEv[] | null>(null);
     const [retro, setRetro] = useState<PipelineRetro | null>(null);
     const pid = task.project_id ?? task.id;
+    const [viewing, setViewing] = useState<PipelineFile | null>(null);
+    const filesKey = `${task.state}|${task.stageId}|${Object.entries(task.runs ?? {}).map(([k, r]) => `${k}:${r.status}`).join(",")}`;
+    const files = useProjectFiles(task.id, filesKey);
 
     useEffect(() => {
         setEvents(null);
@@ -37,6 +41,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
     const tone = kindTone[view.kind];
     const busy = acting || actions.busy !== null;
     const isDelivery = task.stageId === stages[stages.length - 1]?.id && view.kind !== "done" && view.kind !== "rejected";
+    const expectProduct = view.kind === "done" || (idx >= 0 && idx >= stages.length - 2);
 
     return (
         <>
@@ -97,6 +102,8 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         )}
                     </div>
 
+                    <ProjectFiles code={task.id} res={files.res} failed={files.failed} expectProduct={expectProduct} onOpen={setViewing} />
+
                     {/* stage runs */}
                     {task.runs && Object.keys(task.runs).length > 0 && (
                         <section>
@@ -127,11 +134,15 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         <section>
                             <h3 className="mb-2 text-xs font-medium text-zinc-500">本阶段产出</h3>
                             <div className="flex flex-wrap gap-1.5">
-                                {Object.entries(task.docs).map(([doc, st]) => (
-                                    <span key={doc} className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs ${st === "pass" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300" : st === "reject" ? "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800"}`}>
-                                        <FileText size={12} />{doc}
-                                    </span>
-                                ))}
+                                {Object.entries(task.docs).map(([doc, st]) => {
+                                    const f = docFile(files.res, doc);
+                                    return (
+                                        <button type="button" key={doc} disabled={!f} onClick={() => f && setViewing(f)} title={f ? f.path : "尚未写出"}
+                                            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-shadow enabled:hover:shadow-[0_0_0_1px_rgba(99,102,241,.45)] disabled:cursor-default flex items-center gap-1 rounded-lg px-2 py-1 text-xs ${st === "pass" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300" : st === "reject" ? "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800"}`}>
+                                            <FileText size={12} />{doc}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </section>
                     )}
@@ -172,6 +183,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                     {task.state === "done" && <div className="flex items-center gap-1.5 text-xs text-emerald-600"><PackageCheck size={14} />已交付归档</div>}
                 </div>
             </aside>
+            {viewing && <FileViewer code={task.id} file={viewing} onClose={() => setViewing(null)} />}
         </>
     );
 }

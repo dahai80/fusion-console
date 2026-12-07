@@ -200,6 +200,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/memoryhub/stop", s.auth.Require(s.handleMemoryHubStop))
 	m.HandleFunc("GET /api/workers/status", s.auth.Require(s.handleWorkersStatus))
 	m.HandleFunc("GET /api/dispatches", s.auth.Require(s.handleDispatches))
+	// Task-efficiency P1 (issue #163): per-work-item bill over dispatch_runs.
+	m.HandleFunc("GET /api/dispatches/bill", s.auth.Require(s.handleDispatchBill))
 	// Weekly work report (issue #114): deterministic dispatch aggregation
 	// per worker over a date range; the weekly_report brain tool reuses it.
 	m.HandleFunc("GET /api/report/weekly", s.auth.Require(s.handleWeeklyReport))
@@ -257,6 +259,9 @@ func (s *Server) routes() {
 	// auth-gated, registered before the SPA fallback.
 	m.HandleFunc("GET /api/pipeline/access", s.auth.Require(s.handlePipelineAccessGet))
 	m.HandleFunc("POST /api/pipeline/access", s.auth.Require(s.handlePipelineAccessRedeem))
+	m.HandleFunc("GET /api/pipeline/invites", s.auth.Require(s.requirePipelineAdmin(s.handlePipelineInvitesList)))
+	m.HandleFunc("POST /api/pipeline/invites", s.auth.Require(s.requirePipelineAdmin(s.handlePipelineInviteCreate)))
+	m.HandleFunc("DELETE /api/pipeline/invites/{id}", s.auth.Require(s.requirePipelineAdmin(s.handlePipelineInviteDelete)))
 	m.HandleFunc("GET /api/pipeline/setup", s.auth.Require(s.requirePipeline(s.handlePipelineSetupGet)))
 	m.HandleFunc("POST /api/pipeline/setup", s.auth.Require(s.requirePipeline(s.handlePipelineSetupStart)))
 	m.HandleFunc("GET /api/pipeline/team", s.auth.Require(s.requirePipeline(s.handlePipelineTeamGet)))
@@ -270,6 +275,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/pipeline/lead/{id}/op", s.auth.Require(s.requirePipeline(s.handlePipelineLeadOp)))
 	m.HandleFunc("POST /api/pipeline/task/{id}/gate", s.auth.Require(s.requirePipeline(s.handlePipelineGate)))
 	m.HandleFunc("POST /api/pipeline/task/{id}/run", s.auth.Require(s.requirePipeline(s.handlePipelineTaskRun)))
+	m.HandleFunc("GET /api/pipeline/task/{id}/files", s.auth.Require(s.requirePipeline(s.handlePipelineTaskFiles)))
+	m.HandleFunc("GET /api/pipeline/task/{id}/file", s.auth.Require(s.requirePipeline(s.handlePipelineTaskFile)))
 	m.HandleFunc("POST /api/pipeline/project/{id}/outbound", s.auth.Require(s.requirePipeline(s.handlePipelineProjectOutbound)))
 	m.HandleFunc("POST /api/pipeline/project/{id}/transmit", s.auth.Require(s.requirePipeline(s.handlePipelineProjectTransmit)))
 	m.HandleFunc("POST /api/pipeline/project/{id}/accept", s.auth.Require(s.requirePipeline(s.handlePipelineProjectAccept)))

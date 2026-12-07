@@ -140,6 +140,21 @@ func parseClaudeJSON(raw map[string]any, st *parseState) []Event {
 			events = append(events, Event{Type: EventError, Text: orDefaultStr(str(raw["result"]), "agent run reported is_error")})
 		}
 		return events
+	case "user":
+		// tool_result blocks: only failures matter downstream (the dispatch
+		// card marks the failed call red); successful results carry nothing
+		// the console shows.
+		msg, _ := raw["message"].(map[string]any)
+		blocks, _ := msg["content"].([]any)
+		var events []Event
+		for _, b := range blocks {
+			if block, ok := b.(map[string]any); ok && block["type"] == "tool_result" {
+				if isErr, _ := block["is_error"].(bool); isErr {
+					events = append(events, Event{Type: EventToolFail})
+				}
+			}
+		}
+		return events
 	default:
 		log.Printf("agent: claude-family: ignoring event type=%s", typ)
 		return nil

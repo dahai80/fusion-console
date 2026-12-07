@@ -306,8 +306,10 @@ instead of degrading.
 **Access and setup.** Pipeline is invite-only. Open the invite link
 (`/?pipeline_invite=<code>`) or paste the code on the locked page; the console
 verifies the Ed25519 signature offline and stores it as `factory_ai.invite`.
-Owners mint invites with `go run ./cmd/pipeline-invite -name <holder> -days <n>`
-(signing seed from `FUSION_PIPELINE_INVITE_KEY`). After unlocking, a
+Owners mint codes with `go run ./cmd/pipeline-invite -role admin|member -days <n>`
+(signing seed from `FUSION_PIPELINE_INVITE_KEY`). An admin code also opens the
+Settings → 邀请 tab, where that console mints, copies and removes member codes;
+a member code unlocks Pipeline only. After unlocking, a
 three-step wizard installs the pinned factory-ai engine (checksum-verified
 release download, pip fallback), starts the control plane and agent-studio
 (using the first enabled local gateway provider as the model), registers the

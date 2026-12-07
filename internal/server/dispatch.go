@@ -41,6 +41,8 @@ type dispatchArgs struct {
 	// usage, when set, receives the run's final accounting so a background
 	// run can store it on its own dispatch_runs row.
 	usage *dispatchUsage
+	// trace, when set, records the run's tool calls for the dispatch card.
+	trace *runTrace
 }
 
 // dispatchUsage is the cost/token accounting of one finished dispatch.
@@ -77,6 +79,16 @@ type bgRun struct {
 	// RetryInFlight: another run for the same conversation+worker is queued or
 	// running — soften the failure receipt so it does not read as the outcome.
 	RetryInFlight bool `json:"-"`
+	// Task-efficiency P1 (issue #163): retries/redispatches of the same
+	// conversation+worker+task share one work_item_id with distinct attempt
+	// numbers; the bill view reads them back from dispatch_runs.
+	WorkItemID string `json:"work_item_id,omitempty"`
+	Attempt    int    `json:"attempt,omitempty"`
+	// Tool-call trace (in memory only): the last steps plus per-kind counts,
+	// filled from trace when the registry is listed.
+	trace *runTrace
+	Steps []runStep      `json:"steps,omitempty"`
+	Calls map[string]int `json:"calls,omitempty"`
 }
 
 // dispatchToken returns the local loopback secret used by the MCP sidecar
@@ -240,6 +252,7 @@ func (s *Server) loadPersistedRuns() {
 			ConversationID: row.ConvID, User: row.User, Status: row.Status,
 			CostUSD: row.CostUSD, TokensIn: row.TokensIn, TokensOut: row.TokensOut,
 			Detail: row.Detail, Result: row.Result, Err: row.Error, Read: row.Read,
+			WorkItemID: row.WorkItemID, Attempt: row.Attempt,
 		}
 		if t, err := time.Parse(time.RFC3339, row.StartedAt); err == nil {
 			run.StartedAt = t
@@ -275,12 +288,19 @@ func (s *Server) persistRun(run *bgRun) error {
 		ElapsedS:   run.ElapsedS, CostUSD: run.CostUSD,
 		TokensIn: run.TokensIn, TokensOut: run.TokensOut,
 		Detail: run.Detail, Result: run.Result, Error: run.Err, Read: run.Read,
+		WorkItemID: run.WorkItemID, Attempt: run.Attempt,
 	}
 	var err error
 	if run.DBID == 0 {
 		if row.ID, err = s.store.CreateDispatchRun(row); err == nil {
 			run.DBID = row.ID
 			run.ID = row.ID // the DB row id is the canonical run id
+			// The store assigns the work item binding on insert; adopt it so
+			// the live registry and the bill view agree.
+			run.WorkItemID, run.Attempt = row.WorkItemID, row.Attempt
+			if run.WorkItemID != "" {
+				log.Printf("dispatch: run #%d bound to work item %s attempt %d", run.ID, run.WorkItemID, run.Attempt)
+			}
 		}
 	} else if run.ConversationID > 0 && !run.FinishedAt.IsZero() {
 		meta := fmt.Sprintf(`{"background_run":%d,"status":%q}`, run.ID, run.Status)
@@ -306,6 +326,9 @@ func (r *dispatchRegistry) list(convID int64) []bgRun {
 		}
 		if run.Status == "running" {
 			run.ElapsedS = int(time.Since(run.StartedAt).Seconds())
+		}
+		if run.trace != nil {
+			run.Steps, run.Calls = run.trace.snapshot()
 		}
 		out = append(out, run)
 	}
@@ -431,6 +454,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		ConversationID: convID,
 		User:           user,
 		Status:         "queued",
+		trace:          &runTrace{},
 	}
 	if err := s.persistRun(run); err != nil {
 		return "", err
@@ -469,6 +493,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		// the receipt and the weekly report show what the run used.
 		used := &dispatchUsage{}
 		args.usage = used
+		args.trace = run.trace
 		final, err := s.finishDispatch(ctx, convID, user, "run_agent", args, wk, cli, settings, budget, nil)
 
 		s.bg.mu.Lock()
@@ -754,7 +779,10 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 			switch ev.Type {
 			case agent.EventText:
 				full += capStream(ev.Text)
+			case agent.EventToolFail:
+				args.trace.fail()
 			case agent.EventTool:
+				args.trace.add(ev.ToolName, ev.ToolDetail)
 				s.runs.progress(args.Agent, ev.ToolDetail)
 				if send != nil {
 					send(map[string]any{"type": "tool", "tool": callName, "status": "progress",
@@ -826,6 +854,58 @@ func (s *Server) handleDispatches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"dispatches":     s.bg.list(convID),
 		"unread_by_conv": s.bg.unreadCounts(),
+	})
+}
+
+// handleDispatchBill serves the task-efficiency bill of one work item
+// (GET /api/dispatches/bill?id=WI-<n>, issue #163). Read leg only: it
+// aggregates dispatch_runs rows — never cost_log — so a run's own accounting
+// is never double counted against the chat cost ledger.
+func (s *Server) handleDispatchBill(w http.ResponseWriter, r *http.Request) {
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store unavailable"})
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if !strings.HasPrefix(id, "WI-") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid work item id"})
+		return
+	}
+	rows, err := s.store.ListDispatchRunsByWorkItem(id)
+	if err != nil {
+		serverError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if len(rows) == 0 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown work item"})
+		return
+	}
+	attempts := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		attempts = append(attempts, map[string]any{
+			"id": row.ID, "attempt": row.Attempt, "status": row.Status,
+			"started_at": row.StartedAt, "finished_at": row.FinishedAt,
+			"elapsed_s": row.ElapsedS, "cost_usd": row.CostUSD,
+			"tokens_in": row.TokensIn, "tokens_out": row.TokensOut,
+			"error": row.Error, "result": oneLine(row.Result, 500),
+		})
+	}
+	first := rows[0]
+	totals, err := s.store.ConversationDispatchTotals(first.ConvID)
+	if err != nil {
+		log.Printf("dispatch: bill %s conversation totals: %v", id, err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"work_item_id":    id,
+		"task":            first.Task,
+		"worker":          first.Worker,
+		"agent":           first.Agent,
+		"user":            first.User,
+		"conversation_id": first.ConvID,
+		"attempts":        attempts,
+		"stage": map[string]any{
+			"runs": totals.Runs, "tokens": totals.Tokens, "cost_usd": totals.CostUSD,
+		},
 	})
 }
 

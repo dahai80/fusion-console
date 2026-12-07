@@ -14,6 +14,7 @@ package server
 // project, starts the first stage and dispatches its role.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +25,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/dahai80/fusion-console/internal/config"
 )
 
 // pipelineStageNames are the display names of the factory-ai seeded stages.
@@ -41,6 +44,162 @@ func pipelineStageName(id string) string {
 type pipelineExecutor struct {
 	Name      string `json:"name"`
 	Installed bool   `json:"installed"`
+}
+
+type pipelineUserWorker struct {
+	Name           string `json:"name"`
+	Agent          string `json:"agent"`
+	Model          string `json:"model"`
+	ProviderID     string `json:"provider_id,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	WorkDir        string `json:"work_dir,omitempty"`
+	Installed      bool   `json:"installed"`
+}
+
+type pipelineAvailableModel struct {
+	ID           string `json:"id"`
+	ProviderID   string `json:"provider_id,omitempty"`
+	ProviderName string `json:"provider_name,omitempty"`
+	IsDefault    bool   `json:"is_default,omitempty"`
+	OnStudioGW   bool   `json:"on_studio_gateway"`
+}
+
+func (s *Server) executorInstalled(name string) bool {
+	cmd := name
+	if s.cfg != nil {
+		for _, a := range s.cfg.Agent {
+			if a.Name == name && strings.TrimSpace(a.Command) != "" {
+				cmd = strings.Fields(a.Command)[0]
+				break
+			}
+		}
+	}
+	if cmd == "" {
+		return false
+	}
+	_, err := exec.LookPath(cmd)
+	return err == nil
+}
+
+// pipelineMyWorkers returns the user's enabled console workers with resolved
+// model, permission mode, work dir and CLI install status so Pipeline team
+// roles can pick them directly in the setup wizard and Settings > 团队.
+func (s *Server) pipelineMyWorkers() []pipelineUserWorker {
+	out := []pipelineUserWorker{}
+	if s.cfg == nil {
+		return out
+	}
+	gw := s.studioGatewayProvider()
+	for _, wk := range s.cfg.Orchestrator.Workers {
+		name := strings.TrimSpace(wk.Name)
+		if name == "" || !wk.Enabled {
+			continue
+		}
+		agentName := strings.TrimSpace(wk.Agent)
+		st := s.agentSettings(agentName)
+		model := strings.TrimSpace(wk.Model)
+		if model == "" {
+			model = strings.TrimSpace(st.Model)
+		}
+		provID := strings.TrimSpace(wk.ProviderID)
+		if provID == "" {
+			provID = strings.TrimSpace(st.ProviderID)
+		}
+		if model == "" {
+			if p, ok := s.providerByID(provID); ok {
+				model = strings.TrimSpace(p.DefaultModel())
+			} else if gw != nil {
+				model = strings.TrimSpace(gw.DefaultModel())
+			}
+		}
+		perm := strings.TrimSpace(wk.PermissionMode)
+		if perm == "" {
+			perm = strings.TrimSpace(st.PermissionMode)
+		}
+		out = append(out, pipelineUserWorker{
+			Name:           name,
+			Agent:          agentName,
+			Model:          model,
+			ProviderID:     provID,
+			PermissionMode: perm,
+			WorkDir:        strings.TrimSpace(wk.WorkDir),
+			Installed:      s.executorInstalled(agentName),
+		})
+	}
+	return out
+}
+
+// pipelineAvailableModels collects models selectable for Pipeline roles. When
+// the console has a loopback gateway provider (what agent-studio calls), it
+// serves that gateway's configured pool plus any live /v1/models entries;
+// otherwise it falls back to all enabled providers so the picker stays useful.
+func (s *Server) pipelineAvailableModels(ctx context.Context) []pipelineAvailableModel {
+	out := []pipelineAvailableModel{}
+	if s.cfg == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	add := func(id string, p *config.Provider, isDefault, onStudio bool) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		item := pipelineAvailableModel{ID: id, IsDefault: isDefault, OnStudioGW: onStudio}
+		if p != nil {
+			item.ProviderID = p.ID
+			item.ProviderName = p.Name
+		}
+		out = append(out, item)
+	}
+	addProvider := func(p *config.Provider, onStudio bool) {
+		def := strings.TrimSpace(p.DefaultModel())
+		if def != "" {
+			add(def, p, onStudio, onStudio)
+		}
+		for _, m := range p.Models {
+			add(m, p, onStudio && strings.TrimSpace(m) == def, onStudio)
+		}
+		if s.models != nil {
+			if key, err := config.GetAPIKey(providerKeyID(p)); err == nil && strings.TrimSpace(key) != "" {
+				fctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+				live, ferr := s.models.Fetch(fctx, modelBaseURL(p), key)
+				cancel()
+				if ferr == nil {
+					for _, m := range live {
+						add(m, p, onStudio && strings.TrimSpace(m) == def, onStudio)
+					}
+				}
+			}
+		}
+	}
+	if gw := s.studioGatewayProvider(); gw != nil {
+		addProvider(gw, true)
+		return out
+	}
+	for i := range s.cfg.Provider {
+		p := &s.cfg.Provider[i]
+		if !p.Enabled {
+			continue
+		}
+		addProvider(p, false)
+	}
+	return out
+}
+
+// teamWorkersSupportModel reports whether the running factory-ai daemon knows
+// the worker.model field (v0.1.4+, which always emits the "model" key).
+func teamWorkersSupportModel(team map[string]any) bool {
+	raw, ok := team["workers"].([]any)
+	if !ok || len(raw) == 0 {
+		return true
+	}
+	first, ok := raw[0].(map[string]any)
+	if !ok {
+		return true
+	}
+	_, has := first["model"]
+	return has
 }
 
 // pipelineExecutors lists the agent CLIs the console knows, marking which
@@ -62,7 +221,11 @@ func (s *Server) pipelineExecutors() []pipelineExecutor {
 	}
 	if s.cfg != nil {
 		for _, a := range s.cfg.Agent {
-			add(a.Name, strings.Fields(a.Command + " ")[0])
+			cmd := ""
+			if fields := strings.Fields(a.Command); len(fields) > 0 {
+				cmd = fields[0]
+			}
+			add(a.Name, cmd)
 		}
 	}
 	for _, n := range []string{"claude", "fusion-code", "codex", "opencode"} {
@@ -95,15 +258,21 @@ func (s *Server) handlePipelineTeamGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"team":              team,
-		"executors":         s.pipelineExecutors(),
-		"local_endpoint_up": localModelEndpointUp(),
-		"stage_names":       pipelineStageNames,
+		"team":                  team,
+		"executors":             s.pipelineExecutors(),
+		"my_workers":            s.pipelineMyWorkers(),
+		"available_models":      s.pipelineAvailableModels(r.Context()),
+		"local_endpoint_up":     localModelEndpointUp(),
+		"stage_names":           pipelineStageNames,
+		"engine_supports_model": teamWorkersSupportModel(team),
+		"studio_supports_model": s.studioSupportsMemberModel(),
 	})
 }
 
 // handlePipelineTeamUpdate forwards the edited roles verbatim (factory-ai
-// validates and rejects unknown fields; its message is surfaced as-is).
+// validates and rejects unknown fields; its message is surfaced as-is). If an
+// older factory-ai daemon rejects the "model" field, empty pins are stripped
+// and retried transparently while non-empty pins return a clear upgrade prompt.
 func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Workers    []map[string]any  `json:"workers"`
@@ -117,6 +286,9 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要一个角色"})
 		return
 	}
+	if !s.factoryAIMapsPermModes() {
+		normalizePipelinePermissionModes(req.Workers)
+	}
 	params := map[string]any{"workers": req.Workers}
 	if len(req.StageRoles) > 0 {
 		params["stage_roles"] = req.StageRoles
@@ -124,6 +296,35 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 	var out map[string]any
 	if err := s.factoryAI.call("team.update", params, &out); err != nil {
 		var re *pipelineRPCError
+		if errors.As(err, &re) && re.Code == -32602 && strings.Contains(re.Message, `unknown field "model"`) {
+			hasModel := false
+			stripped := make([]map[string]any, 0, len(req.Workers))
+			for _, wk := range req.Workers {
+				if m, _ := wk["model"].(string); strings.TrimSpace(m) != "" {
+					hasModel = true
+				}
+				cp := make(map[string]any, len(wk))
+				for k, v := range wk {
+					if k != "model" {
+						cp[k] = v
+					}
+				}
+				stripped = append(stripped, cp)
+			}
+			if hasModel {
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": "Pipeline 引擎版本过旧，暂不支持保存所选模型：请到 设置 › 系统 点「检查并修复」升级引擎后重试",
+					"code":  "engine_outdated",
+				})
+				return
+			}
+			params["workers"] = stripped
+			if err = s.factoryAI.call("team.update", params, &out); err == nil {
+				log.Printf("server: pipeline team updated (%d roles, stripped empty model for older engine)", len(req.Workers))
+				writeJSON(w, http.StatusOK, map[string]any{"team": out})
+				return
+			}
+		}
 		if errors.As(err, &re) && (re.Code == -32602 || re.Code == -32000) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": re.Message})
 			return
@@ -133,6 +334,36 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 	}
 	log.Printf("server: pipeline team updated (%d roles)", len(req.Workers))
 	writeJSON(w, http.StatusOK, map[string]any{"team": out})
+}
+
+// pipelineUnsupportedPermModes are Claude-CLI permission names that engines
+// before factoryAIPermMapVersion forward to agent-studio unmapped, where
+// teams.register rejects them ("unknown permission mode") and every run
+// breaks. Those engines also reject agent-studio's own names, so on an old
+// engine the modes are dropped and the role falls back to the default mode.
+var pipelineUnsupportedPermModes = map[string]bool{"bypassPermissions": true, "acceptEdits": true}
+
+// factoryAIMapsPermModes reports whether the configured engine binary (the
+// one the daemon is started from) maps those modes itself; unknown = no.
+func (s *Server) factoryAIMapsPermModes() bool {
+	if s.cfg == nil {
+		return false
+	}
+	bin := expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary))
+	if bin == "" || !isExecutable(bin) {
+		return false
+	}
+	v := factoryAIVersionOf(bin)
+	return v != "" && versionAtLeast(v, factoryAIPermMapVersion)
+}
+
+func normalizePipelinePermissionModes(workers []map[string]any) {
+	for _, wk := range workers {
+		if m, _ := wk["permission_mode"].(string); pipelineUnsupportedPermModes[strings.TrimSpace(m)] {
+			log.Printf("server: pipeline role %v permission_mode %q unsupported by agent-studio, using default", wk["name"], m)
+			delete(wk, "permission_mode")
+		}
+	}
 }
 
 // deriveLeadTitle picks a short title from free text: the first non-empty

@@ -28,6 +28,12 @@ def write_plist(path, spec):
     os.replace(temp, path)
 
 
+def ensure_run_at_load(path, spec):
+    """Start Console as soon as launchd loads the job at login, not when a health check kickstarts it."""
+    if spec.get("RunAtLoad") is not True:
+        write_plist(path, dict(spec, RunAtLoad=True))
+
+
 def check_existing_job(job, binary, url, port):
     info = job_info(job)
     pid = re.search(r"^\s*pid = (\d+)$", info, re.MULTILINE)
@@ -85,6 +91,7 @@ def install(console_plist):
     helper_plist = agents / (helper_label + ".plist")
     if existing:
         check_existing_job(job, binary, url, port)
+        ensure_run_at_load(plist, spec)
     else:
         if binary.exists() or (binary.parent / update.FILES[1]).exists() or job_info(job):
             raise RuntimeError("An installation already exists. Pass its running user LaunchAgent with --console-plist.")

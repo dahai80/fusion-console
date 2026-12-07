@@ -64,5 +64,31 @@ class UpdaterTest(unittest.TestCase):
         self.assertFalse(self.worker.snapshot()["available"])
 
 
+    def test_restart_reloads_agent_so_btm_records_new_program(self):
+        plist = self.root / "test.plist"
+        plist.write_text("<plist/>")
+        self.worker.config["plist"] = str(plist)
+        calls = []
+        def run(args, **kw):
+            calls.append(args)
+            if args[1] == "bootstrap" and len([c for c in calls if c[1] == "bootstrap"]) == 1:
+                raise update.subprocess.CalledProcessError(5, args)
+        with patch.object(update.subprocess, "run", side_effect=run), patch.object(update.time, "sleep"):
+            self.worker.restart()
+        self.assertEqual(calls[0], ["/bin/launchctl", "bootout", "gui/501/test"])
+        self.assertEqual(calls[1:], [["/bin/launchctl", "bootstrap", "gui/501", str(plist)]] * 2)
+        self.assertFalse(any(c[1] == "kickstart" for c in calls))
+
+    def test_restart_without_plist_falls_back_to_kickstart(self):
+        self.worker.config["plist"] = str(self.root / "missing.plist")
+        calls = []
+        with patch.object(update.subprocess, "run", side_effect=lambda args, **kw: calls.append(args)):
+            self.worker.restart()
+        self.assertEqual(calls, [["/bin/launchctl", "kickstart", "-k", "gui/501/test"]])
+
+    def test_default_plist_follows_job_label(self):
+        self.assertEqual(self.worker.plist(), Path.home() / "Library" / "LaunchAgents" / "test.plist")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,8 @@ export type Message = {
 
 // ApiError carries the daemon's structured reason_code (issue #45 F1) when
 // the backend classified the failure; plain Error otherwise.
-export type PipelineAccess = { allowed: boolean; holder?: string; expires?: number; reason?: string };
+export type PipelineAccess = { allowed: boolean; role?: "admin" | "member"; holder?: string; expires?: number; reason?: string };
+export type PipelineIssuedInvite = { id: string; name?: string; code: string; created: number; expires?: number };
 export type PipelineSetupStep = { id: string; label: string; status: "pending" | "running" | "done" | "error"; detail?: string };
 export type PipelineSetup = {
   access: PipelineAccess;
@@ -82,12 +83,29 @@ export type PipelineWorker = {
   model_family: string;
   work_dir: string;
   model_tier: string;
+  model: string;
   budget_tokens: number;
   max_concurrency: number;
   permission_mode: string;
   tool_allowlist: string[];
   context: string;
   run_timeout_minutes: number;
+};
+export type PipelineUserWorker = {
+  name: string;
+  agent: string;
+  model: string;
+  provider_id?: string;
+  permission_mode?: string;
+  work_dir?: string;
+  installed: boolean;
+};
+export type PipelineAvailableModel = {
+  id: string;
+  provider_id?: string;
+  provider_name?: string;
+  is_default?: boolean;
+  on_studio_gateway: boolean;
 };
 export type PipelineTeam = {
   team: string;
@@ -100,8 +118,12 @@ export type PipelineTeam = {
 export type PipelineTeamRes = {
   team: PipelineTeam;
   executors: { name: string; installed: boolean }[];
+  my_workers?: PipelineUserWorker[];
+  available_models?: PipelineAvailableModel[];
   local_endpoint_up: boolean;
   stage_names: Record<string, string>;
+  engine_supports_model?: boolean;
+  studio_supports_model?: boolean;
 };
 export type PipelineIntakeRes = {
   lead_id: string;
@@ -308,6 +330,9 @@ export const api = {
   dismissDispatch: (id: number) =>
     req<{ ok: boolean }>(`/api/dispatches/${id}/dismiss`, { method: "POST" }),
   clearDispatches: () => req<{ ok: boolean }>("/api/dispatches/clear", { method: "POST" }),
+  // Task-efficiency bill (issue #163): one work item's dispatch_runs rows.
+  dispatchBill: (workItemId: string) =>
+    req<DispatchBill>(`/api/dispatches/bill?id=${encodeURIComponent(workItemId)}`),
   harnessReport: (convId: number) =>
     req<HarnessReport>(`/api/harness/report?conv_id=${convId}`),
   failuresList: () => req<{ failures: FailureRow[] }>("/api/failures"),
@@ -359,8 +384,14 @@ export const api = {
     req<PipelineStateRes>("/api/pipeline/state"),
   pipelineAccess: () =>
     req<PipelineAccess>("/api/pipeline/access"),
-  pipelineAccessRedeem: (invite: string) =>
-    req<PipelineAccess>("/api/pipeline/access", { method: "POST", body: JSON.stringify({ invite }) }),
+  pipelineAccessRedeem: (invite: string, force = false) =>
+    req<PipelineAccess>("/api/pipeline/access", { method: "POST", body: JSON.stringify({ invite, force }) }),
+  pipelineInvites: () =>
+    req<{ self: string; items: PipelineIssuedInvite[] }>("/api/pipeline/invites"),
+  pipelineInviteCreate: (name: string, days: number) =>
+    req<PipelineIssuedInvite>("/api/pipeline/invites", { method: "POST", body: JSON.stringify({ name, days }) }),
+  pipelineInviteDelete: (id: string) =>
+    req<{ ok: boolean }>(`/api/pipeline/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pipelineSetup: () =>
     req<PipelineSetup>("/api/pipeline/setup"),
   pipelineSetupStart: () =>
@@ -401,6 +432,10 @@ export const api = {
     req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
   pipelineRetro: (projectId: string) =>
     req<PipelineRetroRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/retro`),
+  pipelineFiles: (code: string) =>
+    req<PipelineFilesRes>(`/api/pipeline/task/${encodeURIComponent(code)}/files`),
+  pipelineFileUrl: (code: string, path: string) =>
+    `/api/pipeline/task/${encodeURIComponent(code)}/file?path=${encodeURIComponent(path)}`,
   pipelineSourceBrowse: (id: string, limit?: number) =>
     req<PipelineBrowseRes>(`/api/pipeline/source/${encodeURIComponent(id)}/browse${limit ? `?limit=${limit}` : ""}`),
   pipelineSourceIngest: (id: string, uid: number) =>
@@ -489,6 +524,10 @@ export type PipelineRetro = {
   variance_pct: number | null;
   generated_at: string;
 };
+
+export type PipelineFileKind = "html" | "doc" | "code" | "data" | "image" | "other";
+export type PipelineFile = { path: string; size: number; mtime: string; kind: PipelineFileKind };
+export type PipelineFilesRes = { dir: string; files: PipelineFile[]; preview?: string; truncated?: boolean };
 
 export type PipelineRetroRes = {
   source?: "api" | "offline";
@@ -693,6 +732,43 @@ export type DispatchRun = {
   result: string;
   error?: string;
   read: boolean;
+  // Task-efficiency P1 (issue #163): retries/redispatches of the same
+  // request share one work_item_id with distinct attempt numbers.
+  work_item_id?: string;
+  attempt?: number;
+  // Tool-call trace of a background run (in memory on the server): the
+  // newest steps plus per-kind counts covering every call ("fail" included).
+  steps?: RunStep[];
+  calls?: Record<string, number>;
+};
+
+// One tool call of a background run: k = look | run | edit | web | agent | tool.
+export type RunStep = { k: string; s?: string; at?: number; fail?: boolean };
+
+// Task-efficiency bill (issue #163): one work item's attempts read back from
+// dispatch_runs — never cost_log, so run accounting is not double counted.
+export type DispatchBillAttempt = {
+  id: number;
+  attempt: number;
+  status: DispatchRun["status"];
+  started_at: string;
+  finished_at: string;
+  elapsed_s: number;
+  cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  error?: string;
+  result?: string;
+};
+export type DispatchBill = {
+  work_item_id: string;
+  task: string;
+  worker: string;
+  agent: string;
+  user: string;
+  conversation_id: number;
+  attempts: DispatchBillAttempt[];
+  stage: { runs: number; tokens: number; cost_usd: number };
 };
 
 // Harness sidecar report (issue #78): funnel snapshot + failure attribution

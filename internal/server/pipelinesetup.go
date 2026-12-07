@@ -52,8 +52,13 @@ import (
 )
 
 // factoryAIPinnedVersion is the daemon release this console is built and
-// tested against (team.get/update/sync landed in v0.1.1).
-const factoryAIPinnedVersion = "v0.1.2"
+// tested against (per-worker model pin landed in v0.1.4; v0.1.5 maps
+// acceptEdits/bypassPermissions to agent-studio's approved/bypass).
+const factoryAIPinnedVersion = "v0.1.5"
+
+// factoryAIPermMapVersion is the first daemon release that translates the
+// Claude permission names to agent-studio's names at teams.register.
+const factoryAIPermMapVersion = "v0.1.5"
 
 // factoryAIReleaseBase is the release download root; a var so tests can
 // point it at an httptest server.
@@ -67,17 +72,20 @@ type pipelineSetupStep struct {
 }
 
 type pipelineSetupState struct {
-	mu          sync.Mutex
-	cfgMu       sync.Mutex // serializes config.json writes from setup + invite
-	running     bool
-	steps       []pipelineSetupStep
-	errMsg      string   // human-readable failure
-	errRaw      string   // raw tail for the details pane
-	logs        []string // bounded progress log
-	finished    time.Time
-	userStopped bool // the user stopped the daemon: the supervisor leaves it down
-	superOnce   sync.Once
-	procMu      sync.Mutex // one start attempt at a time (setup job vs supervisor)
+	mu                   sync.Mutex
+	cfgMu                sync.Mutex // serializes config.json writes from setup + invite
+	running              bool
+	steps                []pipelineSetupStep
+	errMsg               string   // human-readable failure
+	errRaw               string   // raw tail for the details pane
+	logs                 []string // bounded progress log
+	finished             time.Time
+	userStopped          bool // the user stopped the daemon: the supervisor leaves it down
+	superOnce            sync.Once
+	procMu               sync.Mutex // one start attempt at a time (setup job vs supervisor)
+	studioModelCheckedAt time.Time
+	studioModelSupported bool
+	autoReinstallAt      time.Time // last supervisor-initiated setup after a pin bump
 }
 
 func newSetupSteps() []pipelineSetupStep {
@@ -669,7 +677,13 @@ func (s *Server) stopFactoryAIDaemon() error {
 	if err != nil {
 		return err
 	}
+	// The pid file may hold a launcher wrapper (the pip-installed engine is a
+	// python shim that runs the Go daemon as a child) rather than the daemon
+	// itself. Signalling only that pid left the daemon orphaned and still
+	// serving, so an engine upgrade never took effect. Signal the whole
+	// process group the daemon was started in (detachProcess -> setsid).
 	_ = p.Signal(syscall.SIGTERM)
+	signalProcessGroup(pid, syscall.SIGTERM)
 	for i := 0; i < 40; i++ {
 		if !s.factoryAIDaemonRunning() {
 			_ = os.Remove(factoryAIPidFile())
@@ -678,6 +692,7 @@ func (s *Server) stopFactoryAIDaemon() error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	_ = p.Kill()
+	signalProcessGroup(pid, syscall.SIGKILL)
 	time.Sleep(300 * time.Millisecond)
 	if s.factoryAIDaemonRunning() {
 		return errors.New("daemon still answers after kill")
@@ -739,6 +754,66 @@ func (s *Server) ensureStudio(ctx context.Context, st *pipelineSetupState) error
 
 var errNoLocalGateway = errors.New("no enabled loopback model provider with a key")
 
+// studioGatewayProvider returns the first enabled loopback provider (with a
+// configured key id or gateway type) that agent-studio uses for model calls.
+func (s *Server) studioGatewayProvider() *config.Provider {
+	if s.cfg == nil {
+		return nil
+	}
+	for i := range s.cfg.Provider {
+		p := &s.cfg.Provider[i]
+		if !p.Enabled {
+			continue
+		}
+		if p.Type != config.ProviderGateway && strings.TrimSpace(p.APIKeyID) == "" {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(modelBaseURL(p)))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		if ip := net.ParseIP(u.Hostname()); strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback()) {
+			return p
+		}
+	}
+	return nil
+}
+
+// probeStudioMemberModel checks whether the installed agent-studio runtime
+// supports per-member model pins (dahai80/fusion-agent-studio#849). Overridden
+// in tests to avoid spawning python.
+var probeStudioMemberModel = func(py string) bool {
+	if py == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := exec.CommandContext(ctx, py, "-c",
+		"import agent_runtime.dispatchers.teams as t; raise SystemExit(0 if hasattr(t, 'member_model') else 1)").Run()
+	return err == nil
+}
+
+// studioSupportsMemberModel caches probeStudioMemberModel for 30s so repeated
+// TeamEditor loads do not fork python on every request.
+func (s *Server) studioSupportsMemberModel() bool {
+	st := &s.pipeSetup
+	st.mu.Lock()
+	if !st.studioModelCheckedAt.IsZero() && time.Since(st.studioModelCheckedAt) < 30*time.Second {
+		v := st.studioModelSupported
+		st.mu.Unlock()
+		return v
+	}
+	st.mu.Unlock()
+
+	ok := probeStudioMemberModel(s.studioPythonWithRuntime())
+
+	st.mu.Lock()
+	st.studioModelCheckedAt = time.Now()
+	st.studioModelSupported = ok
+	st.mu.Unlock()
+	return ok
+}
+
 // studioModelEnv is what agent-studio needs to reach a model: it calls the
 // fusion-gateway at FUSION_GATEWAY_URL with FUSION_GATEWAY_API_KEY and
 // discovers the served model from /v1/models. The console already has that
@@ -791,6 +866,13 @@ func spawnStudio(py string, extraEnv []string) error {
 	}
 	defer lf.Close()
 	start, _ := lf.Seek(0, io.SeekEnd)
+	// A daemon whose socket was replaced by an earlier doomed start still
+	// holds the TCP ports; stop it (agent-studio only) so this start can bind.
+	if pid, err := reclaimStrandedStudio(); err != nil {
+		log.Printf("server: agent-studio reclaim skipped: %v", err)
+	} else if pid != 0 {
+		log.Printf("server: stopped stranded agent-studio pid=%d (socket gone, HTTP port still held)", pid)
+	}
 	cmd := exec.Command(py, "-m", "agent_runtime.daemon_server")
 	cmd.Env = append(append(os.Environ(), "no_proxy=127.0.0.1,localhost,::1", "NO_PROXY=127.0.0.1,localhost,::1"), extraEnv...)
 	// agent-studio picks its socket as $FUSION_SOCKET_DIR/fusion-studio.sock
@@ -833,6 +915,9 @@ func spawnStudio(py string, extraEnv []string) error {
 // studioStartError maps the known start failures to an actionable message.
 func studioStartError(err error) error {
 	if strings.Contains(err.Error(), "address already in use") {
+		if holder := studioPortHolder(); holder != "" {
+			return humanErr("执行团队服务的端口（11433/11442/11457）被占用："+holder+"，关掉它后点重试", err)
+		}
 		return humanErr("执行团队服务的端口（11433/11442/11457）被占用，可能已有另一个 agent-studio 在运行：关掉它后点重试", err)
 	}
 	return err
@@ -877,6 +962,10 @@ func (s *Server) runPipelineSetup() {
 	}
 
 	st.setStep("engine", "running", "")
+	oldBin := ""
+	if s.cfg != nil {
+		oldBin = expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary))
+	}
 	bin, err := s.ensureFactoryAIEngine(ctx, st)
 	if err != nil {
 		fail("engine", "准备引擎失败", err)
@@ -893,6 +982,14 @@ func (s *Server) runPipelineSetup() {
 	st.userStopped = false
 	st.mu.Unlock()
 	st.procMu.Lock()
+	// When ensureFactoryAIEngine installed a newer binary than the running
+	// daemon was started from, restart the daemon so the upgrade takes effect.
+	if oldBin != "" && oldBin != bin && s.factoryAIDaemonRunning() {
+		st.logf("upgrading daemon binary: %s -> %s", oldBin, bin)
+		if serr := s.stopFactoryAIDaemon(); serr != nil {
+			st.logf("stop old daemon before upgrade: %v", serr)
+		}
+	}
 	err = s.startFactoryAIDaemon()
 	st.procMu.Unlock()
 	if err != nil {
@@ -1045,12 +1142,50 @@ func (s *Server) pipelineSelfHeal() {
 		}
 	}
 	if !s.factoryAIDaemonRunning() {
-		if err := s.startFactoryAIDaemon(); err != nil && !errors.Is(err, errEngineMissing) {
-			log.Printf("server: pipeline supervisor: daemon restart failed: %v", err)
-		} else if err == nil {
+		err := s.startFactoryAIDaemon()
+		switch {
+		case err == nil:
 			log.Printf("server: pipeline supervisor: daemon restarted")
+		case errors.Is(err, errEngineMissing):
+			// A console update can raise factoryAIPinnedVersion while the old
+			// daemon keeps running; after the next reboot nothing satisfies the
+			// pin and the pipeline stays down silently. If the pipeline was set
+			// up before, rerun setup (same as the user's retry) to install it.
+			prev := ""
+			if s.cfg != nil {
+				prev = strings.TrimSpace(s.cfg.FactoryAI.Binary)
+			}
+			st.mu.Lock()
+			due := engineReinstallDue(prev, st.autoReinstallAt, time.Now())
+			if due && !st.running {
+				st.autoReinstallAt = time.Now()
+				st.running = true
+				st.steps = newSetupSteps()
+				st.errMsg, st.errRaw = "", ""
+				st.logs = nil
+				go s.runPipelineSetup()
+			} else {
+				due = false
+			}
+			st.mu.Unlock()
+			if due {
+				log.Printf("server: pipeline supervisor: engine %s not installed (was %s), rerunning setup", factoryAIPinnedVersion, prev)
+			}
+		default:
+			log.Printf("server: pipeline supervisor: daemon restart failed: %v", err)
 		}
 	}
+}
+
+// engineAutoReinstallEvery throttles supervisor-initiated setup so a failing
+// download is retried at most twice an hour, not every tick.
+const engineAutoReinstallEvery = 30 * time.Minute
+
+// engineReinstallDue reports whether the supervisor should rerun setup for a
+// missing pinned engine: only when a previous setup recorded a binary (a fresh
+// install stays a manual choice) and the last automatic attempt is old enough.
+func engineReinstallDue(prevBin string, last, now time.Time) bool {
+	return prevBin != "" && (last.IsZero() || now.Sub(last) >= engineAutoReinstallEvery)
 }
 
 // ---------- helpers ----------

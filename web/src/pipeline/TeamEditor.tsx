@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, Loader2, Plus, SlidersHorizontal, Trash2, Users } from "lucide-react";
-import { api, type PipelineTeamRes, type PipelineWorker } from "../api";
+import { AlertTriangle, ChevronDown, Clock, Loader2, Plus, SlidersHorizontal, Trash2, Users } from "lucide-react";
+import { api, type PipelineAvailableModel, type PipelineTeamRes, type PipelineUserWorker, type PipelineWorker } from "../api";
 import { Button } from "../components/ui";
 
 // Role editor shared by the setup wizard (step 2) and Settings > 团队. The
@@ -16,12 +16,39 @@ const FAMILIES = ["glm", "qwen", "kimi", "deepseek", "claude", "gpt", "gemini"];
 const NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const policyLabel: Record<string, string> = { "local-only": "仅本地", "cloud-allowed-with-approval": "可用云模型" };
 const tierLabel: Record<string, string> = { "": "自动", cheap: "省钱", strong: "最强" };
+// The engine (v0.1.5+) maps acceptEdits/bypassPermissions to agent-studio's approved/bypass.
 const permLabel: Record<string, string> = { "": "默认", default: "逐项确认", acceptEdits: "自动改文件", plan: "只出方案", bypassPermissions: "全部放行" };
+const permOK = (m: string | undefined) => m !== undefined && Object.prototype.hasOwnProperty.call(permLabel, m);
 
 const blankWorker = (name: string, cli: string, policy: string): PipelineWorker => ({
-    name, label: "", description: "", cli, provider_policy: policy, model_family: "", work_dir: "", model_tier: "",
+    name, label: "", description: "", cli, provider_policy: policy, model_family: "", work_dir: "", model_tier: "", model: "",
     budget_tokens: 0, max_concurrency: 0, permission_mode: "", tool_allowlist: [], context: "", run_timeout_minutes: 0,
 });
+
+function inferModelFamily(model: string): string {
+    const m = model.trim().toLowerCase();
+    if (!m) return "";
+    if (m.includes("claude")) return "claude";
+    if (m.includes("gpt") || /^o[134]([-.]|$)/.test(m)) return "gpt";
+    if (m.includes("glm")) return "glm";
+    if (m.includes("qwen")) return "qwen";
+    if (m.includes("deepseek")) return "deepseek";
+    if (m.includes("kimi") || m.includes("moonshot")) return "kimi";
+    if (m.includes("gemini")) return "gemini";
+    return "";
+}
+
+function matchMyWorker(w: PipelineWorker, myWorkers: PipelineUserWorker[]): PipelineUserWorker | undefined {
+    const model = (w.model ?? "").trim();
+    if (!model) return undefined;
+    const exact = myWorkers.find(
+        (wk) => wk.model === model && (!wk.agent || wk.agent === w.cli) && wk.work_dir && wk.work_dir === w.work_dir,
+    );
+    if (exact) return exact;
+    return myWorkers.find(
+        (wk) => wk.model === model && (!wk.agent || wk.agent === w.cli) && !wk.work_dir,
+    );
+}
 
 type Props = {
     mode: "wizard" | "settings";
@@ -40,6 +67,7 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
     const [loadErr, setLoadErr] = useState("");
     const [saving, setSaving] = useState(false);
     const [msg, setMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+    const [explicitModelPick, setExplicitModelPick] = useState<Record<string, string>>({});
     const labelRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
     const load = () => {
@@ -47,9 +75,10 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
         api.pipelineTeam()
             .then((res) => {
                 setData(res);
-                const ws = res.team.workers.map((w) => ({ ...w, tool_allowlist: w.tool_allowlist ?? [] }));
+                const ws = res.team.workers.map((w) => ({ ...w, model: w.model ?? "", tool_allowlist: w.tool_allowlist ?? [] }));
                 const roles = Object.fromEntries(res.team.stages.map((s) => [s.id, s.role]));
                 setOriginal(JSON.stringify({ ws, roles }));
+                setExplicitModelPick({});
                 // Wizard: fit the seeded defaults to this machine so the first
                 // dispatch does not fail on a missing CLI or local endpoint.
                 if (mode === "wizard") {
@@ -74,6 +103,10 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
     useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const installed = useMemo(() => new Set((data?.executors ?? []).filter((e) => e.installed).map((e) => e.name)), [data]);
+    const myWorkers = useMemo(() => data?.my_workers ?? [], [data]);
+    const availableModels = useMemo(() => data?.available_models ?? [], [data]);
+    const defaultModelId = useMemo(() => availableModels.find((m) => m.is_default)?.id ?? "", [availableModels]);
+    const workerWorkDirs = useMemo(() => new Set(myWorkers.map((wk) => wk.work_dir).filter(Boolean) as string[]), [myWorkers]);
     const executorNames = useMemo(() => {
         const names = new Set((data?.executors ?? []).map((e) => e.name));
         workers.forEach((w) => w.cli && names.add(w.cli));
@@ -83,14 +116,70 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
     const stageName = (id: string) => data?.stage_names?.[id] ?? id;
     const limits = data?.team.limits;
     const dirty = JSON.stringify({ ws: workers, roles: stageRoles }) !== original;
+    const hasPinnedModel = useMemo(() => workers.some((w) => Boolean(w.model?.trim())), [workers]);
+    const engineSupportsModel = data?.engine_supports_model !== false;
+    const studioSupportsModel = data?.studio_supports_model !== false;
 
     const patch = (name: string, p: Partial<PipelineWorker>) =>
         setWorkers((ws) => ws.map((w) => (w.name === name ? { ...w, ...p } : w)));
+
+    const selectionValueOf = (w: PipelineWorker): string => {
+        const model = (w.model ?? "").trim();
+        if (!model) return "";
+        if (explicitModelPick[w.name] === model) return `model:${model}`;
+        const matched = matchMyWorker(w, myWorkers);
+        if (matched) return `worker:${matched.name}`;
+        return `model:${model}`;
+    };
+
+    const applyAssignee = (roleName: string, val: string) => {
+        const cur = workers.find((w) => w.name === roleName);
+        if (!cur) return;
+        if (!val) {
+            setExplicitModelPick((m) => { const n = { ...m }; delete n[roleName]; return n; });
+            const nextPatch: Partial<PipelineWorker> = { model: "" };
+            if (cur.work_dir && workerWorkDirs.has(cur.work_dir)) nextPatch.work_dir = "";
+            patch(roleName, nextPatch);
+            return;
+        }
+        if (val.startsWith("worker:")) {
+            const wkName = val.slice("worker:".length);
+            const wk = myWorkers.find((x) => x.name === wkName);
+            if (!wk) return;
+            setExplicitModelPick((m) => { const n = { ...m }; delete n[roleName]; return n; });
+            const fam = inferModelFamily(wk.model);
+            patch(roleName, {
+                model: wk.model,
+                ...(wk.agent ? { cli: wk.agent } : {}),
+                ...(fam ? { model_family: fam } : {}),
+                ...(wk.permission_mode && permOK(wk.permission_mode) ? { permission_mode: wk.permission_mode } : {}),
+                work_dir: wk.work_dir ?? "",
+            });
+            return;
+        }
+        if (val.startsWith("model:")) {
+            const modelId = val.slice("model:".length);
+            setExplicitModelPick((m) => ({ ...m, [roleName]: modelId }));
+            const fam = inferModelFamily(modelId);
+            const nextPatch: Partial<PipelineWorker> = {
+                model: modelId,
+                ...(fam ? { model_family: fam } : {}),
+            };
+            if (cur.work_dir && workerWorkDirs.has(cur.work_dir)) nextPatch.work_dir = "";
+            patch(roleName, nextPatch);
+        }
+    };
 
     const rename = (oldName: string, next: string) => {
         setWorkers((ws) => ws.map((w) => (w.name === oldName ? { ...w, name: next } : w)));
         setStageRoles((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v === oldName ? next : v])));
         setNewNames((s) => { const n = new Set(s); n.delete(oldName); n.add(next); return n; });
+        setExplicitModelPick((m) => {
+            if (!(oldName in m)) return m;
+            const n = { ...m, [next]: m[oldName] };
+            delete n[oldName];
+            return n;
+        });
         setOpen(next);
     };
 
@@ -141,14 +230,22 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
         setMsg(null);
         api.pipelineTeamUpdate({ workers, stage_roles: stageRoles })
             .then((res) => {
-                const ws = res.team.workers.map((w) => ({ ...w, tool_allowlist: w.tool_allowlist ?? [] }));
+                const ws = res.team.workers.map((w) => ({ ...w, model: w.model ?? "", tool_allowlist: w.tool_allowlist ?? [] }));
                 const roles = Object.fromEntries(res.team.stages.map((s) => [s.id, s.role]));
                 setWorkers(ws);
                 setStageRoles(roles);
                 setOriginal(JSON.stringify({ ws, roles }));
                 setNewNames(new Set());
                 const pending = res.team.sync?.pending || res.team.sync_error;
-                setMsg({ tone: "ok", text: pending ? "已保存，有任务在跑，空闲后自动生效" : "已保存并同步到执行团队" });
+                const pinned = ws.some((w) => Boolean(w.model?.trim()));
+                setMsg({
+                    tone: "ok",
+                    text: pending
+                        ? "已保存，有任务在跑，空闲后自动生效"
+                        : pinned && !studioSupportsModel
+                            ? "已保存并下发，所选模型将在执行服务升级后生效"
+                            : "已保存并同步到执行团队",
+                });
                 onSaved?.();
             })
             .catch((e: unknown) => setMsg({ tone: "err", text: e instanceof Error ? e.message : String(e) }))
@@ -182,28 +279,63 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                     const stages = stagesOf(w.name);
                     const isOpen = open === w.name;
                     const missing = w.cli && !installed.has(w.cli);
+                    const selVal = selectionValueOf(w);
+                    const isCustomModel = Boolean(w.model) && !availableModels.some((m) => m.id === w.model) && !selVal.startsWith("worker:");
+                    const assigneeTitle = selVal.startsWith("worker:")
+                        ? `我的 Worker：${selVal.slice(7)}${w.model ? `（${w.model}）` : ""}${!studioSupportsModel ? " · 执行服务升级后生效" : ""}`
+                        : w.model
+                            ? `指定模型：${w.model}${!studioSupportsModel ? " · 执行服务升级后生效" : ""}`
+                            : defaultModelId
+                                ? `网关默认（${defaultModelId}）`
+                                : "网关默认模型";
+                    const renderAssigneeOptions = () => (
+                        <>
+                            <option value="">{defaultModelId ? `网关默认 · ${defaultModelId}` : "网关默认"}</option>
+                            {myWorkers.length > 0 && (
+                                <optgroup label="我的 Worker">
+                                    {myWorkers.map((wk) => (
+                                        <option key={wk.name} value={`worker:${wk.name}`}>
+                                            {wk.name}{wk.model ? ` · ${wk.model}` : ""}{wk.installed ? "" : "（未安装）"}
+                                        </option>
+                                    ))}
+                                </optgroup>
+                            )}
+                            {(availableModels.length > 0 || isCustomModel) && (
+                                <optgroup label="可用模型">
+                                    {availableModels.map((m: PipelineAvailableModel) => (
+                                        <option key={m.id} value={`model:${m.id}`}>
+                                            {m.id}{m.is_default ? " · 默认" : ""}
+                                        </option>
+                                    ))}
+                                    {isCustomModel && <option value={`model:${w.model}`}>{w.model}</option>}
+                                </optgroup>
+                            )}
+                        </>
+                    );
                     return (
                         <div key={w.name} className={`rounded-xl border transition-colors ${isOpen ? "border-indigo-300 bg-white dark:border-indigo-800 dark:bg-zinc-900" : "border-transparent bg-zinc-50 dark:bg-zinc-800/40"}`}>
-                            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 sm:grid-cols-[150px_minmax(0,1fr)_130px_110px_118px_auto]">
+                            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 sm:grid-cols-[140px_minmax(0,1fr)_224px_112px_auto]">
                                 <div className="min-w-0">
                                     <input ref={(el) => { labelRefs.current[w.name] = el; }} value={roleLabelOf(w)} aria-label="角色名"
                                         onChange={(e) => patch(w.name, { label: e.target.value })}
                                         className="w-full truncate rounded-md bg-transparent text-sm font-semibold text-zinc-900 outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/40 dark:text-zinc-100 dark:focus:bg-zinc-900" />
-                                    <div className="font-mono text-[11px] text-zinc-400">{w.name}</div>
+                                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+                                        <span>{w.name}</span>
+                                        <span className="truncate font-sans text-zinc-500 sm:hidden dark:text-zinc-400">
+                                            · {selVal.startsWith("worker:") ? selVal.slice(7) : w.model || "默认"}
+                                        </span>
+                                    </div>
                                 </div>
                                 <div className="hidden min-w-0 flex-wrap gap-1 sm:flex">
                                     {stages.length === 0
                                         ? <span className="text-xs text-zinc-400">未负责阶段</span>
                                         : stages.map((s) => <span key={s.id} className="rounded-md bg-white px-1.5 py-0.5 text-xs text-zinc-600 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-zinc-700">{stageName(s.id)}</span>)}
                                 </div>
-                                <select value={w.cli} onChange={(e) => patch(w.name, { cli: e.target.value })} aria-label="执行端"
-                                    title={missing ? "本机没有找到这个执行端" : "执行端"}
-                                    className={`hidden rounded-lg border bg-white px-2 py-1 text-sm dark:bg-zinc-900 sm:block ${missing ? "border-amber-400 text-amber-700 dark:text-amber-300" : "border-zinc-200 dark:border-zinc-700"}`}>
-                                    {executorNames.map((n) => <option key={n} value={n}>{n}{installed.has(n) ? "" : "（未安装）"}</option>)}
+                                <select value={selVal} onChange={(e) => applyAssignee(w.name, e.target.value)} aria-label="由谁来做"
+                                    title={assigneeTitle}
+                                    className={`hidden min-w-0 truncate rounded-lg border bg-white px-2 py-1 text-sm dark:bg-zinc-900 sm:block ${missing ? "border-amber-400 text-amber-700 dark:text-amber-300" : "border-zinc-200 dark:border-zinc-700"}`}>
+                                    {renderAssigneeOptions()}
                                 </select>
-                                <input value={w.model_family} list="pipeline-families" placeholder="模型家族" aria-label="模型家族"
-                                    onChange={(e) => patch(w.name, { model_family: e.target.value })}
-                                    className="hidden rounded-lg border border-zinc-200 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900 sm:block" />
                                 <select value={w.provider_policy} onChange={(e) => patch(w.name, { provider_policy: e.target.value })} aria-label="隐私"
                                     title={w.provider_policy === "local-only" && !data.local_endpoint_up ? "本机没有检测到本地模型服务（127.0.0.1:11432），这个角色派工会失败" : "数据能否发给云端模型"}
                                     className={`hidden rounded-lg border bg-white px-2 py-1 text-sm dark:bg-zinc-900 sm:block ${w.provider_policy === "local-only" && !data.local_endpoint_up ? "border-amber-400 text-amber-700 dark:text-amber-300" : "border-zinc-200 dark:border-zinc-700"}`}>
@@ -220,21 +352,34 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                                 <div className="overflow-hidden">
                                     <div className="grid gap-3 border-t border-zinc-100 px-3 pb-3 pt-3 text-sm dark:border-zinc-800 sm:grid-cols-2 lg:grid-cols-4">
                                         {/* the compact row hides these on phones */}
-                                        <Field label="执行端" className="sm:hidden">
-                                            <select value={w.cli} onChange={(e) => patch(w.name, { cli: e.target.value })} className={inputCls}>
-                                                {executorNames.map((n) => <option key={n} value={n}>{n}{installed.has(n) ? "" : "（未安装）"}</option>)}
+                                        <Field label="由谁来做" className="sm:hidden">
+                                            <select value={selVal} onChange={(e) => applyAssignee(w.name, e.target.value)} className={inputCls}>
+                                                {renderAssigneeOptions()}
                                             </select>
-                                        </Field>
-                                        <Field label="模型家族" className="sm:hidden">
-                                            <input value={w.model_family} list="pipeline-families" onChange={(e) => patch(w.name, { model_family: e.target.value })} className={inputCls} />
                                         </Field>
                                         <Field label="隐私" className="sm:hidden">
                                             <select value={w.provider_policy} onChange={(e) => patch(w.name, { provider_policy: e.target.value })} className={inputCls}>
                                                 {Object.entries(policyLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                             </select>
                                         </Field>
+                                        <Field label="执行端">
+                                            <select value={w.cli} onChange={(e) => patch(w.name, { cli: e.target.value })}
+                                                title={missing ? "本机没有找到这个执行端" : "执行端"}
+                                                className={`${inputCls} ${missing ? "border-amber-400 text-amber-700 dark:text-amber-300" : ""}`}>
+                                                {executorNames.map((n) => <option key={n} value={n}>{n}{installed.has(n) ? "" : "（未安装）"}</option>)}
+                                            </select>
+                                        </Field>
+                                        <Field label="模型家族">
+                                            <input value={w.model_family} list="pipeline-families" placeholder="自动识别"
+                                                onChange={(e) => patch(w.name, { model_family: e.target.value })} className={inputCls} />
+                                        </Field>
                                         <Field label="模型档位">
                                             <Seg value={w.model_tier} options={tierLabel} onChange={(v) => patch(w.name, { model_tier: v })} />
+                                        </Field>
+                                        <Field label="权限">
+                                            <select value={permOK(w.permission_mode) ? w.permission_mode : ""} onChange={(e) => patch(w.name, { permission_mode: e.target.value })} className={inputCls}>
+                                                {Object.entries(permLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                                            </select>
                                         </Field>
                                         <Field label="单次预算" hint="tokens">
                                             <input type="number" min={0} max={limits?.max_budget_tokens} step={10000} value={w.budget_tokens || ""}
@@ -249,11 +394,6 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                                                 placeholder={String(limits?.default_run_timeout_minutes ?? "")}
                                                 onChange={(e) => patch(w.name, { run_timeout_minutes: Math.min(num(e.target.value), limits?.max_run_timeout_minutes ?? Infinity) })} className={inputCls} />
                                         </Field>
-                                        <Field label="权限">
-                                            <select value={w.permission_mode} onChange={(e) => patch(w.name, { permission_mode: e.target.value })} className={inputCls}>
-                                                {Object.entries(permLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                                            </select>
-                                        </Field>
                                         <Field label="可用工具">
                                             <input value={w.tool_allowlist.join(", ")} placeholder="不限" title="逗号分隔，例如 Read, Edit, Bash"
                                                 onChange={(e) => patch(w.name, { tool_allowlist: e.target.value.split(/[,，\s]+/).filter(Boolean) })} className={inputCls} />
@@ -261,10 +401,10 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                                         <Field label="工作目录" className="lg:col-span-2">
                                             <input value={w.work_dir} placeholder="默认目录" onChange={(e) => patch(w.name, { work_dir: e.target.value })} className={inputCls} />
                                         </Field>
-                                        <Field label="职责" className="sm:col-span-2">
+                                        <Field label="职责" className="lg:col-span-2">
                                             <input value={w.description} placeholder="一句话说清它负责什么" onChange={(e) => patch(w.name, { description: e.target.value })} className={inputCls} />
                                         </Field>
-                                        <Field label="补充要求" className="sm:col-span-2">
+                                        <Field label="补充要求" className="sm:col-span-2 lg:col-span-4">
                                             <textarea value={w.context} maxLength={8192} rows={2} placeholder="每次派工都会带上的固定要求，例如代码规范、交付格式"
                                                 onChange={(e) => patch(w.name, { context: e.target.value })} className={`${inputCls} resize-y`} />
                                         </Field>
@@ -310,16 +450,26 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                 </div>
             </div>
 
-            {(familyWarn || problems.length > 0) && (
+            {(familyWarn || problems.length > 0 || (hasPinnedModel && !engineSupportsModel)) && (
                 <div className="space-y-1">
-                    {[familyWarn, ...problems].filter(Boolean).map((p) => (
+                    {[
+                        hasPinnedModel && !engineSupportsModel ? "引擎版本过旧，请先在 设置 › 系统 点「检查并修复」升级后再保存所选模型" : "",
+                        familyWarn,
+                        ...problems,
+                    ].filter(Boolean).map((p) => (
                         <div key={p} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300"><AlertTriangle size={12} />{p}</div>
                     ))}
                 </div>
             )}
 
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
                 {onBack && <Button variant="ghost" onClick={onBack}>上一步</Button>}
+                {hasPinnedModel && engineSupportsModel && !studioSupportsModel && !msg && (
+                    <span title="所选 worker 与模型会立即保存并下发；当前 agent-studio 仍按网关默认模型运行，待执行服务升级后自动按所选模型执行"
+                        className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-700 ring-1 ring-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800/60">
+                        <Clock size={12} />执行服务升级后生效
+                    </span>
+                )}
                 {msg && <span className={`min-w-0 flex-1 truncate text-xs ${msg.tone === "ok" ? "text-emerald-600" : "text-red-600"}`} title={msg.text}>{msg.text}</span>}
                 <Button className="ml-auto" onClick={mode === "wizard" && !dirty ? onSaved : save} disabled={saving || problems.length > 0 || (mode === "settings" && !dirty)}>
                     {saving ? <Loader2 size={15} className="animate-spin" /> : <Users size={15} />}
