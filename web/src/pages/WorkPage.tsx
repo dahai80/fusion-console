@@ -1138,7 +1138,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       )}
       {/* Leftmost vertical rail: Chats / Teams switcher. Clicking an icon
           swaps the history column beside it — no top tabs. */}
-      <div className="flex w-12 shrink-0 flex-col items-center gap-1.5 border-r border-zinc-200/80 bg-zinc-100/60 py-3 dark:border-zinc-800 dark:bg-zinc-900/60">
+      <div className="hidden w-12 shrink-0 flex-col items-center gap-1.5 border-r lg:flex border-zinc-200/80 bg-zinc-100/60 py-3 dark:border-zinc-800 dark:bg-zinc-900/60">
         <button
           onClick={() => setSideTab("chat")}
           title="Chats"
@@ -1165,6 +1165,18 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       <aside
         className={`${convDrawer ? "fixed inset-y-0 left-0 z-40 flex w-72 shadow-xl" : "hidden"} flex-col border-r border-zinc-200/80 dark:border-zinc-800 bg-white lg:static lg:flex lg:w-64 lg:shadow-none lg:bg-white/40 dark:bg-zinc-900 dark:lg:bg-zinc-900/40`}
       >
+        {/* Below lg the icon rail is hidden (it cost 48px of a phone width and
+            switched a column that is only visible inside the drawer); the
+            drawer carries the Chats / Teams switch itself. */}
+        <div className="flex gap-1 px-3 pt-3 lg:hidden" role="tablist" aria-label="History">
+          {([["chat", "Chats", MessageSquare], ["team", "Teams", Users]] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" role="tab" aria-selected={sideTab === id} onClick={() => setSideTab(id)}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-sm font-medium transition-colors ${
+                sideTab === id ? "bg-indigo-600 text-white shadow-sm" : "text-zinc-500 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-800/60"}`}>
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+        </div>
         <div className="p-3">
           {sideTab === "chat" ? (
             <Button variant="outline" className="w-full" onClick={newChat}>
