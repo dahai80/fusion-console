@@ -330,6 +330,9 @@ export const api = {
   dismissDispatch: (id: number) =>
     req<{ ok: boolean }>(`/api/dispatches/${id}/dismiss`, { method: "POST" }),
   clearDispatches: () => req<{ ok: boolean }>("/api/dispatches/clear", { method: "POST" }),
+  // Task-efficiency bill (issue #163): one work item's dispatch_runs rows.
+  dispatchBill: (workItemId: string) =>
+    req<DispatchBill>(`/api/dispatches/bill?id=${encodeURIComponent(workItemId)}`),
   harnessReport: (convId: number) =>
     req<HarnessReport>(`/api/harness/report?conv_id=${convId}`),
   failuresList: () => req<{ failures: FailureRow[] }>("/api/failures"),
@@ -721,6 +724,10 @@ export type DispatchRun = {
   result: string;
   error?: string;
   read: boolean;
+  // Task-efficiency P1 (issue #163): retries/redispatches of the same
+  // request share one work_item_id with distinct attempt numbers.
+  work_item_id?: string;
+  attempt?: number;
   // Tool-call trace of a background run (in memory on the server): the
   // newest steps plus per-kind counts covering every call ("fail" included).
   steps?: RunStep[];
@@ -729,6 +736,32 @@ export type DispatchRun = {
 
 // One tool call of a background run: k = look | run | edit | web | agent | tool.
 export type RunStep = { k: string; s?: string; at?: number; fail?: boolean };
+
+// Task-efficiency bill (issue #163): one work item's attempts read back from
+// dispatch_runs — never cost_log, so run accounting is not double counted.
+export type DispatchBillAttempt = {
+  id: number;
+  attempt: number;
+  status: DispatchRun["status"];
+  started_at: string;
+  finished_at: string;
+  elapsed_s: number;
+  cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  error?: string;
+  result?: string;
+};
+export type DispatchBill = {
+  work_item_id: string;
+  task: string;
+  worker: string;
+  agent: string;
+  user: string;
+  conversation_id: number;
+  attempts: DispatchBillAttempt[];
+  stage: { runs: number; tokens: number; cost_usd: number };
+};
 
 // Harness sidecar report (issue #78): funnel snapshot + failure attribution
 // for one conversation, fetched on demand from the run view.

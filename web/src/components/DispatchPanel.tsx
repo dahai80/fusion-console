@@ -3,6 +3,7 @@ import { CheckCircle, Copy, Loader2, RotateCcw, X } from "lucide-react";
 import { api, type Conversation, type DispatchRun, type WorkerStatus } from "../api";
 import type { BrainActivity } from "./brainActivity";
 import { BrainCard, DispatchCard, DispatchDetails } from "./DispatchCard";
+import DispatchBill from "./DispatchBill";
 import { DispatchRail } from "./DispatchStatus";
 import { Button } from "./ui";
 
@@ -68,6 +69,8 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
   // Expanded card view: a fixed overlay showing the full task / detail /
   // error / result of one run — cards in the rail stay a fixed small size.
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  // Task-efficiency bill (issue #163): the work item whose bill is open.
+  const [billWorkItem, setBillWorkItem] = useState<string | null>(null);
   const expanded = runs.find((r) => r.id === expandedId);
   const conversation = expanded && convs.find((c) => c.ID === expanded.conversation_id);
   const row = (r: DispatchRun) => (
@@ -139,8 +142,10 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
       {expanded && (
         <DispatchDetails run={expanded} liveDetail={liveByRun.get(expanded.id)?.detail} onClose={() => setExpandedId(null)}
           onConversation={conversation ? () => { setExpandedId(null); onOpen(conversation); } : undefined}
+          onOpenBill={expanded.work_item_id ? () => { setBillWorkItem(expanded.work_item_id!); } : undefined}
         />
       )}
+      {billWorkItem && <DispatchBill workItemId={billWorkItem} onClose={() => setBillWorkItem(null)} />}
     </>
   );
 }
