@@ -149,8 +149,37 @@ class Updater:
             os.rename(package, ready)
         return ready
 
+    def plist(self):
+        explicit = self.config.get("plist")
+        if explicit:
+            return Path(explicit)
+        return Path.home() / "Library" / "LaunchAgents" / (self.job.rsplit("/", 1)[-1] + ".plist")
+
     def restart(self):
-        command(["/bin/launchctl", "kickstart", "-k", self.job], timeout=30)
+        """Reload the Console LaunchAgent so macOS re-registers the new program.
+
+        Console's agent is a Background Task Management login item. Once BTM has
+        recorded it, the launch constraint is bound to the program's ad-hoc
+        signature (its cdhash), so `kickstart -k` after swapping the binary gets
+        the new process SIGKILLed at exec (CODESIGNING, "Launch Constraint
+        Violation"). bootout + bootstrap makes BTM record the new program.
+        """
+        plist = self.plist()
+        if not plist.is_file():
+            command(["/bin/launchctl", "kickstart", "-k", self.job], timeout=30)
+            return
+        domain = self.job.rsplit("/", 1)[0]
+        subprocess.run(["/bin/launchctl", "bootout", self.job], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        for attempt in range(10):
+            try:
+                command(["/bin/launchctl", "bootstrap", domain, str(plist)], timeout=30)
+                return
+            except subprocess.CalledProcessError:
+                # bootout returns before the old job is fully torn down.
+                if attempt == 9:
+                    raise
+                time.sleep(0.5)
 
     def wait_health(self, sha):
         for _ in range(30):
