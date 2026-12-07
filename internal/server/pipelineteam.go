@@ -286,6 +286,7 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要一个角色"})
 		return
 	}
+	normalizePipelinePermissionModes(req.Workers)
 	params := map[string]any{"workers": req.Workers}
 	if len(req.StageRoles) > 0 {
 		params["stage_roles"] = req.StageRoles
@@ -331,6 +332,23 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 	}
 	log.Printf("server: pipeline team updated (%d roles)", len(req.Workers))
 	writeJSON(w, http.StatusOK, map[string]any{"team": out})
+}
+
+// pipelineUnsupportedPermModes are Claude-CLI permission names that the
+// factory-ai engine accepts but agent-studio rejects at teams.register
+// ("unknown permission mode"), which breaks every run. The engine in turn
+// rejects agent-studio's own names (bypass/approved), so there is no value
+// to translate them to; they are dropped and the role falls back to the
+// default mode (unarmed agent-studio passes tools through).
+var pipelineUnsupportedPermModes = map[string]bool{"bypassPermissions": true, "acceptEdits": true}
+
+func normalizePipelinePermissionModes(workers []map[string]any) {
+	for _, wk := range workers {
+		if m, _ := wk["permission_mode"].(string); pipelineUnsupportedPermModes[strings.TrimSpace(m)] {
+			log.Printf("server: pipeline role %v permission_mode %q unsupported by agent-studio, using default", wk["name"], m)
+			delete(wk, "permission_mode")
+		}
+	}
 }
 
 // deriveLeadTitle picks a short title from free text: the first non-empty
