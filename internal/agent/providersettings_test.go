@@ -45,6 +45,32 @@ func TestClaudeSettingsOverride(t *testing.T) {
 	if _, ok := envBlock["PROVIDER_ID"]; ok {
 		t.Fatalf("non-ANTHROPIC key leaked into settings env block")
 	}
+
+	// FUSION_* credential family (fusion-code) rides into the env block too;
+	// unrelated FUSION_CONSOLE_* keys do not.
+	env["FUSION_BASE_URL"] = "http://127.0.0.1:8999"
+	env["FUSION_AUTH_TOKEN"] = "sk-test"
+	env["FUSION_CLIENT_KEY"] = "sk-test"
+	env["FUSION_CONSOLE_DIR"] = "/tmp/leak-me-not"
+	path, cleanup, err = claudeSettingsOverride(env)
+	if err != nil || path == "" {
+		t.Fatalf("expected settings file, got path=%q err=%v", path, err)
+	}
+	defer cleanup()
+	raw, _ = os.ReadFile(path)
+	doc = map[string]any{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("bad json: %v", err)
+	}
+	envBlock, _ = doc["env"].(map[string]any)
+	for _, k := range []string{"FUSION_BASE_URL", "FUSION_AUTH_TOKEN", "FUSION_CLIENT_KEY"} {
+		if envBlock[k] == nil {
+			t.Fatalf("settings env block missing %s: %v", k, envBlock)
+		}
+	}
+	if _, ok := envBlock["FUSION_CONSOLE_DIR"]; ok {
+		t.Fatalf("FUSION_CONSOLE_* key leaked into settings env block")
+	}
 	cleanup()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("cleanup did not remove settings file")
