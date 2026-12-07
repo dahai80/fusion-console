@@ -286,7 +286,9 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要一个角色"})
 		return
 	}
-	normalizePipelinePermissionModes(req.Workers)
+	if !s.factoryAIMapsPermModes() {
+		normalizePipelinePermissionModes(req.Workers)
+	}
 	params := map[string]any{"workers": req.Workers}
 	if len(req.StageRoles) > 0 {
 		params["stage_roles"] = req.StageRoles
@@ -334,13 +336,26 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"team": out})
 }
 
-// pipelineUnsupportedPermModes are Claude-CLI permission names that the
-// factory-ai engine accepts but agent-studio rejects at teams.register
-// ("unknown permission mode"), which breaks every run. The engine in turn
-// rejects agent-studio's own names (bypass/approved), so there is no value
-// to translate them to; they are dropped and the role falls back to the
-// default mode (unarmed agent-studio passes tools through).
+// pipelineUnsupportedPermModes are Claude-CLI permission names that engines
+// before factoryAIPermMapVersion forward to agent-studio unmapped, where
+// teams.register rejects them ("unknown permission mode") and every run
+// breaks. Those engines also reject agent-studio's own names, so on an old
+// engine the modes are dropped and the role falls back to the default mode.
 var pipelineUnsupportedPermModes = map[string]bool{"bypassPermissions": true, "acceptEdits": true}
+
+// factoryAIMapsPermModes reports whether the configured engine binary (the
+// one the daemon is started from) maps those modes itself; unknown = no.
+func (s *Server) factoryAIMapsPermModes() bool {
+	if s.cfg == nil {
+		return false
+	}
+	bin := expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary))
+	if bin == "" || !isExecutable(bin) {
+		return false
+	}
+	v := factoryAIVersionOf(bin)
+	return v != "" && versionAtLeast(v, factoryAIPermMapVersion)
+}
 
 func normalizePipelinePermissionModes(workers []map[string]any) {
 	for _, wk := range workers {

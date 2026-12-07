@@ -52,8 +52,13 @@ import (
 )
 
 // factoryAIPinnedVersion is the daemon release this console is built and
-// tested against (per-worker model pin landed in v0.1.4).
-const factoryAIPinnedVersion = "v0.1.4"
+// tested against (per-worker model pin landed in v0.1.4; v0.1.5 maps
+// acceptEdits/bypassPermissions to agent-studio's approved/bypass).
+const factoryAIPinnedVersion = "v0.1.5"
+
+// factoryAIPermMapVersion is the first daemon release that translates the
+// Claude permission names to agent-studio's names at teams.register.
+const factoryAIPermMapVersion = "v0.1.5"
 
 // factoryAIReleaseBase is the release download root; a var so tests can
 // point it at an httptest server.

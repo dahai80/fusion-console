@@ -16,9 +16,8 @@ const FAMILIES = ["glm", "qwen", "kimi", "deepseek", "claude", "gpt", "gemini"];
 const NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const policyLabel: Record<string, string> = { "local-only": "仅本地", "cloud-allowed-with-approval": "可用云模型" };
 const tierLabel: Record<string, string> = { "": "自动", cheap: "省钱", strong: "最强" };
-// agent-studio rejects acceptEdits/bypassPermissions at team registration and the
-// engine rejects studio's own names, so only these modes are offered.
-const permLabel: Record<string, string> = { "": "默认", default: "逐项确认", plan: "只出方案" };
+// The engine (v0.1.5+) maps acceptEdits/bypassPermissions to agent-studio's approved/bypass.
+const permLabel: Record<string, string> = { "": "默认", default: "逐项确认", acceptEdits: "自动改文件", plan: "只出方案", bypassPermissions: "全部放行" };
 const permOK = (m: string | undefined) => m !== undefined && Object.prototype.hasOwnProperty.call(permLabel, m);
 
 const blankWorker = (name: string, cli: string, policy: string): PipelineWorker => ({
