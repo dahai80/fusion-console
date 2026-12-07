@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -162,31 +164,55 @@ func TestPipelineTeamUpdateLegacyEngineCompatibility(t *testing.T) {
 	}
 }
 
-func TestPipelineTeamUpdateDropsPermModesAgentStudioRejects(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(method string) string {
-		if method == "team.update" {
-			return rpcResult(`{"team":"factory-ai","workers":[],"stages":[],"limits":{}}`)
-		}
-		return rpcErr(-32601, "unknown")
-	})
-	s := newPipelineTestServer(t, fb.sock)
+func TestPipelineTeamUpdatePermModesFollowEngineVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		engine  string // "" = no configured binary
+		forward bool
+	}{
+		{"no binary", "", false},
+		{"old engine", "v0.1.4", false},
+		{"mapping engine", "v0.1.5", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fb := startFakeFactoryAI(t, func(method string) string {
+				if method == "team.update" {
+					return rpcResult(`{"team":"factory-ai","workers":[],"stages":[],"limits":{}}`)
+				}
+				return rpcErr(-32601, "unknown")
+			})
+			s := newPipelineTestServer(t, fb.sock)
+			if tc.engine != "" {
+				bin := filepath.Join(t.TempDir(), "factory-ai")
+				if err := os.WriteFile(bin, []byte("#!/bin/sh\necho "+tc.engine+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				s.cfg.FactoryAI.Binary = bin
+			}
 
-	body := `{"workers":[{"name":"req","cli":"claude","permission_mode":"bypassPermissions"},` +
-		`{"name":"prd","cli":"claude","permission_mode":"acceptEdits"},` +
-		`{"name":"rnd","cli":"claude","permission_mode":"plan"}]}`
-	rec := httptest.NewRecorder()
-	s.handlePipelineTeamUpdate(rec, httptest.NewRequest(http.MethodPost, "/api/pipeline/team", bytes.NewBufferString(body)))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	reqs := fb.requests()
-	if len(reqs) != 1 {
-		t.Fatalf("reqs = %#v", reqs)
-	}
-	if strings.Contains(reqs[0], "bypassPermissions") || strings.Contains(reqs[0], "acceptEdits") {
-		t.Fatalf("unsupported permission modes forwarded: %s", reqs[0])
-	}
-	if !strings.Contains(reqs[0], `"permission_mode":"plan"`) {
-		t.Fatalf("supported mode lost: %s", reqs[0])
+			body := `{"workers":[{"name":"req","cli":"claude","permission_mode":"bypassPermissions"},` +
+				`{"name":"prd","cli":"claude","permission_mode":"acceptEdits"},` +
+				`{"name":"rnd","cli":"claude","permission_mode":"plan"}]}`
+			rec := httptest.NewRecorder()
+			s.handlePipelineTeamUpdate(rec, httptest.NewRequest(http.MethodPost, "/api/pipeline/team", bytes.NewBufferString(body)))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			reqs := fb.requests()
+			if len(reqs) != 1 {
+				t.Fatalf("reqs = %#v", reqs)
+			}
+			got := strings.Contains(reqs[0], `"permission_mode":"bypassPermissions"`) && strings.Contains(reqs[0], `"permission_mode":"acceptEdits"`)
+			dropped := !strings.Contains(reqs[0], "bypassPermissions") && !strings.Contains(reqs[0], "acceptEdits")
+			if tc.forward && !got {
+				t.Fatalf("mapping engine must receive both modes: %s", reqs[0])
+			}
+			if !tc.forward && !dropped {
+				t.Fatalf("old engine must not receive unmapped modes: %s", reqs[0])
+			}
+			if !strings.Contains(reqs[0], `"permission_mode":"plan"`) {
+				t.Fatalf("supported mode lost: %s", reqs[0])
+			}
+		})
 	}
 }
