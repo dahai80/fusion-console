@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Brain, CheckCircle, CirclePause, Clock, ExternalLink, Loader2, Maximize2, X, XCircle } from "lucide-react";
+import { Bot, Brain, CheckCircle, CirclePause, Clock, ExternalLink, Loader2, Maximize2, Receipt, X, XCircle } from "lucide-react";
 import type { DispatchRun, HarnessReport } from "../api";
 import { api } from "../api";
 import type { BrainActivity } from "./brainActivity";
@@ -173,8 +173,9 @@ function DispatchGuardReport({ convId }: { convId: number }) {
   </section>;
 }
 
-export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
+export function DispatchDetails({ run, liveDetail, onClose, onConversation, onOpenBill }: {
   run: DispatchRun; liveDetail?: string; onClose: () => void; onConversation?: () => void;
+  onOpenBill?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -212,7 +213,13 @@ export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
         </section>)}
         <DispatchGuardReport convId={run.conversation_id} />
       </div>
-      {onConversation && <footer><button type="button" onClick={onConversation}><ExternalLink size={13} />Open conversation</button></footer>}
+      <footer className="flex items-center gap-3">
+        {/* Task-efficiency bill (issue #163): opens the work item's attempt
+            bill — available once the run is bound to a work item. */}
+        {onOpenBill && run.work_item_id &&
+          <button type="button" onClick={onOpenBill}><Receipt size={13} />任务账单</button>}
+        {onConversation && <button type="button" onClick={onConversation}><ExternalLink size={13} />Open conversation</button>}
+      </footer>
     </div>
   </dialog>;
 }
