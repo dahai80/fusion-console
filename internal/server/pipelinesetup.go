@@ -853,6 +853,13 @@ func spawnStudio(py string, extraEnv []string) error {
 	}
 	defer lf.Close()
 	start, _ := lf.Seek(0, io.SeekEnd)
+	// A daemon whose socket was replaced by an earlier doomed start still
+	// holds the TCP ports; stop it (agent-studio only) so this start can bind.
+	if pid, err := reclaimStrandedStudio(); err != nil {
+		log.Printf("server: agent-studio reclaim skipped: %v", err)
+	} else if pid != 0 {
+		log.Printf("server: stopped stranded agent-studio pid=%d (socket gone, HTTP port still held)", pid)
+	}
 	cmd := exec.Command(py, "-m", "agent_runtime.daemon_server")
 	cmd.Env = append(append(os.Environ(), "no_proxy=127.0.0.1,localhost,::1", "NO_PROXY=127.0.0.1,localhost,::1"), extraEnv...)
 	// agent-studio picks its socket as $FUSION_SOCKET_DIR/fusion-studio.sock
@@ -895,6 +902,9 @@ func spawnStudio(py string, extraEnv []string) error {
 // studioStartError maps the known start failures to an actionable message.
 func studioStartError(err error) error {
 	if strings.Contains(err.Error(), "address already in use") {
+		if holder := studioPortHolder(); holder != "" {
+			return humanErr("执行团队服务的端口（11433/11442/11457）被占用："+holder+"，关掉它后点重试", err)
+		}
 		return humanErr("执行团队服务的端口（11433/11442/11457）被占用，可能已有另一个 agent-studio 在运行：关掉它后点重试", err)
 	}
 	return err
