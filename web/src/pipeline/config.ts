@@ -66,6 +66,8 @@ export type PipelineTask = {
     docs: Record<string, DocState>;
     quote?: { amount: string; margin?: string };
     project_id?: string;
+    // When a done / rejected project ended (ISO); orders the done bar.
+    finished_at?: string;
     // M3a per-task budget pause: the project's open stage overlay is paused
     // (stage.paused with no resume after it) — the 恢复 button wires on this.
     paused?: boolean;
