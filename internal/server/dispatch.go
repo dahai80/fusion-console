@@ -494,7 +494,14 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		used := &dispatchUsage{}
 		args.usage = used
 		args.trace = run.trace
-		final, err := s.finishDispatch(ctx, convID, user, "run_agent", args, wk, cli, settings, budget, nil)
+		// RFC-012 stage 1b (#176): the store bound this run to a work item on
+		// insert — propagate it so the worker's LLM requests carry the parent
+		// task identity (role=worker).
+		var tc *traceContext
+		if run.WorkItemID != "" {
+			tc = &traceContext{WorkItem: run.WorkItemID, Attempt: run.Attempt, Role: "worker"}
+		}
+		final, err := s.finishDispatch(ctx, convID, user, "run_agent", args, wk, cli, settings, budget, nil, tc)
 
 		s.bg.mu.Lock()
 		run.FinishedAt = time.Now()
@@ -573,6 +580,12 @@ func (s *Server) maybeAutoContinue(run *bgRun) {
 		log.Printf("orchestrator: background run #%d: auto-continue cap %d reached conv=%d — waiting for human", run.ID, autoContinueMax, run.ConversationID)
 		return
 	}
+	// RFC-012 stage 1b (#176): this wake turn belongs to the finished run's
+	// work item — mark the brain's own LLM requests with role=brain.
+	var tc *traceContext
+	if run.WorkItemID != "" {
+		tc = &traceContext{WorkItem: run.WorkItemID, Role: "brain"}
+	}
 	// The agent-brain starts fresh every turn and cannot read the chat
 	// history — the wake message must carry the finished run's outcome so
 	// the brain can decide the next step without re-deriving context.
@@ -590,7 +603,7 @@ func (s *Server) maybeAutoContinue(run *bgRun) {
 	// No SSE stream to write to — the brain's reply lands in the chat
 	// history via runAgentBrainTurn's own persistence.
 	noopSend := func(map[string]any) {}
-	s.runAgentBrainTurn(ctx, run.ConversationID, run.User, msg, noopSend)
+	s.runAgentBrainTurn(ctx, run.ConversationID, run.User, msg, noopSend, tc)
 }
 
 // summarizeDispatch renders the completion message persisted into the chat.
@@ -633,10 +646,11 @@ func truncateRunes(s string, n int) string {
 // finishDispatch carries a validated dispatch from workdir resolution through
 // subprocess execution to cost/memory bookkeeping. Shared by the foreground
 // planner path and background runs; send may be nil for background runs.
-// The named error drives worktree failure preservation (issue #45 F6c): a
-// failed worktree run is kept in place with a .console-preserved marker, so
-// the work is re-deliverable instead of lost.
-func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, callName string, args dispatchArgs, wk *config.WorkerConfig, cli string, settings config.AgentSettings, budget float64, send func(map[string]any)) (result string, err error) {
+// tc, when non-nil, stamps the RFC-012 stage 1b attribution headers (#176)
+// onto the worker's LLM requests. The named error drives worktree failure
+// preservation (issue #45 F6c): a failed worktree run is kept in place with a
+// .console-preserved marker, so the work is re-deliverable instead of lost.
+func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, callName string, args dispatchArgs, wk *config.WorkerConfig, cli string, settings config.AgentSettings, budget float64, send func(map[string]any), tc *traceContext) (result string, err error) {
 	if err := validateDispatchRepo(args, wk); err != nil {
 		return "", err
 	}
@@ -704,6 +718,21 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	log.Printf("orchestrator: dispatch worker=%s agent=%s isolation=%s workdir=%s budget=%.2f user=%s",
 		args.Agent, cli, isolationOf(wk), workdir, budget, user)
 	pEnv, forcedModel, providerNotice := s.providerEnv(cli, wk)
+	// RFC-012 stage 1b (#176): stamp attribution headers only when the
+	// traffic actually rides a forced provider (gateway / anthropic_compat) —
+	// a CLI on its own login gains nothing from them. Unsupported CLI
+	// families (codex/opencode) stay unattributed by design.
+	if tc != nil && pEnv != nil {
+		cmdBase := filepath.Base(agent.CommandFor(settings.Name, settings.Command))
+		if hdrEnv := attributionEnv(cmdBase, tc); hdrEnv != nil {
+			for k, v := range hdrEnv {
+				pEnv[k] = v
+			}
+			log.Printf("orchestrator: attribution work_item=%s attempt=%d role=%s corr=%s cli=%s", tc.WorkItem, tc.Attempt, tc.Role, tc.correlationID(), cli)
+		} else {
+			log.Printf("orchestrator: attribution unavailable for cli=%s (no header env) — usage stays unattributed", cli)
+		}
+	}
 	if providerNotice != "" && send != nil {
 		send(map[string]any{"type": "tool", "tool": callName, "status": "progress",
 			"detail": fmt.Sprintf("%s provider notice: %s", args.Agent, providerNotice)})
@@ -895,6 +924,21 @@ func (s *Server) handleDispatchBill(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("dispatch: bill %s conversation totals: %v", id, err)
 	}
+	// RFC-012 stage 1b (#176): resolved counts at most once — the parent
+	// task resolves when its first attempt finished done; later reworks do
+	// not resolve it again. Gateway usage (unique-request sum) is read-leg
+	// best effort: unavailable leaves the console numbers standing alone.
+	resolved := 0
+	maxAttempt := 0
+	for _, row := range rows {
+		if row.Status == "done" {
+			resolved = 1
+		}
+		if row.Attempt > maxAttempt {
+			maxAttempt = row.Attempt
+		}
+	}
+	gateway := s.gatewayBillUsageFor(r, id, maxAttempt)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"work_item_id":    id,
 		"task":            first.Task,
@@ -903,6 +947,8 @@ func (s *Server) handleDispatchBill(w http.ResponseWriter, r *http.Request) {
 		"user":            first.User,
 		"conversation_id": first.ConvID,
 		"attempts":        attempts,
+		"resolved":        resolved,
+		"gateway":         gateway,
 		"stage": map[string]any{
 			"runs": totals.Runs, "tokens": totals.Tokens, "cost_usd": totals.CostUSD,
 		},

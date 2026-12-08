@@ -156,6 +156,8 @@ pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装
 
 **记账。** 规划轮次记为 `chat:<来源>`（或 `brain:claude`），派出的任务记为 `agent:<名字>`。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
 
+**工作项归因（RFC-012 stage 1b）。** 同一对话+Worker+任务的重试共享一个工作项 id（`WI-<n>`，一件一账；resolved 只计一次）。后台任务及其自动续跑的主脑轮次在走强制的 gateway/anthropic 通道时，console 会给每一条模型请求打上 `X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id` 头（区分 `brain` / `worker` 角色；claude 读 `ANTHROPIC_CUSTOM_HEADERS`，fusion-code 读 `FUSION_CUSTOM_HEADERS`）。任务账单里的父任务总量按网关**唯一请求**求和——从不叠加 console 侧的聚合值——并按角色拆分、按尝试列出。网关侧要求：`correlation.enabled: true`，且把 console 使用的 key 列入 `correlation.trusted_task_keys`（不可信 key 的任务头会被忽略，对应用量保持未归因）。关联存储关闭或不可达时，账单会注明，console 侧数字单独成立；无法关联的用量不做估值补齐。
+
 ## Pipeline 页（factory-ai 集成）
 
 **Pipeline** 标签页是本地 factory-ai 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环，守护进程现位于公开仓库 [github.com/dahai80/factory-ai](https://github.com/dahai80/factory-ai)）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
