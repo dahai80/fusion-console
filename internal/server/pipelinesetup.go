@@ -53,8 +53,11 @@ import (
 
 // factoryAIPinnedVersion is the daemon release this console is built and
 // tested against (per-worker model pin landed in v0.1.4; v0.1.5 maps
-// acceptEdits/bypassPermissions to agent-studio's approved/bypass).
-const factoryAIPinnedVersion = "v0.1.5"
+// acceptEdits/bypassPermissions to agent-studio's approved/bypass; v0.1.6
+// gives members read-only file tools and absolute input paths; v0.1.7
+// counts only review verdicts on the current artifact version, which the
+// real review leg relies on to let a redone stage pass).
+const factoryAIPinnedVersion = "v0.1.7"
 
 // factoryAIPermMapVersion is the first daemon release that translates the
 // Claude permission names to agent-studio's names at teams.register.

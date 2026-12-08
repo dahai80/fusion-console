@@ -11,7 +11,7 @@ import { api, type PipelineFile, type PipelineFilesRes } from "../api";
 
 const kindIcon = (k: PipelineFile["kind"]) => (k === "html" || k === "code" || k === "data" ? FileCode2 : k === "image" ? FileImage : FileText);
 
-function fmtSize(n: number): string {
+export function fmtSize(n: number): string {
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
