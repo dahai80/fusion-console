@@ -10,6 +10,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -158,6 +159,7 @@ type bpWorker struct {
 	Name        string
 	CLI         string
 	ModelFamily string
+	Model       string
 }
 
 type bpGate struct {
@@ -219,6 +221,7 @@ func parseBPConfig(raw map[string]any) *bpConfig {
 		m := bpMap(w)
 		bp.Workers = append(bp.Workers, bpWorker{
 			Name: bpStr(m, "Name"), CLI: bpStr(m, "CLI"), ModelFamily: bpStr(m, "ModelFamily"),
+			Model: bpStr(m, "Model"),
 		})
 	}
 	pipeline := bpMap(raw["Pipeline"])
@@ -1128,10 +1131,17 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Review leg first (human+review / review bindings): the review
-		// verdict must exist before the approval and transition legs.
+		// verdict must exist before the approval and transition legs. A
+		// failed review stops here — no approval is filed for an artifact
+		// the independent reviewer rejected.
 		if stageHasReviewGate(bp, stage) {
-			if err := s.submitGateReview(bp, stage, proj, req.Artifact, req.Verdict); err != nil {
+			rv, err := s.submitGateReview(r.Context(), bp, stage, proj, req.Artifact, req.Verdict)
+			if err != nil {
 				pipelineMutationError(w, err)
+				return
+			}
+			if rv != nil && rv.Verdict != "pass" {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": reviewFailMessage(*rv), "code": "review_failed", "review": rv})
 				return
 			}
 		}
@@ -1250,39 +1260,55 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			pipelineMutationError(w, fmt.Errorf("project %s has no open stage run to review", code))
 			return
 		}
-		if err := s.submitGateReview(bp, stage, proj, req.Artifact, req.Verdict); err != nil {
+		rv, err := s.submitGateReview(r.Context(), bp, stage, proj, req.Artifact, req.Verdict)
+		if err != nil {
 			pipelineMutationError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		out := map[string]any{
 			"ok":     true,
 			"notice": fmt.Sprintf("review submitted for %s stage %s", code, openStage),
-		})
+		}
+		if rv != nil {
+			out["review"] = rv
+			if rv.Verdict != "pass" {
+				out["notice"] = reviewFailMessage(*rv)
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown action %q (supported: approve, reject, review)", req.Action)})
 	}
 }
 
 // submitGateReview files the review leg with an auto-picked independent
-// reviewer (Ruling 3).
-func (s *Server) submitGateReview(bp *bpConfig, stage bpStage, proj *projectRow, artifact, verdict string) error {
+// reviewer (Ruling 3). Without an explicit verdict from the caller the
+// reviewer worker's model actually reviews the artifact (runStageReview) and
+// its verdict is filed; the returned record carries the reasons. A reviewer
+// that cannot run is an error, never an implicit pass.
+func (s *Server) submitGateReview(ctx context.Context, bp *bpConfig, stage bpStage, proj *projectRow, artifact, verdict string) (*stageReview, error) {
 	reviewer, err := pickReviewer(bp.Workers, stage.Role)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	name, err := reviewArtifactName(bp, stage, proj.Code, artifact)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var rv *stageReview
 	if verdict == "" {
-		verdict = "pass"
+		got, err := s.runStageReview(ctx, bp, stage, proj, reviewer, name)
+		if err != nil {
+			return nil, err
+		}
+		rv, verdict = &got, got.Verdict
 	}
 	res, err := s.factoryAI.reviewSubmit(proj.ID, stage.ID, name, verdict, reviewer)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	log.Printf("server: pipeline review submitted project=%s stage=%s reviewer=%s family=%s", proj.Code, stage.ID, reviewer, res.ReviewerModelFamily)
-	return nil
+	log.Printf("server: pipeline review submitted project=%s stage=%s reviewer=%s family=%s verdict=%s", proj.Code, stage.ID, reviewer, res.ReviewerModelFamily, verdict)
+	return rv, nil
 }
 
 // nextStageID returns the stage after current in declared order, or

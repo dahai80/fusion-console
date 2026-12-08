@@ -432,6 +432,8 @@ export const api = {
     req<PipelineReportRes>(`/api/pipeline/report/${encodeURIComponent(id)}`),
   pipelineRetro: (projectId: string) =>
     req<PipelineRetroRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/retro`),
+  pipelineTrace: (code: string) =>
+    req<PipelineTraceRes>(`/api/pipeline/task/${encodeURIComponent(code)}/trace`),
   pipelineFiles: (code: string) =>
     req<PipelineFilesRes>(`/api/pipeline/task/${encodeURIComponent(code)}/files`),
   pipelineFileUrl: (code: string, path: string) =>
@@ -527,6 +529,10 @@ export type PipelineRetro = {
 
 export type PipelineFileKind = "html" | "doc" | "code" | "data" | "image" | "other";
 export type PipelineFile = { path: string; size: number; mtime: string; kind: PipelineFileKind };
+export type PipelineStageReview = { stage: string; artifact: string; verdict: "pass" | "fail"; summary: string; issues?: string[]; reviewer: string; model: string; at: string };
+export type PipelineStageRead = { tool: string; path: string; ok: boolean };
+export type PipelineStageTrace = { inputs: string[]; outputs: string[]; review?: PipelineStageReview; current: boolean; reads: PipelineStageRead[] | null };
+export type PipelineTraceRes = { stages: Record<string, PipelineStageTrace> };
 export type PipelineFilesRes = { dir: string; files: PipelineFile[]; preview?: string; truncated?: boolean };
 
 export type PipelineRetroRes = {

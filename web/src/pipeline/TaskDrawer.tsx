@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, FileText, Loader2, MailCheck, PackageCheck, Play, RotateCw, Send, X } from "lucide-react";
-import { api, type PipelineFile, type PipelineRetro } from "../api";
+import { Check, FileText, Loader2, MailCheck, PackageCheck, Play, RotateCw, Send, X } from "lucide-react";
+import { api, type PipelineFile, type PipelineRetro, type PipelineTraceRes } from "../api";
 import { Button } from "../components/ui";
 import type { PipelineStage, PipelineTask } from "./config";
-import ProjectFiles, { docFile, FileViewer, useProjectFiles } from "./ProjectFiles";
-import { roleLabels } from "./TeamEditor";
-import { eventLabel, fmtTokens, humanRunError, kindTone, totalTokens, type TaskView } from "./taskView";
+import ProjectFiles, { FileViewer, useProjectFiles } from "./ProjectFiles";
+import StageFlow from "./StageFlow";
+import { eventLabel, fmtTokens, kindTone, totalTokens, type TaskView } from "./taskView";
 import type { usePipelineActions } from "./usePipelineActions";
 
 type Props = {
@@ -29,6 +29,15 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
     const [viewing, setViewing] = useState<PipelineFile | null>(null);
     const filesKey = `${task.state}|${task.stageId}|${Object.entries(task.runs ?? {}).map(([k, r]) => `${k}:${r.status}`).join(",")}`;
     const files = useProjectFiles(task.id, filesKey);
+    const [trace, setTrace] = useState<PipelineTraceRes | null>(null);
+    useEffect(() => {
+        if (acting) return; // refetch once an action settles (a review may have run)
+        let alive = true;
+        api.pipelineTrace(task.id).then((t) => alive && setTrace(t)).catch(() => undefined);
+        return () => { alive = false; };
+    }, [task.id, filesKey, acting]);
+    const curTrace = trace?.stages[task.stageId];
+    const failedReview = curTrace?.current && curTrace.review?.verdict === "fail" ? curTrace.review : undefined;
 
     useEffect(() => {
         setEvents(null);
@@ -76,6 +85,12 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                             <span className={`h-2 w-2 rounded-full ${tone.dot} ${view.kind === "ai" ? "animate-pulse" : ""}`} />{view.label}
                         </div>
                         {view.reason && <div className="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-600 dark:text-zinc-400">{view.reason}</div>}
+                        {failedReview && view.kind === "wait" && (
+                            <div className="mt-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 [animation:pl-rise_.25s_ease-out] dark:bg-red-950/30 dark:text-red-300">
+                                <span className="font-medium">评审没通过</span>：{failedReview.summary}
+                                {failedReview.issues && failedReview.issues.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4">{failedReview.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+                            </div>
+                        )}
                         {view.price && (
                             <label className="mt-2 flex items-center gap-2 text-xs text-zinc-500">
                                 报价
@@ -87,6 +102,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         {view.primary && view.primary !== "open" && (
                             <div className="mt-3 flex gap-2">
                                 {view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("reject")} disabled={busy}>{view.rejectText ?? "终止"}</Button>}
+                                {failedReview && view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("dispatch")} disabled={busy}><RotateCw size={14} />重新让 AI 做</Button>}
                                 <Button className="flex-1 py-1.5" onClick={() => onAct(view.primary as "approve" | "dispatch" | "resume")} disabled={busy}>
                                     {busy ? <Loader2 size={14} className="animate-spin" /> : view.primary === "dispatch" ? (view.kind === "stuck" ? <RotateCw size={14} /> : <Play size={14} />) : <Check size={14} />}
                                     {view.primary === "dispatch" ? (view.kind === "idle" ? "让 AI 开始" : "重新让 AI 做") : view.primary === "resume" ? "恢复" : view.approveText}
@@ -104,48 +120,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
 
                     <ProjectFiles code={task.id} res={files.res} failed={files.failed} expectProduct={expectProduct} onOpen={setViewing} />
 
-                    {/* stage runs */}
-                    {task.runs && Object.keys(task.runs).length > 0 && (
-                        <section>
-                            <h3 className="mb-2 text-xs font-medium text-zinc-500">AI 执行</h3>
-                            <ul className="space-y-1.5">
-                                {stages.filter((s) => task.runs?.[s.id]).map((s) => {
-                                    const r = task.runs![s.id];
-                                    const ok = r.status === "ok";
-                                    const bad = r.status === "error" || r.status === "capped";
-                                    return (
-                                        <li key={s.id} className="rounded-lg bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-800/50">
-                                            <div className="flex items-center gap-2">
-                                                {ok ? <Check size={13} className="text-emerald-500" /> : bad ? <AlertTriangle size={13} className="text-red-500" /> : <Loader2 size={13} className="animate-spin text-indigo-500" />}
-                                                <span className="text-zinc-800 dark:text-zinc-200">{s.name}</span>
-                                                <span className="text-xs text-zinc-400">{roleLabels[s.role] ?? s.role}</span>
-                                                <span className="ml-auto font-mono text-xs text-zinc-400">{fmtTokens(r.tokens_spent || 0)} tok</span>
-                                            </div>
-                                            {(r.summary || r.error) && <div className={`mt-1 line-clamp-3 text-xs ${bad ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`} title={r.error || r.summary}>{r.error ? humanRunError(r.error) : r.summary}</div>}
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </section>
-                    )}
-
-                    {/* documents of the current stage */}
-                    {Object.keys(task.docs).length > 0 && (
-                        <section>
-                            <h3 className="mb-2 text-xs font-medium text-zinc-500">本阶段产出</h3>
-                            <div className="flex flex-wrap gap-1.5">
-                                {Object.entries(task.docs).map(([doc, st]) => {
-                                    const f = docFile(files.res, doc);
-                                    return (
-                                        <button type="button" key={doc} disabled={!f} onClick={() => f && setViewing(f)} title={f ? f.path : "尚未写出"}
-                                            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-shadow enabled:hover:shadow-[0_0_0_1px_rgba(99,102,241,.45)] disabled:cursor-default flex items-center gap-1 rounded-lg px-2 py-1 text-xs ${st === "pass" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300" : st === "reject" ? "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800"}`}>
-                                            <FileText size={12} />{doc}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </section>
-                    )}
+                    <StageFlow task={task} stages={stages} trace={trace} files={files.res} onOpen={setViewing} />
 
                     {retro && (
                         <section>
