@@ -250,6 +250,22 @@ pip install -e fusion-harness   # or point FUSION_CONSOLE_HARNESS_PYTHON at a ve
 the MAST taxonomy (`fc1_brief`, `fc2_handoff`, `fc3_tool`) and exportable as
 JSONL from Dashboard → Failures.
 
+**Work-item attribution (RFC-012 stage 1b).** Retries of the same
+conversation+worker+task share one work item id (`WI-<n>`, one bill per
+item; resolved counts once). When a background run or its auto-continue
+brain turn talks to a forced gateway/anthropic provider, the console stamps
+`X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id`
+onto every LLM request (role `brain` vs `worker`; claude reads
+`ANTHROPIC_CUSTOM_HEADERS`, fusion-code reads `FUSION_CUSTOM_HEADERS`). The
+task bill shows the parent total as the sum of the gateway's **unique
+requests** — never a console aggregate — split by role, with per-attempt
+rows. Requirements on the gateway side: `correlation.enabled: true`, and
+the console's key listed under `correlation.trusted_task_keys` (task
+headers from untrusted keys are ignored, and that usage stays
+unattributed). When the correlation store is off or unreachable the bill
+says so and the console-side numbers stand alone; usage that cannot be
+correlated is never estimated.
+
 ## Pipeline page (factory-ai integration)
 
 The **Pipeline** tab is a thin console proxy to the local factory-ai control

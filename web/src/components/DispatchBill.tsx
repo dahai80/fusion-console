@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Flag, Receipt, Timer, X } from "lucide-react";
-import { api, ApiError, type DispatchBill, type DispatchBillAttempt } from "../api";
+import { api, ApiError, type DispatchBill, type DispatchBillAttempt, type DispatchBillGateway, type DispatchBillGatewayUsage } from "../api";
 import { Button, Card } from "./ui";
 
 // Task-efficiency bill drawer (issue #163): one work item's attempts, laid
@@ -24,6 +24,18 @@ function attemptTokens(a: DispatchBillAttempt): number {
 
 function fmtNum(n: number): string {
   return n.toLocaleString("en-US");
+}
+
+// gatewayTotal: RFC-012 1b (#176) parent total = sum of the gateway's
+// unique requests (brain + worker), the authoritative cross-entry number.
+function gatewayTotal(g: DispatchBillGateway): number {
+  return (g.brain.input_tokens || 0) + (g.brain.output_tokens || 0) +
+    (g.worker.input_tokens || 0) + (g.worker.output_tokens || 0);
+}
+
+function gatewayUsageLabel(u: DispatchBillGatewayUsage): string {
+  if (!u.requests) return "0 请求";
+  return `${fmtNum(u.requests)} 请求 · ${fmtNum((u.input_tokens || 0) + (u.output_tokens || 0))} tokens`;
 }
 
 function fmtDuration(ms: number): string {
@@ -144,6 +156,20 @@ export default function DispatchBill({ workItemId, onClose }: {
                       <dd className="font-mono tabular-nums">{value}</dd>
                     </div>
                   ))}
+                  {/* RFC-012 1b (#176): authoritative cross-entry total from
+                      the gateway's unique requests; resolved counts once. */}
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-xs text-zinc-500 dark:text-zinc-400">
+                      网关唯一请求 · 父任务总量
+                    </dt>
+                    <dd className="font-mono tabular-nums">
+                      {bill.gateway?.source === "gateway" ? fmtNum(gatewayTotal(bill.gateway)) : "—"}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-xs text-zinc-500 dark:text-zinc-400">父任务 resolved</dt>
+                    <dd className="font-mono tabular-nums">{bill.resolved ? "1 次" : "0 次"}</dd>
+                  </div>
                 </dl>
               </Card>
               <Card className="space-y-4 p-5">
@@ -199,6 +225,37 @@ export default function DispatchBill({ workItemId, onClose }: {
                 <p className="text-right text-sm">
                   当前范围小计：{rangeUnknown ? "≥ " : ""}{fmtNum(rangeTokens)} tokens
                 </p>
+              </Card>
+              <Card className="space-y-2 p-5">
+                <h3 className="font-semibold">网关用量 · 按角色</h3>
+                {bill.gateway?.source === "gateway" ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="text-zinc-500 dark:text-zinc-400">brain（主脑规划请求）</span>
+                      <span className="font-mono tabular-nums">{gatewayUsageLabel(bill.gateway.brain)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="text-zinc-500 dark:text-zinc-400">worker（{bill.worker}）</span>
+                      <span className="font-mono tabular-nums">{gatewayUsageLabel(bill.gateway.worker)}</span>
+                    </div>
+                    {Object.entries(bill.gateway.attempts ?? {})
+                      .sort(([a], [b]) => Number(a) - Number(b))
+                      .map(([n, u]) => (
+                        <div key={n} className="flex items-center justify-between gap-3 text-xs">
+                          <span className="text-zinc-500 dark:text-zinc-400">尝试 {n}</span>
+                          <span className="font-mono tabular-nums">{gatewayUsageLabel(u)}</span>
+                        </div>
+                      ))}
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      来自网关按 request 去重的关联记录；重放同一批记录总量不变。
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                    网关关联用量不可用{bill.gateway?.note ? `：${bill.gateway.note}` : ""}。
+                    无法关联的用量保持未归因，不做估值补齐。
+                  </p>
+                )}
               </Card>
               <Card className="space-y-2 p-5">
                 <h3 className="font-semibold">验收凭据与计量说明</h3>

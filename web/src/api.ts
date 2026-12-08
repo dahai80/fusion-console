@@ -766,6 +766,23 @@ export type DispatchBillAttempt = {
   error?: string;
   result?: string;
 };
+// RFC-012 stage 1b (#176): gateway-side usage evidence for a work item —
+// the parent total is the sum of the gateway's unique requests, never a
+// console aggregate. source "unavailable" = correlation store off or
+// unreachable; usage then stays unset (never estimated).
+export type DispatchBillGatewayUsage = {
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+};
+export type DispatchBillGateway = {
+  source: "gateway" | "unavailable";
+  brain: DispatchBillGatewayUsage;
+  worker: DispatchBillGatewayUsage;
+  attempts: Record<string, DispatchBillGatewayUsage>;
+  note?: string;
+};
 export type DispatchBill = {
   work_item_id: string;
   task: string;
@@ -774,7 +791,9 @@ export type DispatchBill = {
   user: string;
   conversation_id: number;
   attempts: DispatchBillAttempt[];
+  resolved: number;
   stage: { runs: number; tokens: number; cost_usd: number };
+  gateway: DispatchBillGateway;
 };
 
 // Harness sidecar report (issue #78): funnel snapshot + failure attribution

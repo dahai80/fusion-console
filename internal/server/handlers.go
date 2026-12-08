@@ -387,7 +387,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			s.runAgentBrainTurn(ctx, req.ConversationID, user, msg, send)
+			s.runAgentBrainTurn(ctx, req.ConversationID, user, msg, send, nil)
 			send(map[string]any{"type": "done"})
 			return
 		} else if tp, ok := provider.(chat.ToolProvider); ok {

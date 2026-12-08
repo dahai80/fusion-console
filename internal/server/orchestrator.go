@@ -411,7 +411,9 @@ func (s *Server) executeToolCall(ctx context.Context, call chat.ToolCall, user s
 			}
 			return s.enqueueBackgroundDispatch(convID, user, args, wk, cli, settings, budget)
 		}
-		return s.finishDispatch(ctx, convID, user, call.Name, args, wk, cli, settings, budget, send)
+		// Foreground dispatches have no persisted run row and no work item
+		// binding — their usage stays unattributed (never guessed, #176).
+		return s.finishDispatch(ctx, convID, user, call.Name, args, wk, cli, settings, budget, send, nil)
 
 	case "weekly_report":
 		var wargs struct {
@@ -1356,8 +1358,10 @@ func (s *Server) brainAgentCLI() string {
 // runAgentBrainTurn executes one orchestrated turn with a claude-compatible
 // coding CLI (claude or fusion-code) as the brain: a CLI session in the brain
 // work dir, wired to the console's dispatch tools over MCP. Its own agentic
-// loop replaces the planner loop.
-func (s *Server) runAgentBrainTurn(ctx context.Context, convID int64, user, msg string, send func(map[string]any)) {
+// loop replaces the planner loop. tc, when non-nil, stamps the RFC-012 1b
+// attribution headers (#176, role=brain) onto the brain CLI's LLM requests —
+// used by auto-continue turns that belong to a dispatched work item.
+func (s *Server) runAgentBrainTurn(ctx context.Context, convID int64, user, msg string, send func(map[string]any), tc *traceContext) {
 	cli := s.brainAgentCLI()
 	ad, ok := s.agents[cli]
 	if !ok {
@@ -1394,6 +1398,17 @@ func (s *Server) runAgentBrainTurn(ctx context.Context, convID int64, user, msg 
 		MaxBudgetUSD:   settings.MaxBudgetUSD,
 		Command:        settings.Command,
 		ExtraArgs:      []string{"--mcp-config", mcpFile, "--allowedTools", strings.TrimSuffix(allowed, ",")},
+	}
+	// RFC-012 stage 1b (#176): the brain's own requests carry the parent work
+	// item with role=brain so gateway rows separate brain from worker usage.
+	// No forced-provider gate here — the brain CLI rides its own login, and
+	// unknown headers are harmless to first-party endpoints.
+	if tc != nil {
+		cmdBase := filepath.Base(agent.CommandFor(settings.Name, settings.Command))
+		if hdrEnv := attributionEnv(cmdBase, tc); hdrEnv != nil {
+			opts.Env = hdrEnv
+			log.Printf("orchestrator: brain attribution work_item=%s role=brain corr=%s cli=%s", tc.WorkItem, tc.correlationID(), cli)
+		}
 	}
 	s.brainMu.Lock()
 	resumeSid := s.brainSessions[convID]
