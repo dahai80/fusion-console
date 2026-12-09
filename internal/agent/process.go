@@ -31,6 +31,10 @@ type parseState struct {
 	costSeen   bool // a positive CostUSD event arrived (cost cap authoritative)
 	usageSeen  bool // at least one usage event arrived (sentinel input)
 	meaningful int  // text/tool/result events seen (sentinel input)
+	// agy stream-json: text arrives as per-step deltas (flushed when the
+	// step closes) and tool steps report ACTIVE then DONE (emit once).
+	agyText  strings.Builder
+	agyTools map[int]bool
 }
 
 // addUsage accumulates one assistant-message usage report into the run tally.

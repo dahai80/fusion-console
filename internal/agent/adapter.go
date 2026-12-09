@@ -1,5 +1,5 @@
 // Package agent adapts headless coding-agent CLIs (claude, fusion-code,
-// codex, opencode, atlascode) into one normalized event stream. No
+// codex, opencode, atlascode, agy) into one normalized event stream. No
 // orchestration here — each Run is a single task handed to one CLI subprocess.
 package agent
 
@@ -33,6 +33,7 @@ const (
 	ProtocolClaudeStreamJSON = "claude-stream-json"
 	ProtocolCodexJSONL       = "codex-jsonl"
 	ProtocolOpencodeJSONL    = "opencode-jsonl"
+	ProtocolAgyStreamJSON    = "agy-stream-json"
 )
 
 // defaultCommands maps agent names to their CLI executable when the settings
@@ -46,6 +47,7 @@ var defaultCommands = map[string]string{
 	"codex":       "codex",
 	"opencode":    "opencode",
 	"atlascode":   "atlascode",
+	"agy":         "agy",
 }
 
 // protocolForName is the legacy name→protocol mapping used when an agent
@@ -56,6 +58,8 @@ func protocolForName(name string) string {
 		return ProtocolCodexJSONL
 	case "opencode":
 		return ProtocolOpencodeJSONL
+	case "agy":
+		return ProtocolAgyStreamJSON
 	default:
 		return ProtocolClaudeStreamJSON
 	}
@@ -160,6 +164,8 @@ func NewFor(name, protocol, command string) Adapter {
 		return CodexCompatAdapter{AgentName: name, Command: CommandFor(name, command)}
 	case ProtocolOpencodeJSONL:
 		return OpencodeCompatAdapter{AgentName: name, Command: CommandFor(name, command)}
+	case ProtocolAgyStreamJSON:
+		return AgyAdapter{AgentName: name, Command: CommandFor(name, command)}
 	default:
 		return ClaudeCompatAdapter{AgentName: name, Command: CommandFor(name, command)}
 	}
