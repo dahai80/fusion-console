@@ -57,7 +57,7 @@ test("drafts round-trip through settings and keep fields the form does not edit"
   const fresh = toSettings({ ...emptyDraft([tool("codex", true)]) }, [base]);
   assert.equal(fresh.name, "codex-1");
   assert.equal(fresh.enabled, true);
-  assert.equal(fresh.permission_mode, "acceptEdits");
+  assert.equal(fresh.permission_mode, "bypassPermissions");
   assert.equal(fresh.repo, "");
 });
 

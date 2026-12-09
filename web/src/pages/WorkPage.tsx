@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   CirclePause,
+  Clock,
   FileText,
   Gauge,
   Loader2,
@@ -19,6 +20,7 @@ import {
   Rocket,
   Send,
   Users,
+  X,
 } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -147,7 +149,14 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   const recogRef = useRef<any>(null);
   const [orchestrate, setOrchestrate] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [approval, setApproval] = useState<{ id: string; detail: string } | null>(null);
+  // Messages sent while a reply is still streaming queue up, bound to the
+  // conversation they were typed in, and go out in order once it ends: the
+  // composer never blocks and nothing typed is dropped. `at` delays a retry
+  // after the server said the conversation is still busy.
+  const [queued, setQueued] = useState<{ conv: number | null; text: string; at: number }[]>([]);
+  // The pending tool approval, bound to the conversation whose turn asked:
+  // the bar only shows there, never on another conversation's screen.
+  const [approval, setApproval] = useState<{ id: string; detail: string; conv: number } | null>(null);
   // Budget meter (issue #66): live conversation token spend from the harness
   // pre_llm/post_llm gate events.
   const [budget, setBudget] = useState<{ spent: number; limit: number } | null>(null);
@@ -408,7 +417,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
         const replay = replayTurn(f.kind, turn.events);
         showTurn(replay.view);
         if (f.kind === "chat") {
-          setApproval(replay.approval);
+          setApproval(replay.approval && { ...replay.approval, conv: f.conv });
           if (replay.budget) setBudget(replay.budget);
           const act = turn.events.reduce<BrainActivity>((a, ev) => brainEvent(a, ev), beginBrainTurn(f.conv, turn.request));
           setBrainActivity(turn.running ? act : endBrainTurn(act));
@@ -874,12 +883,21 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     void send(row.content);
   };
 
+  const withAttachments = (text: string) => text + attachments.map((a) =>
+    `\n\n[attachment: ${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB) — GET /api/attachments/read?stored=${a.stored}&offset=0&max_bytes=65536; follow next_offset until eof, do not read the whole file at once]`).join("");
+
   // send posts the composer text, or `retry` — a message that was not
   // delivered, re-sent from its bubble (the composer is left alone then).
   const send = async (retry?: string) => {
     const text = (retry ?? input).trim();
     if (!text) return;
-    if (busy) { flashHint(BUSY_HINT); return; }
+    if (busy) {
+      if (retry !== undefined) { flashHint(BUSY_HINT); return; }
+      setQueued((q) => [...q, { conv: activeRef.current?.ID ?? null, text: withAttachments(text), at: 0 }]);
+      setInput("");
+      setAttachments([]);
+      return;
+    }
     if (matchMedia("(pointer: coarse)").matches && document.activeElement instanceof HTMLTextAreaElement) {
       document.activeElement.blur();
     }
@@ -894,12 +912,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     // pulls segments through the read API (byte-range with continuation
     // metadata), so a single call can never push a whole large document into
     // the context and the chat bubble stays small.
-    let full = text;
-    if (retry === undefined && attachments.length > 0) {
-      const parts = attachments.map((a) =>
-        `\n\n[attachment: ${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB) — GET /api/attachments/read?stored=${a.stored}&offset=0&max_bytes=65536; follow next_offset until eof, do not read the whole file at once]`);
-      full = text + parts.join("");
-    }
+    const full = retry === undefined ? withAttachments(text) : text;
     // @agent mention hands the message off explicitly; anything else is a
     // plain brain chat turn (orchestration lets the brain dispatch workers).
     // Named workers dispatch in the background — same pipeline as a brain
@@ -966,7 +979,13 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         }
         view = applyChatEvent(view, ev);
         reveal.tick();
-        if (ev.type === "approval" || ev.type === "tool") setApproval((cur) => approvalAfter(cur, ev));
+        if (ev.type === "approval" || ev.type === "tool") {
+          setApproval((cur) => {
+            const next = approvalAfter(cur && cur.conv === idx ? cur : null, ev);
+            if (next) return { ...next, conv: idx };
+            return cur && cur.conv !== idx ? cur : null;
+          });
+        }
         if (ev.type === "budget") setBudget({ spent: (ev.spent as number) ?? 0, limit: (ev.limit as number) ?? 0 });
         // Feedback trigger paths: stream errors offer to draft an issue; the
         // suggest_feedback tool fetches the stashed brain draft for the card.
@@ -981,6 +1000,13 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       if ((isNetworkError(ex) || isAbort(ex)) && brainConversation !== undefined) {
         // The stream broke, not the turn: the server keeps running it.
         ownBusy = await followTurn({ conv: brainConversation, kind: "chat", turnId, sent: full, restore: text });
+      } else if (ex instanceof ApiError && ex.status === 409 && brainConversation !== undefined) {
+        // The server is still finishing another turn here (e.g. the brain
+        // reporting on a finished worker): nothing was stored, so the
+        // message waits at the head of the queue and goes out after it.
+        const conv = brainConversation;
+        setEntries((e) => e.filter((m) => !m.local));
+        setQueued((q) => [{ conv, text: full, at: Date.now() + 3000 }, ...q]);
       } else {
         const message = isNetworkError(ex) || isAbort(ex) ? NETWORK_DOWN : (ex as Error).message;
         if (isNetworkError(ex) || isAbort(ex)) {
@@ -1004,6 +1030,20 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       if (ownBusy) setBusy(false);
     }
   };
+
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    if (busy || queued.length === 0) return;
+    const next = queued[0];
+    if (next.conv !== null && next.conv !== active?.ID) return;
+    const t = setTimeout(() => {
+      setQueued((q) => q.filter((x) => x !== next));
+      void sendRef.current(next.text);
+    }, Math.max(0, next.at - Date.now()));
+    return () => clearTimeout(t);
+  }, [busy, queued, active?.ID]);
+  const queuedHere = queued.filter((q) => q.conv === null || q.conv === active?.ID);
 
   // sendSteer pushes one supplement into the running task and renders the
   // receipt transition on the steer bubble (pending -> delivered n/3 /
@@ -1591,10 +1631,10 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         <TurnRail turns={railTurns} listRef={messageListRef} />
         </div>
 
-        {approval && (
+        {approval && approval.conv === active?.ID && (
           <div className="flex flex-wrap items-center gap-3 border-t border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
             <span className="flex-1 min-w-40 text-zinc-700 dark:text-zinc-300">
-              Dispatch awaiting approval: <strong>{approval.detail}</strong>
+              Awaiting approval: <strong>{approval.detail}</strong>
             </span>
             <Button onClick={() => resolveApproval(true)}>Approve</Button>
             <Button variant="outline" onClick={() => resolveApproval(false)}>Deny</Button>
@@ -1619,6 +1659,19 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                   <Bot size={14} className="text-indigo-500" /> @{a.name}
                   {a.agent_type && <span className="text-xs text-zinc-400">{toolLabel(a.agent_type)}</span>}
                 </button>
+              ))}
+            </div>
+          )}
+          {queuedHere.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {queuedHere.map((q, i) => (
+                <span key={i} title="上一条回复结束后自动发送"
+                  className="queued-chip flex max-w-full items-center gap-1 rounded-lg bg-indigo-500/10 py-0.5 pl-2 pr-1 text-xs text-indigo-700 dark:text-indigo-300">
+                  <Clock size={12} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{q.text.split("\n")[0]}</span>
+                  <button type="button" aria-label="取消发送" onClick={() => setQueued((cur) => cur.filter((x) => x !== q))}
+                    className="rounded p-0.5 hover:bg-indigo-500/15"><X size={12} /></button>
+                </span>
               ))}
             </div>
           )}
@@ -1663,7 +1716,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               }
             />
             <div className="flex flex-col gap-2">
-              <Button onClick={() => send()} disabled={busy || !input.trim()}
+              <Button onClick={() => send()} disabled={!input.trim()}
                 title={mentionedAgent ? `Run with ${mentionedAgent.name}` : "Send as chat"}>
                 {mentionedAgent ? <Bot size={16} /> : <Send size={16} />}
               </Button>

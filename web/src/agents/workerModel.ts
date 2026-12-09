@@ -124,9 +124,11 @@ export function toSettings(d: WorkerDraft, workers: Pick<WorkerSettings, "name" 
     agent: d.agent,
     enabled: base?.enabled ?? true,
     isolation: d.place,
-    // agy print mode cannot prompt: any narrower mode auto-denies shell
-    // commands, which leaves a coding worker unable to build or test.
-    permission_mode: base?.permission_mode || (d.agent === "agy" ? "bypassPermissions" : "acceptEdits"),
+    // Workers run headless: nobody is there to answer a permission prompt
+    // (agy print mode auto-denies shell commands under any narrower mode),
+    // so a newly connected worker gets bypassPermissions. An edited worker
+    // keeps whatever mode it already has.
+    permission_mode: base?.permission_mode || "bypassPermissions",
     max_budget_usd: d.budget,
     provider_id: d.provider,
     model: d.model.trim(),
