@@ -204,6 +204,28 @@ func parseStageReview(reply string) (stageReview, error) {
 	return rv, nil
 }
 
+// failedReviewForCurrentArtifact reports whether the stage's current on-disk
+// review artifact already has a recorded fail verdict for the exact same hash.
+func failedReviewForCurrentArtifact(code string, stage bpStage, artifact string) (stageReview, bool) {
+	prev, ok := loadStageReviews(code)[stage.ID]
+	if !ok || prev.Verdict != "fail" || prev.Hash == "" {
+		return stageReview{}, false
+	}
+	docs := filepath.Join(factoryAIConfigRoot(), code, "docs")
+	path, ok := docFilePath(docs, artifact)
+	if !ok {
+		path, ok = stageReviewArtifactPath(code, stage)
+	}
+	if !ok {
+		return stageReview{}, false
+	}
+	hash, err := fileSHA256(path)
+	if err != nil || hash != prev.Hash {
+		return stageReview{}, false
+	}
+	return prev, true
+}
+
 // reviewFailMessage is the one-line reason a failed review blocks the gate.
 func reviewFailMessage(rv stageReview) string {
 	msg := "评审没通过：" + rv.Summary

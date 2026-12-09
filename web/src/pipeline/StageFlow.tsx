@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, ArrowRight, CircleCheck, CircleX, FileText, Loader2, ScrollText } from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleCheck, CircleX, FileText, Loader2, RotateCw, ScrollText } from "lucide-react";
 import type { PipelineFile, PipelineFilesRes, PipelineStageTrace, PipelineTraceRes } from "../api";
 import type { PipelineStage, PipelineTask } from "./config";
 import { docFile, fmtSize } from "./ProjectFiles";
@@ -17,6 +17,8 @@ type Props = {
     trace: PipelineTraceRes | null;
     files: PipelineFilesRes | null;
     onOpen: (f: PipelineFile) => void;
+    onRedo?: (stage: PipelineStage) => void;
+    redoDisabled?: boolean;
 };
 
 // Last path segment; for a glob, from the directory the pattern starts in.
@@ -26,7 +28,7 @@ const base = (p: string) => {
     return star > 0 ? segs.slice(star - 1).join("/") : segs.pop() ?? p;
 };
 
-export default function StageFlow({ task, stages, trace, files, onOpen }: Props) {
+export default function StageFlow({ task, stages, trace, files, onOpen, onRedo, redoDisabled }: Props) {
     const ran = stages.filter((s) => task.runs?.[s.id]);
     if (ran.length === 0) return null;
     return (
@@ -34,20 +36,22 @@ export default function StageFlow({ task, stages, trace, files, onOpen }: Props)
             <h3 className="mb-2 text-xs font-medium text-zinc-500">AI 执行</h3>
             <ol className="space-y-2">
                 {ran.map((s, i) => (
-                    <StageCard key={s.id} stage={s} index={i} run={task.runs![s.id]} tr={trace?.stages[s.id]} files={files} onOpen={onOpen} />
+                    <StageCard key={s.id} stage={s} index={i} run={task.runs![s.id]} tr={trace?.stages[s.id]} files={files} onOpen={onOpen} onRedo={onRedo} redoDisabled={redoDisabled} />
                 ))}
             </ol>
         </section>
     );
 }
 
-function StageCard({ stage, index, run, tr, files, onOpen }: {
+function StageCard({ stage, index, run, tr, files, onOpen, onRedo, redoDisabled }: {
     stage: PipelineStage;
     index: number;
     run: NonNullable<PipelineTask["runs"]>[string];
     tr?: PipelineStageTrace;
     files: PipelineFilesRes | null;
     onOpen: (f: PipelineFile) => void;
+    onRedo?: (stage: PipelineStage) => void;
+    redoDisabled?: boolean;
 }) {
     const [readsOpen, setReadsOpen] = useState(false);
     const [textOpen, setTextOpen] = useState(false);
@@ -72,6 +76,18 @@ function StageCard({ stage, index, run, tr, files, onOpen }: {
                 <span className="font-medium text-zinc-800 dark:text-zinc-200">{stage.name}</span>
                 <span className="text-xs text-zinc-400">{roleLabels[stage.role] ?? stage.role}</span>
                 <span className="ml-auto font-mono text-xs text-zinc-400">{fmtTokens(run.tokens_spent || 0)} tok</span>
+                {onRedo && !active && (
+                    <button
+                        type="button"
+                        disabled={redoDisabled}
+                        onClick={() => onRedo(stage)}
+                        title={`重新让 AI 做「${stage.name}」`}
+                        aria-label={`重做${stage.name}`}
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                    >
+                        <RotateCw size={11} />重做
+                    </button>
+                )}
             </div>
 
             {tr && (tr.inputs.length > 0 || tr.outputs.length > 0) && (

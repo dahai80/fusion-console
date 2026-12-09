@@ -85,7 +85,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                             <span className={`h-2 w-2 rounded-full ${tone.dot} ${view.kind === "ai" ? "animate-pulse" : ""}`} />{view.label}
                         </div>
                         {view.reason && <div className="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-600 dark:text-zinc-400">{view.reason}</div>}
-                        {failedReview && view.kind === "wait" && (
+                        {failedReview && (view.kind === "wait" || (view.kind === "stuck" && task.state === "gated")) && (
                             <div className="mt-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 [animation:pl-rise_.25s_ease-out] dark:bg-red-950/30 dark:text-red-300">
                                 <span className="font-medium">评审没通过</span>：{failedReview.summary}
                                 {failedReview.issues && failedReview.issues.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4">{failedReview.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
@@ -100,9 +100,10 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                             </label>
                         )}
                         {view.primary && view.primary !== "open" && (
-                            <div className="mt-3 flex gap-2">
-                                {view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("reject")} disabled={busy}>{view.rejectText ?? "终止"}</Button>}
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {(view.kind === "wait" || view.kind === "stuck") && <Button variant="outline" className="py-1.5" onClick={() => onAct("reject")} disabled={busy}>{view.rejectText ?? "终止"}</Button>}
                                 {failedReview && view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("dispatch")} disabled={busy}><RotateCw size={14} />重新让 AI 做</Button>}
+                                {view.kind === "stuck" && task.state === "gated" && <Button variant="outline" className="py-1.5" onClick={() => onAct("approve")} disabled={busy}><Check size={14} />重新评审</Button>}
                                 <Button className="flex-1 py-1.5" onClick={() => onAct(view.primary as "approve" | "dispatch" | "resume")} disabled={busy}>
                                     {busy ? <Loader2 size={14} className="animate-spin" /> : view.primary === "dispatch" ? (view.kind === "stuck" ? <RotateCw size={14} /> : <Play size={14} />) : <Check size={14} />}
                                     {view.primary === "dispatch" ? (view.kind === "idle" ? "让 AI 开始" : "重新让 AI 做") : view.primary === "resume" ? "恢复" : view.approveText}
@@ -120,7 +121,15 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
 
                     <ProjectFiles code={task.id} res={files.res} failed={files.failed} expectProduct={expectProduct} onOpen={setViewing} />
 
-                    <StageFlow task={task} stages={stages} trace={trace} files={files.res} onOpen={setViewing} />
+                    <StageFlow
+                        task={task}
+                        stages={stages}
+                        trace={trace}
+                        files={files.res}
+                        onOpen={setViewing}
+                        onRedo={view.kind !== "done" && view.kind !== "rejected" && !task.paused ? (s) => actions.dispatchRun(task, s.id, s.name) : undefined}
+                        redoDisabled={busy}
+                    />
 
                     {retro && (
                         <section>

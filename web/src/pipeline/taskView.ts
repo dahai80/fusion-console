@@ -47,7 +47,14 @@ export function humanRunError(raw: string): string {
     return raw;
 }
 
-export function taskView(t: PipelineTask, stage: PipelineStage | undefined, roleLabel: string): TaskView {
+function humanGateReason(raw: string | undefined): string {
+    if (!raw || raw === "gate blocked" || /review verdict\s+"fail"/i.test(raw)) {
+        return "自动评审没有通过，可重做当前阶段或前序阶段后重新评审";
+    }
+    return raw;
+}
+
+export function taskView(t: PipelineTask, stage: PipelineStage | undefined, roleLabel: string, stages?: PipelineStage[]): TaskView {
     if (t.state === "done") return { kind: "done", label: "已完成" };
     if (t.state === "rejected") return { kind: "rejected", label: "已终止", reason: t.detail };
     const run = t.runs?.[t.stageId];
@@ -57,11 +64,16 @@ export function taskView(t: PipelineTask, stage: PipelineStage | undefined, role
     if (run && ACTIVE.has(run.status)) {
         return { kind: "ai", label: `AI 在做 · ${roleLabel}` };
     }
+    const rework = Object.entries(t.runs ?? {}).find(([sid, r]) => sid !== t.stageId && ACTIVE.has(r.status));
+    if (rework) {
+        const reworkName = stages?.find((s) => s.id === rework[0])?.name ?? rework[0];
+        return { kind: "ai", label: `AI 返工中 · ${reworkName}` };
+    }
     if (run && FAILED.has(run.status)) {
         return { kind: "stuck", label: "卡住：AI 执行出错", reason: humanRunError(run.error || run.summary || "执行出错"), primary: "dispatch" };
     }
     if (t.state === "gated") {
-        return { kind: "stuck", label: "卡住：评审没通过", reason: t.detail && t.detail !== "gate blocked" ? t.detail : "自动评审没有通过，需要重做这一阶段", primary: "dispatch" };
+        return { kind: "stuck", label: "卡住：评审没通过", reason: humanGateReason(t.detail), primary: "dispatch" };
     }
     if (t.state === "approval") {
         if (!run) return { kind: "idle", label: "待开始", reason: "这一阶段还没派工", primary: "dispatch" };

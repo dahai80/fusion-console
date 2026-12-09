@@ -202,3 +202,41 @@ func TestReviewProviderPrefersLocalGatewayServingModel(t *testing.T) {
 		t.Fatalf("a model no provider serves must not resolve, got %s", p.ID)
 	}
 }
+
+func TestPipelineGateReviewShortCircuitsUnchangedFailedArtifactAndRetriesAfterRedo(t *testing.T) {
+	f := &fakeReviewer{reply: `{"verdict":"fail","summary":"缺少实测","issues":["未在浏览器验证"]}`}
+	stubReviewer(t, f)
+	fb, _ := gateTestDaemonConfig(t, reviewBPConfigGet, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
+	writeBrief(t)
+	s := newPipelineTestServer(t, fb.sock)
+
+	// 1st approve: calls reviewer -> fail -> 409.
+	if rec := reviewGate(t, s, `{"action":"approve"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("1st approve status = %d, want 409", rec.Code)
+	}
+	if f.calls != 1 {
+		t.Fatalf("reviewer calls = %d, want 1", f.calls)
+	}
+
+	// 2nd approve on unchanged artifact: short-circuits without calling reviewer
+	// again (even if the model would now flip to pass).
+	f.reply = `{"verdict":"pass","summary":"通过"}`
+	if rec := reviewGate(t, s, `{"action":"approve"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("2nd approve unchanged status = %d, want 409", rec.Code)
+	}
+	if f.calls != 1 {
+		t.Fatalf("unchanged failed artifact must not re-invoke reviewer, calls = %d", f.calls)
+	}
+
+	// Redo writes a new artifact version (new sha256) -> reviewer runs and passes.
+	docs := filepath.Join(os.Getenv("FUSION_BUSINESS_CONFIG_ROOT"), "ai-1001", "docs")
+	if err := os.WriteFile(filepath.Join(docs, "quote-ai-1001.md"), []byte("updated quote with real breakdown"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := reviewGate(t, s, `{"action":"approve"}`); rec.Code != http.StatusOK {
+		t.Fatalf("approve after redo status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if f.calls != 2 {
+		t.Fatalf("reviewer calls after redo = %d, want 2", f.calls)
+	}
+}
