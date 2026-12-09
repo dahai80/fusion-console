@@ -33,6 +33,7 @@ import DispatchPanel from "../components/DispatchPanel";
 import { beginBrainTurn, brainEvent, endBrainTurn, type BrainActivity } from "../components/brainActivity";
 import TurnProgress, { Elapsed, turnState } from "../components/TurnProgress";
 import TurnRail, { type RailTurn } from "../components/TurnRail";
+import FoldBody from "../components/FoldBody";
 import { DispatchFloat, useDispatchRail } from "../components/DispatchStatus";
 
 // Plain file paths cited by workers (~/fusion/…/report.pptx, /Users/…) become
@@ -1518,11 +1519,15 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               >
                 {progressAt === i && brainActivity && <TurnProgress key={brainActivity.startedAt} activity={brainActivity} />}
                 {m.role === "user" ? (
-                  <p className="whitespace-pre-wrap">{m.content}</p>
+                  <FoldBody id={`${active?.ID ?? 0}:${i}`} live={false}>
+                    <p className="whitespace-pre-wrap">{m.content}</p>
+                  </FoldBody>
                 ) : progressAt === i && !m.content ? null : (
-                  <div className="md">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>{linkifyArtifactPaths(m.content || "…")}</ReactMarkdown>
-                  </div>
+                  <FoldBody id={`${active?.ID ?? 0}:${i}`} live={progressAt === i || (busy && i === entries.length - 1)}>
+                    <div className="md">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>{linkifyArtifactPaths(m.content || "…")}</ReactMarkdown>
+                    </div>
+                  </FoldBody>
                 )}
                 {m.meta && (() => {
                   try {
