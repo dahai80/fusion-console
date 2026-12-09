@@ -5,6 +5,7 @@ import {
   clampNum,
   classifyEventTransition,
   deriveFloatView,
+  placeFloatPos,
   snapFloatPos,
   type FloatIconKind,
   type FloatPos,
@@ -82,8 +83,10 @@ type GestureState = {
   vy: number;
 };
 
-// DispatchFloat is the floating task-status orb over the message list,
-// shown whenever the dispatch rail is closed on phones and desktops alike.
+// DispatchFloat is the always-visible floating task-status orb over the chat
+// pane on both phones and desktops. Clicking it toggles the dispatch rail or
+// mobile drawer open and closed; dragging snaps it to the nearer side edge
+// without triggering a toggle.
 // Colour, radial gradient, shape, and orbital motion carry all states without
 // visible text on the orb:
 //   - ok:    emerald circle + check
@@ -91,10 +94,8 @@ type GestureState = {
 //   - mixed: radial crimson core blooming into amber rim + orbital comet + dual badges
 //   - alert: crimson rounded square + alert (or offline) + calm radar pulse
 //   - wait:  neutral frosted circle while initial snapshot loads
-// Mouse and touch can drag it with velocity-aware edge snapping; a frosted
-// quick-peek card surfaces counts and top active/issue items on desktop hover.
-export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
-  runs: DispatchRun[] | null; stale: boolean; hidden?: boolean; onOpen: () => void;
+export function DispatchFloat({ runs, stale, open, onToggle }: {
+  runs: DispatchRun[] | null; stale: boolean; open: boolean; onToggle: () => void;
 }) {
   const view = useMemo(() => deriveFloatView(runs, stale), [runs, stale]);
 
@@ -141,14 +142,16 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
     return () => window.clearTimeout(timer);
   }, [view]);
 
+  // Dismiss the desktop hover quick-peek once the full rail opens.
   useEffect(() => {
-    if (hidden) {
-      if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
+    if (open) {
+      if (peekTimer.current !== null) {
+        window.clearTimeout(peekTimer.current);
+        peekTimer.current = null;
+      }
       setPeek(false);
-      gesture.current = null;
-      setLive(null);
     }
-  }, [hidden]);
+  }, [open]);
 
   useEffect(() => () => {
     if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
@@ -164,8 +167,7 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
   }
   function place(p: FloatPos) {
     if (!box) return { x: 0, y: 0 };
-    const span = Math.max(0, box.h - box.s - 2 * margin);
-    return clamp(p.side === "left" ? margin : box.w - box.s - margin, margin + p.y * span);
+    return placeFloatPos(p, box, margin, open);
   }
   const at = live ?? place(pos);
 
@@ -185,7 +187,6 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
   }
 
   function onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
-    if (hidden) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     schedulePeek(false, 0);
     const now = performance.now();
@@ -256,15 +257,14 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
   }
 
   function onClick() {
-    if (hidden) return;
     // The click that ends a drag lands on the button too; swallow it.
     if (Date.now() - draggedAt.current < 400) return;
     schedulePeek(false, 0);
-    onOpen();
+    onToggle();
   }
 
   const vpos = pos.y < 0.25 ? "top" : pos.y > 0.75 ? "bottom" : "mid";
-  const showPeek = peek && !live && !hidden;
+  const showPeek = peek && !live && !open;
   const { counts } = view;
   const peekStats = [
     counts.running > 0 ? { key: "running", dot: "running", label: `${counts.running} 运行中` } : null,
@@ -283,13 +283,12 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
       data-vpos={vpos}
       data-ready={ready ? "" : undefined}
       data-dragging={live ? "" : undefined}
-      data-hidden={hidden ? "" : undefined}
+      data-open={open ? "" : undefined}
       data-event={eventAnim?.kind}
       data-peek={showPeek ? "" : undefined}
-      aria-hidden={hidden || undefined}
       style={{ transform: `translate3d(${at.x}px,${at.y}px,0)`, visibility: box ? undefined : "hidden" }}
       onMouseEnter={() => {
-        if (!hidden && !live && hoverFineQuery.matches) schedulePeek(true, 150);
+        if (!open && !live && hoverFineQuery.matches) schedulePeek(true, 150);
       }}
       onMouseLeave={() => schedulePeek(false, 90)}
     >
@@ -300,13 +299,12 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
         type="button"
         id="dispatch-toggle"
         className="dispatch-float-btn"
-        tabIndex={hidden ? -1 : 0}
         aria-controls="dispatch-rail"
-        aria-expanded={false}
-        aria-label="展开任务状态"
+        aria-expanded={open}
+        aria-label={open ? "收起任务状态" : "展开任务状态"}
         aria-describedby="dispatch-counts"
         onFocus={(e) => {
-          if (!hidden && !live && e.currentTarget.matches(":focus-visible")) schedulePeek(true, 0);
+          if (!open && !live && e.currentTarget.matches(":focus-visible")) schedulePeek(true, 0);
         }}
         onBlur={() => schedulePeek(false, 0)}
         onPointerDown={onPointerDown}
@@ -397,30 +395,46 @@ export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
 export function DispatchRail({ desktop, open, onClose, headerActions, children }: {
   desktop: boolean; open: boolean; onClose: () => void; headerActions: ReactNode; children: ReactNode;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(open);
+  const [drawerTop, setDrawerTop] = useState(0);
+
   useLayoutEffect(() => {
     const changed = open !== wasOpen.current;
     wasOpen.current = open;
-    const node = dialog.current;
-    if (open && node) {
+    if (!desktop && open) {
       // Align the phone drawer header with the Chat toolbar, below the app navigation.
-      const chat = node.closest(".chat-layout");
+      const node = drawerRef.current;
+      const chat = node?.closest(".chat-layout");
       function alignDrawer() {
-        if (chat && node) node.style.top = Math.max(0, chat.getBoundingClientRect().top) + "px";
+        if (chat) setDrawerTop(Math.max(0, chat.getBoundingClientRect().top));
       }
       alignDrawer();
-      node.showModal();
-      closeButton.current?.focus({ preventScroll: true });
+      if (changed) closeButton.current?.focus({ preventScroll: true });
       window.addEventListener("resize", alignDrawer);
-      return () => { window.removeEventListener("resize", alignDrawer); node.close(); };
+      return () => window.removeEventListener("resize", alignDrawer);
     }
     if (changed) {
       const target = open ? closeButton.current : document.getElementById("dispatch-toggle");
       target?.focus({ preventScroll: true });
     }
   }, [desktop, open]);
+
+  // Escape closes the non-modal mobile drawer unless a modal detail dialog is
+  // currently open above it.
+  useEffect(() => {
+    if (desktop || !open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [desktop, open, onClose]);
+
   const content = <>
     <header className="flex shrink-0 items-center justify-between gap-1 pb-2 pl-1">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Dispatches</h2>
@@ -432,12 +446,38 @@ export function DispatchRail({ desktop, open, onClose, headerActions, children }
     </header>
     {children}
   </>;
-  if (desktop) return <aside id="dispatch-rail" aria-label="Dispatches" className="dispatch-rail" hidden={!open}>
-    {open && content}
-  </aside>;
-  return <dialog id="dispatch-rail" className="dispatch-drawer" ref={dialog} aria-label="Dispatches"
-    onCancel={event => { event.preventDefault(); onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    {open && <div className="dispatch-drawer-content">{content}</div>}
-  </dialog>;
+
+  if (desktop) {
+    return (
+      <aside id="dispatch-rail" aria-label="Dispatches" className="dispatch-rail" hidden={!open}>
+        {open && content}
+      </aside>
+    );
+  }
+
+  // Non-top-layer overlay drawer so the floating status bubble remains visible,
+  // draggable, and tappable above the drawer on mobile viewports.
+  if (!open) return null;
+  return (
+    <>
+      <div
+        className="dispatch-drawer-backdrop"
+        style={{ top: drawerTop }}
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <aside
+        id="dispatch-rail"
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="false"
+        aria-label="Dispatches"
+        className="dispatch-drawer"
+        data-open=""
+        style={{ top: drawerTop }}
+      >
+        <div className="dispatch-drawer-content">{content}</div>
+      </aside>
+    </>
+  );
 }

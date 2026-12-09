@@ -126,6 +126,26 @@ export function clampNum(v: number, lo: number, hi: number): number {
   return Math.min(Math.max(v, lo), hi);
 }
 
+// Compute the resting (x, y) inside the chat pane. When the dispatch rail or
+// mobile drawer is open (tucked=true), slide ~40% of the orb past the docked
+// edge so it stays unobtrusive while remaining visible, tappable, and draggable.
+export function placeFloatPos(
+  p: FloatPos,
+  box: { w: number; h: number; s: number },
+  margin: number,
+  tucked: boolean,
+): { x: number; y: number } {
+  const span = Math.max(0, box.h - box.s - 2 * margin);
+  const y = clampNum(margin + p.y * span, margin, Math.max(margin, box.h - box.s - margin));
+  if (tucked) {
+    const tuck = Math.round(box.s * 0.4);
+    const x = p.side === "left" ? -tuck : box.w - box.s + tuck;
+    return { x, y };
+  }
+  const x = p.side === "left" ? margin : Math.max(margin, box.w - box.s - margin);
+  return { x, y };
+}
+
 // Compute the snapped dock position from release coordinates and pointer
 // velocity (px/ms). A brisk horizontal flick flips sides even before crossing
 // the midpoint, and slight vertical momentum lets diagonal drags settle
