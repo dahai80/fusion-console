@@ -60,8 +60,10 @@ import (
 // stages — stages[].kind: build writes the runnable product into
 // <project>/product/ and fails the run when nothing was written; v0.1.9
 // moves the product dir off "app", which agent-studio's framing calls
-// read-only, so members write where the drawer previews).
-const factoryAIPinnedVersion = "v0.1.9"
+// read-only, so members write where the drawer previews; v0.1.10 has the
+// member write inside agent-studio's writable workspace and copies an ok
+// run's tree into <project>/product/).
+const factoryAIPinnedVersion = "v0.1.10"
 
 // factoryAIPermMapVersion is the first daemon release that translates the
 // Claude permission names to agent-studio's names at teams.register.
