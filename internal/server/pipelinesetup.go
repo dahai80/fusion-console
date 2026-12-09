@@ -56,8 +56,10 @@ import (
 // acceptEdits/bypassPermissions to agent-studio's approved/bypass; v0.1.6
 // gives members read-only file tools and absolute input paths; v0.1.7
 // counts only review verdicts on the current artifact version, which the
-// real review leg relies on to let a redone stage pass).
-const factoryAIPinnedVersion = "v0.1.7"
+// real review leg relies on to let a redone stage pass; v0.1.8 adds build
+// stages — stages[].kind: build writes the runnable product into
+// <project>/app/ and fails the run when nothing was written).
+const factoryAIPinnedVersion = "v0.1.8"
 
 // factoryAIPermMapVersion is the first daemon release that translates the
 // Claude permission names to agent-studio's names at teams.register.
