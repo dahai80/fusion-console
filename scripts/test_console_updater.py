@@ -63,6 +63,32 @@ class UpdaterTest(unittest.TestCase):
         stage.assert_not_called()
         self.assertFalse(self.worker.snapshot()["available"])
 
+    def build(self, error):
+        with patch.object(self.worker, "health", return_value={"revision": "2" * 40}), \
+             patch.object(self.worker, "newest", return_value=(self.sha, "main", 7)), \
+             patch.object(self.worker, "github", return_value={"status": "ahead"}), \
+             patch.object(self.worker, "stage", side_effect=error):
+            self.worker.tick()
+
+    def test_network_drop_during_download_retries_next_cycle(self):
+        self.worker.pref["target"] = self.sha
+        for error in (update.subprocess.CalledProcessError(1, ["gh"]), update.subprocess.TimeoutExpired(["gh"], 180)):
+            with self.assertRaises(update.TransientError):
+                self.build(error)
+            self.assertNotIn("failed", self.worker.pref)
+            self.assertEqual(self.worker.pref["target"], self.sha)
+        with patch.object(self.worker, "health", return_value={"revision": "2" * 40}), \
+             patch.object(self.worker, "stage", side_effect=RuntimeError("stop")) as stage:
+            with self.assertRaises(RuntimeError):
+                self.worker.tick()
+        stage.assert_called_once()
+
+    def test_unusable_build_is_marked_failed(self):
+        self.worker.pref["target"] = self.sha
+        with self.assertRaises(RuntimeError):
+            self.build(RuntimeError("此版本的 macOS 构建不可用或已过期"))
+        self.assertEqual(self.worker.pref["failed"], self.sha)
+        self.assertNotIn("target", self.worker.pref)
 
     def test_restart_reloads_agent_so_btm_records_new_program(self):
         plist = self.root / "test.plist"
