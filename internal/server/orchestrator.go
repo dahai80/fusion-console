@@ -945,6 +945,14 @@ func (s *Server) resolveWorkerByRepo(repoPath string) *config.WorkerConfig {
 // family; OpenAI-compatible and gateway providers speak the OPENAI_* family.
 // Empty result = the CLI uses its own default login.
 func (s *Server) providerEnv(cli string, wk *config.WorkerConfig) (map[string]string, string, string) {
+	// A worker with no LLM settings at all runs on its own system
+	// configuration (the CLI's own login and default model) — the agent-type
+	// level provider forcing does not reach it. The worker card's
+	// 「工具自己的设置」 label is the contract; partial settings (model
+	// without a provider) still inherit the agent-type provider.
+	if wk != nil && strings.TrimSpace(wk.ProviderID) == "" && strings.TrimSpace(wk.Model) == "" {
+		return nil, "", ""
+	}
 	pid := ""
 	agentModel := ""
 	for _, a := range s.cfg.Agent {

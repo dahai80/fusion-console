@@ -185,6 +185,7 @@ func TestProviderEnv(t *testing.T) {
 		{Agent: "codex", Enabled: true, ProviderID: "p-oai"},
 		{Agent: "opencode", Enabled: true, ProviderID: "p-off"},
 		{Agent: "fusion-code", Enabled: true},
+		{Agent: "unset-worker", Enabled: true},
 	}
 
 	env, model, _ := s.providerEnv("claude", s.workerConfig("claude"))
@@ -233,6 +234,26 @@ func TestProviderEnv(t *testing.T) {
 	if env != nil || notice == "" {
 		t.Fatalf("openai provider on claude CLI must fall back with notice: %v %q", env, notice)
 	}
+
+	// A worker with no LLM settings at all runs on its own system
+	// configuration: agent-level provider forcing does not reach it.
+	s.cfg.Agent = []config.AgentSettings{{Name: "claude", ProviderID: "p-anth", Model: "claude-sonnet-5-5"}}
+	if env, model, _ := s.providerEnv("claude", s.workerConfig("unset-worker")); env != nil || model != "" {
+		t.Fatalf("unset worker must bypass agent-level forcing: %v %q", env, model)
+	}
+	// A model-only worker still inherits the agent-type provider.
+	for i := range s.cfg.Orchestrator.Workers {
+		if s.cfg.Orchestrator.Workers[i].Agent == "fusion-code" {
+			s.cfg.Orchestrator.Workers[i].ProviderID = ""
+			s.cfg.Orchestrator.Workers[i].Model = "glm-5"
+		}
+	}
+	s.cfg.Agent = []config.AgentSettings{{Name: "fusion-code", ProviderID: "p-anth"}}
+	env, _, _ = s.providerEnv("fusion-code", s.workerConfig("fusion-code"))
+	if env == nil || env["ANTHROPIC_BASE_URL"] != "https://anth.example" || env["ANTHROPIC_MODEL"] != "glm-5" {
+		t.Fatalf("model-only worker must inherit agent provider: %v", env)
+	}
+	s.cfg.Agent = nil
 
 	// Gateway is dual-protocol: a claude-protocol CLI (fusion-code) gets
 	// ANTHROPIC_* with the /v1 suffix stripped; an OpenAI-protocol CLI
