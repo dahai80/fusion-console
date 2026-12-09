@@ -211,17 +211,58 @@ test("desktop: all 5 states, mixed gradient + dual badges, hover quick-peek, dra
   assert.ok(peekBox && btnLeftBox && peekBox.x > btnLeftBox.x + btnLeftBox.width - 1, "left-docked peek should open to the right");
   await page.mouse.move(800, 500);
 
-  // 7. Click opens rail & hides bubble; close restores bubble
+  // 7. Click opens rail -> bubble stays visible and tucks partly into the docked edge;
+  //    drag while open snaps & tucks without closing; subsequent clicks collapse & re-open.
+  const pane = page.locator(".dispatch-float").locator("..");
   await btn.click();
   await page.locator("#dispatch-rail").waitFor({ state: "visible" });
-  assert.notEqual(await wrap.getAttribute("data-hidden"), null);
-  await page.locator(".dispatch-rail-close").click();
-  await page.waitForFunction(() => !document.querySelector(".dispatch-float")?.hasAttribute("data-hidden"));
+  assert.equal(await btn.isVisible(), true);
+  assert.equal(await btn.getAttribute("aria-expanded"), "true");
+  assert.notEqual(await wrap.getAttribute("data-open"), null);
+  await page.waitForTimeout(440);
+  const paneLeftOpen = await pane.boundingBox();
+  const openBox = await btn.boundingBox();
+  assert.ok(paneLeftOpen && openBox);
+  assert.ok(openBox.x < paneLeftOpen.x, "open left-docked bubble should tuck partly past left edge");
+  assert.ok(openBox.x + openBox.width > paneLeftOpen.x + 20, "open left-docked bubble should keep a tappable edge visible");
+  await shot(page, "09-desktop-open-left-tucked");
+
+  // Drag tucked bubble from its visible half to the right edge while rail stays open
+  const dragStartX = paneLeftOpen.x + 14;
+  await page.mouse.move(dragStartX, openBox.y + openBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(paneLeftOpen.x + paneLeftOpen.width - 20, openBox.y + 80, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(440);
+  assert.equal(await wrap.getAttribute("data-side"), "right");
+  assert.equal(await page.locator("#dispatch-rail").isVisible(), true);
+
+  const openRightBox = await btn.boundingBox();
+  assert.ok(openRightBox);
+  assert.ok(openRightBox.x + openRightBox.width > paneLeftOpen.x + paneLeftOpen.width, "open right-docked bubble should tuck partly past right edge");
+  assert.ok(openRightBox.x < paneLeftOpen.x + paneLeftOpen.width - 20, "open right-docked bubble should keep a tappable edge visible");
+  await shot(page, "09b-desktop-open-right-tucked");
+
+  // Click visible peeking half of the same bubble to collapse rail -> bubble slides back fully inside pane
+  await page.mouse.click(paneLeftOpen.x + paneLeftOpen.width - 14, openRightBox.y + openRightBox.height / 2);
+  await page.waitForFunction(() => document.getElementById("dispatch-rail")?.hasAttribute("hidden"));
+  await page.waitForTimeout(440);
+  assert.equal(await btn.isVisible(), true);
+  assert.equal(await btn.getAttribute("aria-expanded"), "false");
+  const paneClosed = await pane.boundingBox();
+  const closedRightBox = await btn.boundingBox();
+  assert.ok(paneClosed && closedRightBox && closedRightBox.x + closedRightBox.width <= paneClosed.x + paneClosed.width);
+
+  // Click same bubble again to re-open rail
+  await btn.click();
+  await page.locator("#dispatch-rail").waitFor({ state: "visible" });
+  assert.equal(await btn.isVisible(), true);
+  assert.equal(await btn.getAttribute("aria-expanded"), "true");
 
   assert.deepEqual(errors, []);
 });
 
-test("mobile 390x844: mixed state renders cleanly, touch drag snaps, tap opens drawer, no console errors", async (t) => {
+test("mobile 390x844: bubble tucks partly into edge above open drawer, drag does not toggle, same bubble toggles open/close/open", async (t) => {
   const mixedRuns = [
     makeRun(1, "error", "claude", "Tests failing"),
     makeRun(2, "running", "codex", "Refining animation"),
@@ -236,24 +277,75 @@ test("mobile 390x844: mixed state renders cleanly, touch drag snaps, tap opens d
   const btn = page.locator("#dispatch-toggle");
   await page.waitForFunction(() => document.querySelector(".dispatch-float")?.getAttribute("data-tone") === "mixed");
   await page.waitForTimeout(300);
-  await shot(page, "08-mobile-dark-mixed");
+  await shot(page, "08-mobile-closed-mixed");
 
-  // Pointer drag across screen to left edge
+  // Drag across screen to left edge while closed -> does not open drawer
   const b = await btn.boundingBox();
   assert.ok(b);
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();
   await page.mouse.move(40, 320, { steps: 10 });
   await page.mouse.up();
-  await page.waitForTimeout(420);
+  await page.waitForTimeout(440);
   assert.equal(await wrap.getAttribute("data-side"), "left");
-  assert.equal(await page.locator("#dispatch-rail").isVisible(), false);
+  assert.equal(await page.locator("#dispatch-rail").count(), 0);
 
-  // Quick tap opens mobile drawer
+  // Tap bubble to open mobile drawer -> bubble tucks partly into left edge above backdrop/drawer
   await btn.tap();
-  await page.locator("dialog#dispatch-rail[open]").waitFor({ state: "visible" });
-  await page.locator(".dispatch-rail-close").tap();
-  await page.waitForFunction(() => !document.querySelector(".dispatch-float")?.hasAttribute("data-hidden"));
+  await page.locator("#dispatch-rail[data-open]").waitFor({ state: "visible" });
+  await page.waitForTimeout(440);
+  assert.equal(await btn.isVisible(), true);
+  assert.equal(await btn.getAttribute("aria-expanded"), "true");
+  const openLeftBox = await btn.boundingBox();
+  assert.ok(openLeftBox);
+  assert.ok(openLeftBox.x < 0, "open left-docked mobile bubble should tuck partly past left viewport edge");
+  assert.ok(openLeftBox.x + openLeftBox.width > 20, "open left-docked mobile bubble should remain clearly visible and tappable");
+  const noOverflowLeft = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  assert.equal(noOverflowLeft, true, "tucked bubble must not create horizontal page overflow");
+  await shot(page, "10-mobile-open-left-tucked");
+
+  // Hit-test visible portion verifies bubble is genuinely above the drawer and backdrop
+  const visibleLeftX = Math.max(8, openLeftBox.x + openLeftBox.width - 12);
+  const hitIsBubble = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return Boolean(el && el.closest("#dispatch-toggle"));
+  }, { x: visibleLeftX, y: openLeftBox.y + openLeftBox.height / 2 });
+  assert.equal(hitIsBubble, true, "tucked bubble must be hit-testable above the open mobile drawer");
+
+  // Drag bubble to right edge while drawer is open -> snaps & tucks right, drawer stays open
+  await page.mouse.move(visibleLeftX, openLeftBox.y + openLeftBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(340, 220, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(440);
+  assert.equal(await wrap.getAttribute("data-side"), "right");
+  assert.equal(await page.locator("#dispatch-rail[data-open]").isVisible(), true);
+  const openRightBox = await btn.boundingBox();
+  assert.ok(openRightBox);
+  assert.ok(openRightBox.x + openRightBox.width > 390, "open right-docked mobile bubble should tuck partly past right viewport edge");
+  assert.ok(openRightBox.x < 370, "open right-docked mobile bubble should remain clearly visible and tappable");
+  const noOverflowRight = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  assert.equal(noOverflowRight, true, "right-tucked bubble must not create horizontal page overflow");
+  await shot(page, "11-mobile-open-right-tucked");
+
+  // Tap visible half of same bubble to collapse drawer -> drawer closes, bubble glides fully back in
+  await page.touchscreen.tap(390 - 14, openRightBox.y + openRightBox.height / 2);
+  await page.waitForFunction(() => !document.getElementById("dispatch-rail"));
+  await page.waitForTimeout(440);
+  assert.equal(await btn.isVisible(), true);
+  assert.equal(await btn.getAttribute("aria-expanded"), "false");
+  const closedBox = await btn.boundingBox();
+  assert.ok(closedBox && closedBox.x + closedBox.width <= 390);
+
+  // Tap same bubble again to re-open drawer -> drawer opens cleanly & tucks back in
+  await btn.tap();
+  await page.locator("#dispatch-rail[data-open]").waitFor({ state: "visible" });
+  assert.equal(await btn.isVisible(), true);
+  assert.equal(await btn.getAttribute("aria-expanded"), "true");
+
+  // Escape closes mobile drawer cleanly
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.getElementById("dispatch-rail"));
 
   assert.deepEqual(errors, []);
 });

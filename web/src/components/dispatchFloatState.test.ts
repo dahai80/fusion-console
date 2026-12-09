@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyEventTransition, deriveFloatView, snapFloatPos } from "./dispatchFloatState.ts";
+import { classifyEventTransition, deriveFloatView, placeFloatPos, snapFloatPos } from "./dispatchFloatState.ts";
 import type { DispatchRun } from "../api.ts";
 
 function run(id: number, status: DispatchRun["status"], worker = "codex", task = "fix bug"): DispatchRun {
@@ -120,4 +120,21 @@ test("snapFloatPos respects velocity flick and clamps bounds", () => {
   const bottom = snapFloatPos({ x: 10, y: 740 }, { vx: 0, vy: 2.5 }, box, 12);
   assert.equal(bottom.side, "left");
   assert.equal(bottom.y, 1);
+});
+
+test("placeFloatPos sits inside margins when closed and tucks ~40% past the docked edge when open", () => {
+  const box = { w: 400, h: 800, s: 46 };
+  const rightClosed = placeFloatPos({ side: "right", y: 0 }, box, 16, false);
+  assert.deepEqual(rightClosed, { x: 338, y: 16 });
+
+  const rightTucked = placeFloatPos({ side: "right", y: 0 }, box, 16, true);
+  assert.equal(rightTucked.x, 400 - 46 + 18);
+  assert.equal(rightTucked.y, 16);
+
+  const leftClosed = placeFloatPos({ side: "left", y: 0.5 }, box, 13, false);
+  assert.equal(leftClosed.x, 13);
+
+  const leftTucked = placeFloatPos({ side: "left", y: 0.5 }, box, 13, true);
+  assert.equal(leftTucked.x, -18);
+  assert.equal(leftTucked.y, leftClosed.y);
 });
