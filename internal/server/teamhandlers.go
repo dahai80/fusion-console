@@ -353,6 +353,45 @@ func (s *Server) handleTeamRunUsage(w http.ResponseWriter, r *http.Request) {
 	s.teamRunsReadProxy(w, r, "teams.run_usage", true)
 }
 
+// handleTeamSpend serves GET /api/team/spend — teams.spend (agent-studio
+// #872): per-member cumulative token spend from the #859 ledger, read-only.
+// Failures pass through with reason_code so the frontend hides the bar
+// (daemon without the RPC yet) instead of showing zeros.
+func (s *Server) handleTeamSpend(w http.ResponseWriter, r *http.Request) {
+	team := strings.TrimSpace(r.URL.Query().Get("team"))
+	if team == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "team required"})
+		return
+	}
+	jwt, err := s.teamEnsureJWT()
+	if err != nil {
+		log.Printf("server: teams.spend auth: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	res, err := teamRPC(studioSocketPath(), jwt, "teams.spend", map[string]any{"team": team})
+	if err == nil {
+		res, err = teamResult(res)
+	}
+	if err != nil {
+		te := &teamRPCError{Message: err.Error()}
+		if typed, ok := err.(*teamRPCError); ok {
+			te = typed
+		}
+		log.Printf("server: teams.spend team=%s rejected (%s): %s", team, te.Code, te.Message)
+		body := map[string]any{"error": te.Message}
+		if te.Code != "" {
+			body["reason_code"] = te.Code
+		}
+		if te.Hint != "" {
+			body["hint"] = te.Hint
+		}
+		writeJSON(w, http.StatusBadGateway, body)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // teamSend proxies teams.send for the chat-side brain tool: one TeamMessage
 // into the team mailbox. Sender and recipient must be existing team members
 // (kernel-validated) — register one with create_team_member first if needed.

@@ -246,6 +246,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/team/runs", s.auth.Require(s.handleTeamRuns))
 	m.HandleFunc("GET /api/team/run_messages", s.auth.Require(s.handleTeamRunMessages))
 	m.HandleFunc("GET /api/team/run_usage", s.auth.Require(s.handleTeamRunUsage))
+	// Per-member cumulative spend (agent-studio #872): read-only ledger view.
+	m.HandleFunc("GET /api/team/spend", s.auth.Require(s.handleTeamSpend))
 	m.HandleFunc("POST /api/team/op", s.auth.Require(s.handleTeamOp))
 	m.HandleFunc("POST /api/team/create", s.auth.Require(s.handleTeamCreate))
 	codeProxyHandler := s.auth.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

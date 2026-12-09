@@ -352,6 +352,9 @@ export const api = {
     req<Record<string, any>>(`/api/team/run_messages?task_id=${encodeURIComponent(taskId)}&attempt=${attempt}${team ? `&team=${encodeURIComponent(team)}` : ""}`),
   teamRunUsage: (team: string | undefined, taskId: string) =>
     req<Record<string, any>>(`/api/team/run_usage?task_id=${encodeURIComponent(taskId)}${team ? `&team=${encodeURIComponent(team)}` : ""}`),
+  // Per-member cumulative token spend (agent-studio #872 ledger view).
+  teamSpend: (team: string | undefined) =>
+    req<{ status: string; team: string; spend: Record<string, number> }>(`/api/team/spend${team ? `?team=${encodeURIComponent(team)}` : ""}`),
   teamCreate: (body: TeamCreateReq) =>
     req<TeamCreateRes>("/api/team/create", { method: "POST", body: JSON.stringify(body) }),
   teamOp: (body: { op: string; task_id?: string; entry_id?: string; max_concurrent?: number; max_depth?: number; agent_id?: string; name?: string; team?: string; status?: string; capabilities?: string[]; goal?: string; max_rounds?: number; team_budget?: unknown; cleanup_inboxes?: boolean; text?: string; wakeup?: Record<string, unknown>; message_id?: string; decision?: string; answered?: boolean; }) =>

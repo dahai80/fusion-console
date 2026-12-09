@@ -158,9 +158,13 @@ export default function TeamPage() {
   // good once the daemon reports the run RPCs unavailable (degraded path).
   const [runDrawer, setRunDrawer] = useState<string | null>(null);
   const [runsUnavailable, setRunsUnavailable] = useState(false);
+  const [spend, setSpend] = useState<Record<string, number> | null>(null);
   const load = () => {
     setErr(null);
     api.teamView(focusTeam || undefined).then(setSnap).catch((e) => setErr(e as ApiError));
+    // Per-member spend rides the same poll; a daemon without teams.spend
+    // (agent-studio #872 not merged yet) just hides the bars — never zeros.
+    api.teamSpend(focusTeam || undefined).then((r) => setSpend(r.spend ?? {})).catch(() => setSpend(null));
     // Lead loop status rides the same poll; an unregistered team (or daemon
     // without the RPC) just means "no lead" — never a visible error here.
     api.teamOp({ op: "lead_status", team: focusTeam || undefined }).then((r) => setLead(r as LeadStatus)).catch(() => setLead(null));
@@ -484,8 +488,22 @@ export default function TeamPage() {
                   {m.role && <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">{m.role}</span>}
                   {!!m.budget_tokens && (
                     <span className="rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs tabular-nums text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
-                      title="Configured member token budget (kernel TeamMember.budget_tokens); the kernel does not yet report per-member spend">
-                      budget {Number(m.budget_tokens).toLocaleString()}
+                      title={spend && spend[name] !== undefined
+                        ? `Spent ${Number(spend[name]).toLocaleString()} of ${Number(m.budget_tokens).toLocaleString()} tokens (ledger #859 via teams.spend)`
+                        : "Configured member token budget (kernel TeamMember.budget_tokens); per-member spend needs teams.spend (agent-studio #872)"}>
+                      {spend && spend[name] !== undefined
+                        ? `${Math.min(100, Math.round((spend[name] / Number(m.budget_tokens)) * 100))}% of ${Number(m.budget_tokens).toLocaleString()}`
+                        : `budget ${Number(m.budget_tokens).toLocaleString()}`}
+                    </span>
+                  )}
+                  {spend && spend[name] !== undefined && (
+                    <span className="inline-flex h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700"
+                      role="img" aria-label={`${name} budget usage`}>
+                      <span
+                        className={(spend[name] >= Number(m.budget_tokens)) ? "h-full bg-red-500"
+                          : spend[name] >= 0.8 * Number(m.budget_tokens) ? "h-full bg-amber-500"
+                          : "h-full bg-indigo-500"}
+                        style={{ width: `${Math.min(100, (spend[name] / Number(m.budget_tokens)) * 100)}%` }} />
                     </span>
                   )}
                   {stuck ? (

@@ -184,3 +184,60 @@ func TestTeamRunsMissingTaskID(t *testing.T) {
 		t.Fatalf("status = %d", w.Code)
 	}
 }
+
+// TestTeamSpendProxy: teams.spend (agent-studio #872) proxies the team
+// param verbatim and returns the ledger map.
+func TestTeamSpendProxy(t *testing.T) {
+	payload := map[string]any{
+		"status": "ok", "team": "pair",
+		"spend": map[string]any{"worker-a": 12345.0},
+	}
+	rec := newFakeStudioRecord(t, payload)
+	s, cookie := newTestServerWithSocket(t, rec.socket)
+	req := httptest.NewRequest("GET", "/api/team/spend?team=pair", nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.handleTeamSpend(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	method, params := rec.last(t)
+	if method != "teams.spend" || params["team"] != "pair" {
+		t.Fatalf("method=%s params=%v", method, params)
+	}
+	if !strings.Contains(w.Body.String(), `"spend"`) {
+		t.Fatalf("body = %s", w.Body.String())
+	}
+}
+
+// TestTeamSpendRequiresTeam: no team param is a client-side 400.
+func TestTeamSpendRequiresTeam(t *testing.T) {
+	rec := newFakeStudioRecord(t, map[string]any{"status": "ok"})
+	s, cookie := newTestServerWithSocket(t, rec.socket)
+	req := httptest.NewRequest("GET", "/api/team/spend", nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.handleTeamSpend(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", w.Code)
+	}
+}
+
+// TestTeamSpendErrorCarriesReasonCode: a daemon without teams.spend yet
+// surfaces its structured error so the UI hides the bars, never zeros.
+func TestTeamSpendErrorCarriesReasonCode(t *testing.T) {
+	rec := newFakeStudioRecord(t, map[string]any{
+		"status": "error", "reason_code": "spec_unavailable", "message": "unknown method teams.spend",
+	})
+	s, cookie := newTestServerWithSocket(t, rec.socket)
+	req := httptest.NewRequest("GET", "/api/team/spend?team=pair", nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.handleTeamSpend(w, req)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"reason_code":"spec_unavailable"`) {
+		t.Fatalf("body = %s", w.Body.String())
+	}
+}
