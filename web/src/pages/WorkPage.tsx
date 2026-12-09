@@ -33,7 +33,7 @@ import DispatchPanel from "../components/DispatchPanel";
 import { beginBrainTurn, brainEvent, endBrainTurn, type BrainActivity } from "../components/brainActivity";
 import TurnProgress, { Elapsed, turnState } from "../components/TurnProgress";
 import TurnRail, { type RailTurn } from "../components/TurnRail";
-import { DispatchReopen, useDispatchRail } from "../components/DispatchStatus";
+import { DispatchFloat, useDispatchRail } from "../components/DispatchStatus";
 
 // Plain file paths cited by workers (~/fusion/…/report.pptx, /Users/…) become
 // artifact download links. Lookbehind skips paths already inside markdown
@@ -1375,7 +1375,6 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               );
             })()}
           </div>
-          {!rail.open && <DispatchReopen runs={runs} stale={dispatchStale} compact={!rail.desktop} onOpen={() => rail.setOpen(true)} />}
         </div>
         {active?.Kind === "team" && (
           <div className="border-b border-zinc-200/80 dark:border-zinc-800 bg-indigo-500/5 px-4 py-2">
@@ -1500,6 +1499,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
 
 
         <div className="relative flex min-h-0 flex-1 flex-col">
+        {!rail.open && <DispatchFloat runs={runs} stale={dispatchStale} onOpen={() => rail.setOpen(true)} />}
         <div ref={messageListRef} className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
           {entries.length === 0 && (
             <div className="flex h-full items-center justify-center text-sm text-zinc-400">
