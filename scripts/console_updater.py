@@ -26,6 +26,10 @@ SHA = re.compile(r"[a-f0-9]{40}")
 FILES = ("fusion-console", "sidecar/harnessd.py")
 
 
+class TransientError(RuntimeError):
+    """A failure worth retrying next cycle without marking the revision as failed."""
+
+
 def save(file, value):
     with tempfile.NamedTemporaryFile(dir=file.parent, mode="w", delete=False) as f:
         json.dump(value, f)
@@ -250,7 +254,11 @@ class Updater:
                 return
         self.set(phase="building", error="")
         try:
-            ready = self.stage(sha, self.state["run_id"])
+            try:
+                ready = self.stage(sha, self.state["run_id"])
+            except (subprocess.SubprocessError, OSError) as e:
+                # gh exits non-zero or times out when the network drops mid-download.
+                raise TransientError("下载上游构建时网络中断，稍后自动重试") from e
             with self.lock:
                 if not (self.pref.get("target") == sha or self.pref.get("auto")):
                     self.set(phase="idle")
@@ -267,6 +275,8 @@ class Updater:
                     return
                 raise
             self.switch(ready, current, sha)
+        except TransientError:
+            raise
         except Exception:
             with self.lock:
                 self.pref["failed"] = sha
