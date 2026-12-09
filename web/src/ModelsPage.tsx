@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Check, Cpu, Download, Play, PlugZap, RefreshCw, Square } from "lucide-react";
 import { api, type ChatDefault, type ModelCatalogItem, type Provider } from "./api";
 import { Button, ConfirmDialog, Input, Select, type ConfirmRequest } from "./components/ui";
+import { tl } from "./i18n";
 
 // Models page (design v2 §4/§Phase-0): the single registration surface for
 // model sources. Unified logic — every source is {type, base_url, key,
@@ -286,30 +287,30 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
     const reachable = items.length > 0 && items.every((i) => i.reachable);
     if (p.lifecycle === "fusion-gateway") {
       return reachable
-        ? <span className="rounded-lg bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400">running</span>
-        : <span className="rounded-lg bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">installed, not running</span>;
+        ? <span className="rounded-lg bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400">{tl("running")}</span>
+        : <span className="rounded-lg bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">{tl("installed, not running")}</span>;
     }
     if (p.lifecycle === "macfabric") {
       return reachable
-        ? <span className="rounded-lg bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400">running</span>
-        : <span className="rounded-lg bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">not running</span>;
+        ? <span className="rounded-lg bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400">{tl("running")}</span>
+        : <span className="rounded-lg bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">{tl("not running")}</span>;
     }
-    return <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800">external</span>;
+    return <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800">{tl("external")}</span>;
   };
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-6">
       <div className="flex flex-wrap items-center gap-2">
         <Cpu size={20} className="text-indigo-500" />
-        <h1 className="text-lg font-semibold">Models</h1>
+        <h1 className="text-lg font-semibold">{tl("Models")}</h1>
         {enabled.length === 0 && (
           <span className="rounded-lg bg-amber-500/10 px-2 py-0.5 text-xs text-amber-600 dark:text-amber-400">
-            no model source yet — add one to start chatting
+            {tl("no model source yet — add one to start chatting")}
           </span>
         )}
         {chatDefault.default_provider_id && (
           <span className="ml-auto text-xs text-zinc-500">
-            default chat: {chatDefault.default_provider_id} / {chatDefault.default_model}
+            {tl("default chat:")} {chatDefault.default_provider_id} / {chatDefault.default_model}
           </span>
         )}
       </div>
@@ -320,21 +321,21 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
       {/* Starter panel: first-run empty state (plan Phase 0 #1) */}
       {enabled.length === 0 && !editing && (
         <div className="space-y-3 rounded-2xl border border-dashed border-indigo-300 p-4 dark:border-indigo-500/40">
-          <p className="text-sm text-zinc-600 dark:text-zinc-300">Add your first model source — presets pre-fill everything but the key.</p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-300">{tl("Add your first model source — presets pre-fill everything but the key.")}</p>
           <div className="grid gap-3 sm:grid-cols-3">
             {PRESETS.filter((p) => !p.darwinOnly || darwin).map((p) => (
               <button key={p.id} onClick={() => startAdd(p.id)}
                 className="rounded-xl border border-zinc-200/80 p-3 text-left text-sm hover:border-indigo-400 dark:border-zinc-800">
                 <p className="font-medium flex items-center gap-1.5">
                   <Box size={14} className="text-indigo-500" /> {p.label}
-                  {p.id === "macfabric" && <span className="text-xs text-zinc-400">macOS only</span>}
+                  {p.id === "macfabric" && <span className="text-xs text-zinc-400">{tl("macOS only")}</span>}
                 </p>
                 <p className="mt-1 text-xs text-zinc-500">{p.hint}</p>
                 {p.id === "macfabric" && detectedMacfabric && (
-                  <p className="mt-1 text-xs text-emerald-600">detected running on :8999</p>
+                  <p className="mt-1 text-xs text-emerald-600">{tl("detected running on :8999")}</p>
                 )}
                 {p.id === "fusion-gateway" && detectedGateway && (
-                  <p className="mt-1 text-xs text-emerald-600">detected running on :11432</p>
+                  <p className="mt-1 text-xs text-emerald-600">{tl("detected running on :11432")}</p>
                 )}
               </button>
             ))}
@@ -349,28 +350,28 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
             <div key={p.id} className="rounded-xl border border-zinc-200/80 p-3 text-sm dark:border-zinc-800">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{p.name || p.id}</span>
-                {!p.enabled && <span className="text-xs text-zinc-400">disabled</span>}
+                {!p.enabled && <span className="text-xs text-zinc-400">{tl("disabled")}</span>}
                 {lifecycleBadge(p)}
                 <span className="text-xs text-zinc-500">{p.type} · {p.base_url}</span>
-                <span className="text-xs text-zinc-400">{(p.models?.length || (p.model ? 1 : 0))} model(s)</span>
+                <span className="text-xs text-zinc-400">{(p.models?.length || (p.model ? 1 : 0))} {tl("model(s)")}</span>
                 {chatDefault.default_provider_id === p.id && (
-                  <span className="rounded-lg bg-indigo-500/10 px-1.5 py-0.5 text-xs text-indigo-500">default chat</span>
+                  <span className="rounded-lg bg-indigo-500/10 px-1.5 py-0.5 text-xs text-indigo-500">{tl("default chat")}</span>
                 )}
                 <span className="ml-auto flex gap-1.5">
                   {p.lifecycle === "fusion-gateway" && (
                     catalog.find((i) => i.provider_id === p.id)?.reachable
-                      ? <Button variant="outline" onClick={() => action(p, "stop")} disabled={busy !== ""}><Square size={12} /> Stop</Button>
-                      : <Button variant="outline" onClick={() => action(p, "start")} disabled={busy !== ""}><Play size={12} /> Start</Button>
+                      ? <Button variant="outline" onClick={() => action(p, "stop")} disabled={busy !== ""}><Square size={12} /> {tl("Stop")}</Button>
+                      : <Button variant="outline" onClick={() => action(p, "start")} disabled={busy !== ""}><Play size={12} /> {tl("Start")}</Button>
                   )}
                   {p.lifecycle === "macfabric" && (
                     catalog.find((i) => i.provider_id === p.id)?.reachable
-                      ? <Button variant="outline" onClick={() => action(p, "stop")} disabled={busy !== ""}><Square size={12} /> Stop</Button>
-                      : <Button variant="outline" onClick={() => action(p, "start")} disabled={busy !== ""}><Play size={12} /> Start</Button>
+                      ? <Button variant="outline" onClick={() => action(p, "stop")} disabled={busy !== ""}><Square size={12} /> {tl("Stop")}</Button>
+                      : <Button variant="outline" onClick={() => action(p, "start")} disabled={busy !== ""}><Play size={12} /> {tl("Start")}</Button>
                   )}
                   {chatDefault.default_provider_id !== p.id &&
-                    <Button variant="outline" onClick={() => setDefault(p)} disabled={busy !== ""}>Set default</Button>}
-                  <Button variant="outline" onClick={() => startEdit(p)}>Edit</Button>
-                  <Button variant="outline" onClick={() => del(p)} disabled={busy !== ""}>Delete</Button>
+                    <Button variant="outline" onClick={() => setDefault(p)} disabled={busy !== ""}>{tl("Set default")}</Button>}
+                  <Button variant="outline" onClick={() => startEdit(p)}>{tl("Edit")}</Button>
+                  <Button variant="outline" onClick={() => del(p)} disabled={busy !== ""}>{tl("Delete")}</Button>
                 </span>
               </div>
             </div>
@@ -381,46 +382,46 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
       {/* Add / edit form (design v2 §4.1A: stepped, type-aware, testcall-gated) */}
       {editing && (
         <div className="space-y-3 rounded-2xl border border-zinc-200/80 p-4 dark:border-zinc-800">
-          <p className="text-sm font-medium">{editMode === "add" ? "Add model source" : `Edit ${editing.name || editing.id}`}</p>
+          <p className="text-sm font-medium">{editMode === "add" ? tl("Add model source") : `Edit ${editing.name || editing.id}`}</p>
           {editMode === "add" && (
             <p className="text-xs text-zinc-500">
               {editing.type === "anthropic_compat"
-                ? "Anthropic-compatible base URL must NOT end with /v1 — the protocol appends the path itself."
-                : "OpenAI-compatible base URLs usually end with /v1 (the test call verifies)."}
+                ? tl("Anthropic-compatible base URL must NOT end with /v1 — the protocol appends the path itself.")
+                : tl("OpenAI-compatible base URLs usually end with /v1 (the test call verifies).")}
             </p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs text-zinc-500">id (lowercase, unique)
+            <label className="text-xs text-zinc-500">{tl("id (lowercase, unique)")}
               <Input className="mt-1 w-full" placeholder="my-source" value={editing.id} disabled={editMode === "edit"}
                 onChange={(e) => setEditing({ ...editing, id: e.target.value.trim().toLowerCase() })} />
             </label>
-            <label className="text-xs text-zinc-500">display name
-              <Input className="mt-1 w-full" placeholder="My gateway" value={editing.name}
+            <label className="text-xs text-zinc-500">{tl("display name")}
+              <Input className="mt-1 w-full" placeholder={tl("My gateway")} value={editing.name}
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
             </label>
             <label className="text-xs text-zinc-500">type
               <Select className="mt-1 w-full" value={editing.type}
                 onChange={(e) => setEditing({ ...editing, type: e.target.value as Provider["type"] })}>
-                <option value="openai_compat">OpenAI-compatible (most gateways)</option>
-                <option value="anthropic_compat">Anthropic-compatible</option>
+                <option value="openai_compat">{tl("OpenAI-compatible (most gateways)")}</option>
+                <option value="anthropic_compat">{tl("Anthropic-compatible")}</option>
                 <option value="gateway">fusion-gateway</option>
               </Select>
             </label>
-            <label className="text-xs text-zinc-500">base URL
+            <label className="text-xs text-zinc-500">{tl("base URL")}
               <Input className="mt-1 w-full" placeholder={editing.type === "anthropic_compat" ? "https://api.anthropic.com" : "https://api.example.com/v1"}
                 value={editing.base_url}
                 onChange={(e) => setEditing({ ...editing, base_url: e.target.value.trim() })} />
             </label>
           </div>
           <label className="block text-xs text-zinc-500">
-            API key {keyStored ? "(stored in the OS keychain — enter only to replace)" : "(stored in the OS keychain, never shown again)"}
+            {tl("API key")} {keyStored ? tl("(stored in the OS keychain — enter only to replace)") : tl("(stored in the OS keychain, never shown again)")}
             <Input className="mt-1 w-full" type="password" placeholder={keyStored ? "••••••••" : "sk-..."} value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)} />
           </label>
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-48 flex-1 text-xs text-zinc-500">
-              model pool (default = first)
-              <Input className="mt-1 w-full" placeholder="model-a, model-b, ..."
+              {tl("model pool (default = first)")}
+              <Input className="mt-1 w-full" placeholder={tl("model-a, model-b, ...")}
                 value={editing.models.join(", ")}
                 onChange={(e) => {
                   const models = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -428,15 +429,15 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
                 }} />
             </label>
             <Button variant="outline" onClick={fetchModels} disabled={busy !== "" || !editing.id}>
-              <RefreshCw size={13} className={busy === "models" ? "animate-spin" : ""} /> Fetch from endpoint
+              <RefreshCw size={13} className={busy === "models" ? "animate-spin" : ""} /> {tl("Fetch from endpoint")}
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={save} disabled={busy !== "" || !editing.id || !editing.base_url}><Check size={14} /> Save</Button>
+            <Button onClick={save} disabled={busy !== "" || !editing.id || !editing.base_url}><Check size={14} /> {tl("Save")}</Button>
             <Button variant="outline" onClick={testCall} disabled={busy !== "" || !editing.id}>
-              <PlugZap size={13} /> {busy === "test" ? "testing…" : "Test call"}
+              <PlugZap size={13} /> {busy === "test" ? tl("testing…") : tl("Test call")}
             </Button>
-            <Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setEditing(null)}>{tl("Cancel")}</Button>
           </div>
         </div>
       )}
@@ -448,7 +449,7 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
       {mlx && (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200/80 p-4 dark:border-zinc-800">
           <Cpu size={15} className="text-indigo-500" />
-          <h3 className="text-sm font-medium">fusion-mlx (local)</h3>
+          <h3 className="text-sm font-medium">{tl("fusion-mlx (local)")}</h3>
           <span className={`rounded-lg px-2 py-0.5 text-xs ${
             mlx.healthy
               ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
@@ -456,33 +457,33 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
                 ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                 : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
           }`}>
-            {mlx.healthy ? "running" : mlx.installed ? "stopped" : "not installed"}
+            {mlx.healthy ? tl("running") : mlx.installed ? tl("stopped") : tl("not installed")}
           </span>
           {mlx.enabled && (
-            <span className="rounded-lg bg-indigo-500/10 px-2 py-0.5 text-xs text-indigo-600 dark:text-indigo-400">fallback on</span>
+            <span className="rounded-lg bg-indigo-500/10 px-2 py-0.5 text-xs text-indigo-600 dark:text-indigo-400">{tl("fallback on")}</span>
           )}
           {mlx.chat_default && (
-            <span className="rounded-lg bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-600 dark:text-emerald-400">chat default</span>
+            <span className="rounded-lg bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-600 dark:text-emerald-400">{tl("chat default")}</span>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {mlx.installed && !mlx.healthy && (
               <Button variant="outline" onClick={() => mlxOp("start")} disabled={busy !== ""}>
-                <Play size={13} /> Start
+                <Play size={13} /> {tl("Start")}
               </Button>
             )}
             {mlx.installed && mlx.healthy && (
               <Button variant="outline" onClick={() => mlxOp("stop")} disabled={busy !== ""}>
-                <Square size={13} /> Stop
+                <Square size={13} /> {tl("Stop")}
               </Button>
             )}
             {mlx.installed && (
               <Button variant="ghost" onClick={() => mlxOp(mlx.enabled ? "disable" : "enable")} disabled={busy !== ""}>
-                {mlx.enabled ? "Disable fallback" : "Enable fallback"}
+                {mlx.enabled ? tl("Disable fallback") : tl("Enable fallback")}
               </Button>
             )}
           </div>
           <p className="w-full text-xs text-zinc-400">
-            When enabled, a chat turn falls back to this local engine if the cloud gateway is unreachable. Engine dir: {mlx.install_dir} · port {mlx.port}
+            {tl("When enabled, a chat turn falls back to this local engine if the cloud gateway is unreachable. Engine dir:")} {mlx.install_dir} {tl("· port")} {mlx.port}
           </p>
           {/* RAM-fitted model suggestions (Apple Silicon unified memory).
               "Use" registers the local provider entry and makes it the chat
@@ -490,7 +491,7 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
           {mlx.recommendations.length > 0 && (
             <div className="w-full space-y-1.5 border-t border-zinc-200/60 pt-3 dark:border-zinc-800">
               <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Model suggestions for {mlx.ram_gb}GB unified memory
+                {tl("Model suggestions for")} {mlx.ram_gb}{tl("GB unified memory")}
               </p>
               {mlx.recommendations.map((rec) => (
                 <div key={rec.model} className="flex flex-wrap items-center gap-2 text-sm">
@@ -504,16 +505,16 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
                         ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                         : "bg-zinc-100 text-zinc-400 dark:bg-zinc-800"
                   }`}>
-                    {rec.tier === "comfortable" ? "fits well" : rec.tier === "tight" ? "tight" : "too big"}
+                    {rec.tier === "comfortable" ? tl("fits well") : rec.tier === "tight" ? "tight" : tl("too big")}
                   </span>
                   {rec.tier !== "too_big" && (
                     <Button variant="ghost" className="ml-auto" onClick={() => mlxOpModel("set_primary", rec.model)} disabled={busy !== "" || !mlx.healthy}>
-                      Use as chat model
+                      {tl("Use as chat model")}
                     </Button>
                   )}
                 </div>
               ))}
-              <p className="text-xs text-zinc-400">Download models through fusion-mlx itself (HF mirror) — the console only suggests.</p>
+              <p className="text-xs text-zinc-400">{tl("Download models through fusion-mlx itself (HF mirror) — the console only suggests.")}</p>
             </div>
           )}
         </div>
@@ -524,7 +525,7 @@ export function ModelsPage({ onSaved }: { onSaved?: () => void }) {
         <div className="space-y-2 rounded-2xl border border-zinc-200/80 p-4 dark:border-zinc-800">
           <p className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300">
             <Download size={14} className={job.phase === "installing" || job.phase === "downloading" ? "animate-pulse" : ""} />
-            macfabric installer — phase: {job.phase || "idle"}
+            {tl("macfabric installer — phase:")} {job.phase || tl("idle")}
           </p>
           <pre ref={logRef} className="max-h-64 overflow-auto rounded-xl bg-zinc-950 p-3 text-xs leading-5 text-zinc-300">
             {(job.logs ?? []).join("\n")}

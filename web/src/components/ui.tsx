@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 
+import { tl } from "../i18n";
 // Shared UI primitives styled after shadcn/ui design tokens
 // (zinc neutrals + indigo accent, rounded-xl, subtle borders/shadows).
 
@@ -148,12 +149,12 @@ export function ConfirmDialog({
           <div className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">{request.body}</div>
         )}
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>取消</Button>
+          <Button variant="outline" onClick={onCancel}>{tl("取消")}</Button>
           <Button
             variant={request.danger ? "destructive" : "default"}
             onClick={() => { request.onConfirm(); onCancel(); }}
           >
-            {request.confirmLabel ?? "确认"}
+            {request.confirmLabel ?? tl("确认")}
           </Button>
         </div>
       </div>
@@ -194,12 +195,12 @@ export function PromptDialog({
           }}
         />
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>取消</Button>
+          <Button variant="outline" onClick={onCancel}>{tl("取消")}</Button>
           <Button
             disabled={!value.trim()}
             onClick={() => { request.onConfirm(value.trim()); onCancel(); }}
           >
-            {request.confirmLabel ?? "确认"}
+            {request.confirmLabel ?? tl("确认")}
           </Button>
         </div>
       </div>
@@ -222,7 +223,7 @@ function themeMode(value?: string | null): ThemeMode {
 // The top-bar button cycles light → dark → system → light on each click.
 const THEME_CYCLE: ThemeMode[] = ["light", "dark", "system"];
 export const nextThemeMode = (mode: ThemeMode): ThemeMode => THEME_CYCLE[(THEME_CYCLE.indexOf(mode) + 1) % THEME_CYCLE.length];
-export const THEME_LABELS: Record<ThemeMode, string> = { system: "跟随系统", light: "浅色", dark: "深色" };
+export const THEME_LABELS: Record<ThemeMode, string> = { get system() { return tl("跟随系统"); }, get light() { return tl("浅色"); }, get dark() { return tl("深色"); } };
 
 const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
 function subscribeToScheme(notify: () => void) {

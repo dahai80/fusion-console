@@ -1,5 +1,6 @@
 import type { AgentInfo, Orchestrator, WorkerSettings, WorkerStatus } from "../api";
 
+import { compactNumberEn, getLang, tl } from "../i18n";
 // Pure helpers behind the Agents page: worker drafts, validation, the
 // config/status merge and display strings. Kept free of React so they can be
 // unit-tested with node --test.
@@ -101,17 +102,17 @@ const isRepoUrl = (s: string) => /^(https?:\/\/|git@|ssh:\/\/)/.test(s);
 // validate returns a user-facing message, or "" when the draft can be saved.
 // `self` is the key of the worker being edited (its own name is not a clash).
 export function validate(d: WorkerDraft, workers: Pick<WorkerSettings, "name" | "agent">[], self?: string): string {
-  if (!d.agent) return "先选一个工具";
+  if (!d.agent) return tl("先选一个工具");
   if (d.place === "github") {
-    if (!d.repoUrl.trim()) return "填一下 GitHub 仓库地址";
-    if (!isRepoUrl(d.repoUrl.trim())) return "仓库地址要以 https:// 或 git@ 开头";
+    if (!d.repoUrl.trim()) return tl("填一下 GitHub 仓库地址");
+    if (!isRepoUrl(d.repoUrl.trim())) return tl("仓库地址要以 https:// 或 git@ 开头");
   }
-  if (d.place === "worktree" && !d.repoPath.trim().startsWith("/")) return "本机仓库要填完整路径，以 / 开头";
+  if (d.place === "worktree" && !d.repoPath.trim().startsWith("/")) return tl("本机仓库要填完整路径，以 / 开头");
   const name = d.name.trim();
-  if (name && !/^[\w.-]+$/.test(name)) return "名字只能用字母、数字、- _ .，方便在对话里 @ 它";
+  if (name && !/^[\w.-]+$/.test(name)) return tl("名字只能用字母、数字、- _ .，方便在对话里 @ 它");
   const finalName = name || nextName(d.agent, workers);
-  if (workers.some((w) => workerKey(w) === finalName && workerKey(w) !== self)) return `已经有叫 ${finalName} 的 Worker 了`;
-  if (!(d.budget > 0)) return "每次花费上限要大于 0";
+  if (workers.some((w) => workerKey(w) === finalName && workerKey(w) !== self)) return tl("已经有叫 {0} 的 Worker 了", finalName);
+  if (!(d.budget > 0)) return tl("每次花费上限要大于 0");
   return "";
 }
 
@@ -166,9 +167,9 @@ export function repoLabel(repo: string): string {
 
 export function placeText(w: Pick<WorkerSettings, "isolation" | "repo">): string {
   const repo = repoLabel(w.repo ?? "");
-  if (w.isolation === "github") return repo ? `GitHub · ${repo}` : "GitHub 仓库";
-  if (w.isolation === "standalone") return "独立文件夹";
-  return repo ? `本机仓库 · ${repo}` : "本机仓库";
+  if (w.isolation === "github") return repo ? `GitHub · ${repo}` : tl("GitHub 仓库");
+  if (w.isolation === "standalone") return tl("独立文件夹");
+  return repo ? tl("本机仓库 · {0}", repo) : tl("本机仓库");
 }
 
 // mergeRows pairs each configured worker with its live status (matched by
@@ -184,10 +185,10 @@ export function mergeRows(workers: WorkerSettings[], status: WorkerStatus[]): Wo
 
 export function elapsedText(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} 秒`;
+  if (s < 60) return tl("{0} 秒", s);
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} 分 ${s % 60} 秒`;
-  return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+  if (m < 60) return tl("{0} 分 {1} 秒", m, s % 60);
+  return tl("{0} 小时 {1} 分", Math.floor(m / 60), m % 60);
 }
 
 // lastRun is stored as "YYYY-MM-DD HH:MM:SS" in UTC.
@@ -196,17 +197,18 @@ export function agoText(lastRun: string, now = Date.now()): string {
   const t = Date.parse(lastRun.replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(lastRun) ? "" : "Z"));
   if (Number.isNaN(t)) return lastRun;
   const m = Math.floor(Math.max(0, now - t) / 60000);
-  if (m < 1) return "刚刚";
-  if (m < 60) return `${m} 分钟前`;
+  if (m < 1) return tl("刚刚");
+  if (m < 60) return tl("{0} 分钟前", m);
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} 小时前`;
+  if (h < 24) return tl("{0} 小时前", h);
   const d = Math.floor(h / 24);
-  return d < 30 ? `${d} 天前` : lastRun.slice(0, 10);
+  return d < 30 ? tl("{0} 天前", d) : lastRun.slice(0, 10);
 }
 
 export function tokensText(n: number): string {
-  if (n >= 1e8) return `${(n / 1e8).toFixed(1)} 亿`;
-  if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)} 万`;
+  if (getLang() === "en") return n >= 1e4 ? compactNumberEn(n) : String(n);
+  if (n >= 1e8) return tl("{0} 亿", (n / 1e8).toFixed(1));
+  if (n >= 1e4) return tl("{0} 万", (n / 1e4).toFixed(n >= 1e6 ? 0 : 1));
   return String(n);
 }
 
@@ -215,10 +217,10 @@ export function summaryText(d: WorkerDraft, workers: Pick<WorkerSettings, "name"
   const name = d.name.trim() || nextName(d.agent, workers);
   const github = repoLabel(d.repoUrl), local = repoLabel(d.repoPath);
   const where =
-    d.place === "github" ? (github ? `在 GitHub 仓库 ${github} 里` : "在一个 GitHub 仓库里")
-    : d.place === "worktree" ? (local ? `在本机仓库 ${local} 里` : "在一个本机仓库里")
-    : "在自己的文件夹里";
-  return `${name} 用 ${toolLabel(d.agent)}，${where}干活，每次最多花 $${d.budget}。`;
+    d.place === "github" ? (github ? tl("在 GitHub 仓库 {0} 里", github) : tl("在一个 GitHub 仓库里"))
+    : d.place === "worktree" ? (local ? tl("在本机仓库 {0} 里", local) : tl("在一个本机仓库里"))
+    : tl("在自己的文件夹里");
+  return tl("{0} 用 {1}，{2}干活，每次最多花 ${3}。", name, toolLabel(d.agent), where, d.budget);
 }
 
 // Quick changes on an opened worker card: a few spending caps to pick from,
@@ -240,10 +242,10 @@ export function parseModelValue(v: string): { provider: string; model: string } 
 // modelText names what a worker runs on, for the quick panel's status line.
 export function modelText(w: Pick<WorkerSettings, "provider_id" | "model">, providers: { id: string; name: string }[]): string {
   const model = (w.model ?? "").trim();
-  if (!w.provider_id) return model ? `${model}（工具自己的设置）` : "工具自己的设置";
+  if (!w.provider_id) return model ? tl("{0}（工具自己的设置）", model) : tl("工具自己的设置");
   const p = providers.find((x) => x.id === w.provider_id);
   const name = p?.name || w.provider_id;
-  return `${name} · ${model || "默认模型"}`;
+  return `${name} · ${model || tl("默认模型")}`;
 }
 
-export const MEMORY_LABELS: Record<string, string> = { notes: "笔记", "fusion-memory": "共享记忆库", off: "不记" };
+export const MEMORY_LABELS: Record<string, string> = { get notes() { return tl("笔记"); }, get "fusion-memory"() { return tl("共享记忆库"); }, get off() { return tl("不记"); } };

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { tl } from "../i18n";
 import "./chat-fold.css";
 
 // Long chat messages fold the way NONO's long replies do: past ~9 lines the
@@ -49,10 +50,10 @@ export default function FoldBody({ id, live, children }: { id: string; live: boo
   const clip = foldable && !open;
   return <div ref={shell} className="chat-fold" data-open={foldable && open ? "" : undefined}>
     <div ref={body} className={clip ? "chat-fold-body clip" : "chat-fold-body"}>{children}</div>
-    {foldable && open && <button type="button" className="chat-fold-btn chat-fold-top" aria-expanded aria-label="折叠" title="折叠" onClick={() => toggle(false)}>
+    {foldable && open && <button type="button" className="chat-fold-btn chat-fold-top" aria-expanded aria-label={tl("折叠")} title={tl("折叠")} onClick={() => toggle(false)}>
       <ChevronUp aria-hidden="true" />
     </button>}
-    {foldable && <button type="button" className="chat-fold-btn" aria-expanded={open} aria-label={open ? "折叠" : "展开全文"} title={open ? "折叠" : "展开全文"} onClick={() => toggle(!open)}>
+    {foldable && <button type="button" className="chat-fold-btn" aria-expanded={open} aria-label={open ? tl("折叠") : tl("展开全文")} title={open ? tl("折叠") : tl("展开全文")} onClick={() => toggle(!open)}>
       {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
     </button>}
   </div>;

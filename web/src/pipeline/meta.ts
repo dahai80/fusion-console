@@ -1,30 +1,31 @@
 import { CheckCircle2, CircleDashed, Eye, Hourglass, Loader2, PauseCircle, XCircle } from "lucide-react";
 import type { DocState, PipelineTaskState } from "./config";
 
+import { tl } from "../i18n";
 export const stateMeta: Record<PipelineTaskState, { label: string; icon: typeof Loader2; cls: string }> = {
-    running: { label: "运行中", icon: Loader2, cls: "text-indigo-500" },
-    gated: { label: "闸门等待", icon: Hourglass, cls: "text-amber-500" },
-    approval: { label: "审批", icon: PauseCircle, cls: "text-amber-500" },
-    done: { label: "完成", icon: CheckCircle2, cls: "text-emerald-500" },
-    rejected: { label: "已筛掉", icon: XCircle, cls: "text-zinc-400" },
+    running: { get label() { return tl("运行中"); }, icon: Loader2, cls: "text-indigo-500" },
+    gated: { get label() { return tl("闸门等待"); }, icon: Hourglass, cls: "text-amber-500" },
+    approval: { get label() { return tl("审批"); }, icon: PauseCircle, cls: "text-amber-500" },
+    done: { get label() { return tl("完成"); }, icon: CheckCircle2, cls: "text-emerald-500" },
+    rejected: { get label() { return tl("已筛掉"); }, icon: XCircle, cls: "text-zinc-400" },
 };
 
 export const docMeta: Record<DocState, { icon: typeof Loader2; cls: string; label: string }> = {
-    pending: { icon: CircleDashed, cls: "text-zinc-400", label: "未产出" },
-    review: { icon: Eye, cls: "text-indigo-500", label: "审中" },
+    pending: { icon: CircleDashed, cls: "text-zinc-400", get label() { return tl("未产出"); } },
+    review: { icon: Eye, cls: "text-indigo-500", get label() { return tl("审中"); } },
     pass: { icon: CheckCircle2, cls: "text-emerald-500", label: "pass" },
-    reject: { icon: XCircle, cls: "text-red-500", label: "打回" },
+    reject: { icon: XCircle, cls: "text-red-500", get label() { return tl("打回"); } },
 };
 
 // Display-only stage labels: factory-ai M0 sends name = stage ID; the demo
 // config carries real names, so a non-ID name always wins over the map.
 const stageNameLabels: Record<string, string> = {
-    S0: "需求筛选",
-    S1: "工作量评估",
-    S2: "立项PRD",
-    S3: "开发",
-    S4: "验收",
-    S5: "交付归档",
+    get S0() { return tl("需求筛选"); },
+    get S1() { return tl("工作量评估"); },
+    get S2() { return tl("立项PRD"); },
+    get S3() { return tl("开发"); },
+    get S4() { return tl("验收"); },
+    get S5() { return tl("交付归档"); },
 };
 
 export const stageLabelOf = (id: string, name?: string): string =>

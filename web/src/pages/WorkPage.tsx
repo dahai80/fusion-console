@@ -41,6 +41,7 @@ import { DispatchFloat, useDispatchRail } from "../components/DispatchStatus";
 import { toolLabel } from "../agents/workerModel";
 import { artifactUrl, extractArtifactPaths, linkifyArtifactPaths, normalizeArtifactPath } from "../components/artifactLinks";
 
+import { tl } from "../i18n";
 const chatMarkdownComponents: Components = {
   a({ children, href, title }) {
     // Artifact links open in a new tab so the conversation stays put; file://
@@ -360,7 +361,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     const mine = () => followTok.current === tok && activeRef.current?.ID === f.conv;
     let failures = 0;
     setErr("");
-    setResumeNote(RESUME_RECONNECTING);
+    setResumeNote(tl(RESUME_RECONNECTING));
     try {
       while (mine()) {
         let turn: ChatTurn | null;
@@ -368,10 +369,10 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           turn = (await api.conversationTurn(f.conv)).turn;
         } catch (ex) {
           if (!isNetworkError(ex) || ++failures >= FOLLOW_MAX_FAILURES) {
-            if (mine()) setErr(isNetworkError(ex) ? "一直连不上 console。这一轮可能还在后台跑，网络恢复后刷新页面查看结果" : (ex as Error).message);
+            if (mine()) setErr(isNetworkError(ex) ? tl("一直连不上 console。这一轮可能还在后台跑，网络恢复后刷新页面查看结果") : (ex as Error).message);
             return mine();
           }
-          if (mine()) setResumeNote(RESUME_RECONNECTING);
+          if (mine()) setResumeNote(tl(RESUME_RECONNECTING));
           await sleep(followDelay(failures));
           continue;
         }
@@ -388,7 +389,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
             setEntries((cur) => lost ? supersedeWith(cur.filter((m) => !m.local), fresh) : supersedeWith(cur, fresh));
             if (lost) {
               if (f.restore) setInput((cur) => cur || f.restore!);
-              setErr("消息没发出去，已放回输入框，网络恢复后再发");
+              setErr(tl("消息没发出去，已放回输入框，网络恢复后再发"));
             }
           }
           return mine();
@@ -405,7 +406,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           if (mine()) setEntries((e) => e.map((m) => (m.local ? { ...m, local: undefined } : m)));
           return mine();
         }
-        setResumeNote(RESUME_FOLLOWING);
+        setResumeNote(tl(RESUME_FOLLOWING));
         await sleep(2000);
       }
       return false;
@@ -856,7 +857,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
 
   const retrySend = (index: number) => {
     const row = entries[index];
-    if (!row || busy) { if (busy) flashHint(BUSY_HINT); return; }
+    if (!row || busy) { if (busy) flashHint(tl(BUSY_HINT)); return; }
     // Drop the failed question and its error bubble, then send it again.
     setEntries((e) => e.filter((m, i) => !(m.local === "failed" && i >= index)));
     void send(row.content);
@@ -871,7 +872,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     const text = (retry ?? input).trim();
     if (!text) return;
     if (busy) {
-      if (retry !== undefined) { flashHint(BUSY_HINT); return; }
+      if (retry !== undefined) { flashHint(tl(BUSY_HINT)); return; }
       setQueued((q) => [...q, { conv: activeRef.current?.ID ?? null, text: withAttachments(text), at: 0 }]);
       setInput("");
       setAttachments([]);
@@ -987,7 +988,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         setEntries((e) => e.filter((m) => !m.local));
         setQueued((q) => [{ conv, text: full, at: Date.now() + 3000 }, ...q]);
       } else {
-        const message = isNetworkError(ex) || isAbort(ex) ? NETWORK_DOWN : (ex as Error).message;
+        const message = isNetworkError(ex) || isAbort(ex) ? tl(NETWORK_DOWN) : (ex as Error).message;
         if (isNetworkError(ex) || isAbort(ex)) {
           // Never reached the server: the text goes back into the composer.
           setInput((cur) => cur || text);
@@ -1125,7 +1126,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         ownBusy = await followTurn({ conv: convId, kind: "agent", turnId, sent: text, restore: text });
       } else {
         if (isNetworkError(ex) || isAbort(ex)) setInput((cur) => cur || text);
-        const agentErr = isNetworkError(ex) || isAbort(ex) ? NETWORK_DOWN : (ex as Error).message;
+        const agentErr = isNetworkError(ex) || isAbort(ex) ? tl(NETWORK_DOWN) : (ex as Error).message;
         setErr(agentErr);
         notifyFeedbackError(agentErr);
       }
@@ -1226,7 +1227,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       <div className="hidden w-12 shrink-0 flex-col items-center gap-1.5 border-r lg:flex border-zinc-200/80 bg-zinc-100/60 py-3 dark:border-zinc-800 dark:bg-zinc-900/60">
         <button
           onClick={() => setSideTab("chat")}
-          title="Chats"
+          title={tl("Chats")}
           className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
             sideTab === "chat"
               ? "bg-indigo-600 text-white shadow-sm"
@@ -1237,7 +1238,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         </button>
         <button
           onClick={() => setSideTab("team")}
-          title="Teams"
+          title={tl("Teams")}
           className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
             sideTab === "team"
               ? "bg-indigo-600 text-white shadow-sm"
@@ -1253,7 +1254,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         {/* Below lg the icon rail is hidden (it cost 48px of a phone width and
             switched a column that is only visible inside the drawer); the
             drawer carries the Chats / Teams switch itself. */}
-        <div className="flex gap-1 px-3 pt-3 lg:hidden" role="tablist" aria-label="History">
+        <div className="flex gap-1 px-3 pt-3 lg:hidden" role="tablist" aria-label={tl("History")}>
           {([["chat", "Chats", MessageSquare], ["team", "Teams", Users]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={sideTab === id} onClick={() => setSideTab(id)}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-sm font-medium transition-colors ${
@@ -1265,11 +1266,11 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         <div className="p-3">
           {sideTab === "chat" ? (
             <Button variant="outline" className="w-full" onClick={newChat}>
-              <Plus size={14} /> New chat
+              <Plus size={14} /> {tl("New chat")}
             </Button>
           ) : (
             <Button variant="outline" className="w-full" onClick={() => setTeamModalOpen(true)} disabled={!studioReady}>
-              <Plus size={14} /> New team
+              <Plus size={14} /> {tl("New team")}
             </Button>
           )}
         </div>
@@ -1286,7 +1287,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
             </button>
           ))}
           {sideTab === "team" && studioReady && teamsLive.length === 0 && (
-            <p className="px-3 py-2 text-xs text-zinc-400">No live teams yet — create one from chat (orchestrate on) or with New team.</p>
+            <p className="px-3 py-2 text-xs text-zinc-400">{tl("No live teams yet — create one from chat (orchestrate on) or with New team.")}</p>
           )}
           {sideTab === "chat" && convs.map((c) => {
             const live = convLive(c.ID);
@@ -1324,14 +1325,14 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               </button>
               <button
                 onClick={() => setPromptReq({ title: "Rename conversation", initial: c.Title, confirmLabel: "Rename", onConfirm: (title) => { void renameConv(c, title); } })}
-                title="Rename"
+                title={tl("Rename")}
                 className="hidden shrink-0 rounded-lg p-1 text-zinc-400 hover:text-indigo-500 group-hover:block"
               >
                 <Pencil size={13} />
               </button>
               <button
                 onClick={() => setConfirmReq({ title: "Delete conversation", body: `Delete "${c.Title || "#" + c.ID}" and its messages?`, confirmLabel: "Delete", danger: true, onConfirm: () => { void deleteConv(c); } })}
-                title="Delete"
+                title={tl("Delete")}
                 className="hidden shrink-0 rounded-lg p-1 text-zinc-400 hover:text-red-500 group-hover:block"
               >
                 <Trash2 size={13} />
@@ -1348,20 +1349,20 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         <div className="chat-toolbar border-b border-zinc-200/80 dark:border-zinc-800 text-sm">
           <button
             onClick={() => setConvDrawer(true)}
-            title="Conversations"
+            title={tl("Conversations")}
             className="relative lg:hidden flex items-center rounded-xl border border-zinc-200/80 px-2.5 py-1.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
           >
             <Menu size={16} />
             {elsewhere && (
               <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-white dark:ring-zinc-950 ${elsewhere === "wait" ? "bg-amber-500" : "bg-indigo-500"}`}
-                aria-label="Another conversation has news" />
+                aria-label={tl("Another conversation has news")} />
             )}
           </button>
           <div className="chat-tool-settings">
             <button
               onClick={() => setOrchestrate((v) => !v)}
               aria-pressed={orchestrate}
-              title={orchestrate ? "Orchestration ON — the brain can dispatch workers (list_agents / run_agent / read_artifact). Click to turn off." : "Orchestration OFF — plain chat with the brain model. Click to let the brain dispatch workers."}
+              title={orchestrate ? tl("Orchestration ON — the brain can dispatch workers (list_agents / run_agent / read_artifact). Click to turn off.") : tl("Orchestration OFF — plain chat with the brain model. Click to let the brain dispatch workers.")}
               className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition-colors ${
                 orchestrate
                   ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-500"
@@ -1375,7 +1376,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 title={`Chat brain: ${brainLabel} — change it under Agents > Workers > Brain`}
                 className="flex items-center gap-1.5 rounded-xl border border-zinc-200/80 px-2.5 py-1.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
               >
-                <Brain size={14} className="text-indigo-500" /><span className="chat-brain-label">Brain</span>
+                <Brain size={14} className="text-indigo-500" /><span className="chat-brain-label">{tl("Brain")}</span>
               </span>
             )}
             {budget && budget.limit > 0 && (() => {
@@ -1402,14 +1403,14 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         {active?.Kind === "team" && (
           <div className="border-b border-zinc-200/80 dark:border-zinc-800 bg-indigo-500/5 px-4 py-2">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="flex items-center gap-1.5 text-sm font-medium text-indigo-600 dark:text-indigo-400" title="Team conversation — each message assigns a task to the team; replies appear here via inbox polling">
+              <span className="flex items-center gap-1.5 text-sm font-medium text-indigo-600 dark:text-indigo-400" title={tl("Team conversation — each message assigns a task to the team; replies appear here via inbox polling")}>
                 <Users size={15} /> team: {active.AgentName}
               </span>
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {teamRoster.map((m) => (
                   <span key={m} className="rounded-lg border border-zinc-200/80 bg-white px-2 py-0.5 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">{m}</span>
                 ))}
-                {teamRoster.length === 0 && <span className="text-xs text-zinc-400">no roster yet</span>}
+                {teamRoster.length === 0 && <span className="text-xs text-zinc-400">{tl("no roster yet")}</span>}
               </div>
             </div>
             {teamTyped.length > 0 && (
@@ -1418,7 +1419,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                   <div key={String(card.msg_id)} className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs">
                     <div className="flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
                       {String(card.kind || card.type) === "shutdown_request" ? <CirclePause size={13} /> : <FileText size={13} />}
-                      {String(card.kind || card.type)} · from {String(card.sender || card.from || "?")}
+                      {String(card.kind || card.type)} {tl("· from")} {String(card.sender || card.from || "?")}
                     </div>
                     <p className="mt-1 max-w-md whitespace-pre-wrap text-zinc-600 dark:text-zinc-300">{String(card.body || "")}</p>
                     {card.answered ? (
@@ -1444,14 +1445,14 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <button
                 onClick={openSpecPanel}
-                title="View / edit the team SPEC.md (shared conventions injected into every member turn)"
+                title={tl("View / edit the team SPEC.md (shared conventions injected into every member turn)")}
                 className="ml-auto flex items-center gap-1 rounded-xl border border-zinc-200/80 px-2.5 py-1.5 text-xs text-zinc-500 hover:text-indigo-600 dark:border-zinc-800 dark:text-zinc-400 dark:hover:text-indigo-400"
               >
                 <FileText size={13} /> SPEC
               </button>
               <button
                 onClick={openTeamPanel}
-                title="Manage members"
+                title={tl("Manage members")}
                 className="flex items-center gap-1 rounded-xl border border-zinc-200/80 px-2.5 py-1.5 text-xs text-zinc-500 hover:text-indigo-600 dark:border-zinc-800 dark:text-zinc-400 dark:hover:text-indigo-400"
               >
                 <Pencil size={13} /> members
@@ -1460,17 +1461,17 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
             {teamPanelOpen && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !teamPanelBusy && setTeamPanelOpen(false)}>
                 <div className="w-full max-w-md rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-lg dark:border-zinc-800 dark:bg-zinc-900" onClick={(e) => e.stopPropagation()}>
-                  <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users size={16} /> Manage members — team: {active.AgentName}</h3>
-                  <p className="mb-2 text-xs font-medium text-zinc-500">Current members ({teamRoster.length})</p>
+                  <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users size={16} /> {tl("Manage members — team:")} {active.AgentName}</h3>
+                  <p className="mb-2 text-xs font-medium text-zinc-500">{tl("Current members (")}{teamRoster.length})</p>
                   <div className="mb-3 flex flex-wrap gap-1.5">
                     {teamRoster.map((m) => (
                       <span key={m} className="rounded-lg bg-zinc-100 px-2 py-0.5 text-xs dark:bg-zinc-800">{m}</span>
                     ))}
-                    {teamRoster.length === 0 && <span className="text-xs text-zinc-400">no roster yet</span>}
+                    {teamRoster.length === 0 && <span className="text-xs text-zinc-400">{tl("no roster yet")}</span>}
                   </div>
-                  <p className="mb-2 text-xs font-medium text-zinc-500">Workers — check to add to the team</p>
+                  <p className="mb-2 text-xs font-medium text-zinc-500">{tl("Workers — check to add to the team")}</p>
                   {teamAgentList.length === 0 && (
-                    <p className="mb-2 text-xs text-amber-600 dark:text-amber-400">no workers configured — add them on the Dashboard Workers tab</p>
+                    <p className="mb-2 text-xs text-amber-600 dark:text-amber-400">{tl("no workers configured — add them on the Dashboard Workers tab")}</p>
                   )}
                   <div className="mb-3 max-h-56 space-y-1 overflow-y-auto">
                     {teamAgentList.filter((a) => a.enabled !== false && !teamRoster.includes(String(a.agent_id || a.name || ""))).map((a) => {
@@ -1487,10 +1488,10 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                     })}
                   </div>
                   <div className="flex justify-end gap-2">
-                    <Button variant="outline" onClick={() => setTeamPanelOpen(false)} disabled={teamPanelBusy}>Cancel</Button>
+                    <Button variant="outline" onClick={() => setTeamPanelOpen(false)} disabled={teamPanelBusy}>{tl("Cancel")}</Button>
                     <Button onClick={addTeamMembers} disabled={teamPickAdd.length === 0 || teamPanelBusy}>
                       {teamPanelBusy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                      Add {teamPickAdd.length > 0 ? `${teamPickAdd.length} member${teamPickAdd.length > 1 ? "s" : ""}` : "members"}
+                      {tl("Add")} {teamPickAdd.length > 0 ? `${teamPickAdd.length} member${teamPickAdd.length > 1 ? "s" : ""}` : "members"}
                     </Button>
                   </div>
                 </div>
@@ -1499,19 +1500,19 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
             {specPanelOpen && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !specBusy && setSpecPanelOpen(false)}>
                 <div className="w-full max-w-2xl rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-lg dark:border-zinc-800 dark:bg-zinc-900" onClick={(e) => e.stopPropagation()}>
-                  <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold"><FileText size={16} /> Team SPEC — {active.AgentName}</h3>
-                  <p className="mb-3 text-xs text-zinc-400">Shared conventions injected into every member turn; members also read the full file with file_read. Saving writes SPEC.md on the daemon.</p>
+                  <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold"><FileText size={16} /> {tl("Team SPEC —")} {active.AgentName}</h3>
+                  <p className="mb-3 text-xs text-zinc-400">{tl("Shared conventions injected into every member turn; members also read the full file with file_read. Saving writes SPEC.md on the daemon.")}</p>
                   {specErr && <p className="mb-2 text-sm text-red-500">{specErr}</p>}
                   {specBusy && !specText ? (
-                    <p className="mb-3 flex items-center gap-1.5 text-sm text-zinc-400"><Loader2 size={14} className="animate-spin" /> loading…</p>
+                    <p className="mb-3 flex items-center gap-1.5 text-sm text-zinc-400"><Loader2 size={14} className="animate-spin" /> {tl("loading…")}</p>
                   ) : (
                     <Textarea rows={14} value={specText} onChange={(e) => setSpecText(e.target.value)}
                       className="font-mono text-xs" placeholder="# SPEC" />
                   )}
                   <div className="mt-3 flex justify-end gap-2">
-                    <Button variant="outline" onClick={() => setSpecPanelOpen(false)} disabled={specBusy}>Cancel</Button>
+                    <Button variant="outline" onClick={() => setSpecPanelOpen(false)} disabled={specBusy}>{tl("Cancel")}</Button>
                     <Button onClick={saveSpec} disabled={specBusy || !specText.trim()}>
-                      {specBusy ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />} Save SPEC
+                      {specBusy ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />} {tl("Save SPEC")}
                     </Button>
                   </div>
                 </div>
@@ -1526,7 +1527,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         <div ref={messageListRef} className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
           {entries.length === 0 && (
             <div className="flex h-full items-center justify-center text-sm text-zinc-400">
-              Send a message to chat — type @ to hand the task to a coding agent.
+              {tl("Send a message to chat — type @ to hand the task to a coding agent.")}
             </div>
           )}
           {entries.map((m, i) => (
@@ -1557,7 +1558,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                   return (
                     <div className="mt-2 flex flex-wrap gap-1.5 border-t border-zinc-100 pt-2 dark:border-zinc-800">
                       {files.map((f) => (
-                        <a key={f.path} href={artifactUrl(f.path, true)} download={f.name} title={`下载 ${f.path}`}
+                        <a key={f.path} href={artifactUrl(f.path, true)} download={f.name} title={tl("下载 {0}", f.path)}
                           className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300">
                           <Download size={12} className="shrink-0 text-indigo-500" />
                           <span className="truncate">{f.name}</span>
@@ -1594,7 +1595,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                             className="ml-1 text-indigo-500 hover:underline"
                             onClick={() => setRunDrawerTask(String(j.task_id))}
                           >
-                            · View run
+                            {tl("· View run")}
                           </button>
                         )}
                       </p>
@@ -1605,20 +1606,20 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               {m.role === "user" && m.local === "failed" && (
                 <button type="button" onClick={() => retrySend(i)}
                   className="mt-1 rounded-md px-1 text-xs text-red-500 hover:underline">
-                  未送达 · 重试
+                  {tl("未送达 · 重试")}
                 </button>
               )}
             </div>
           ))}
           {busy && progressAt < 0 && (
             <div className="flex items-center gap-2 px-4 py-2 text-xs text-zinc-400">
-              <Loader2 size={14} className="animate-spin text-indigo-500" /> working…
+              <Loader2 size={14} className="animate-spin text-indigo-500" /> {tl("working…")}
             </div>
           )}
           {!busy && workingWorkers.length > 0 && (
             <div className="flex items-center gap-2 px-4 py-2 text-xs text-zinc-400">
               <Loader2 size={14} className="animate-spin text-indigo-500" />
-              {workingWorkers.length} agent{workingWorkers.length > 1 ? "s" : ""} working in background: {workingWorkers.join(", ")}
+              {workingWorkers.length} agent{workingWorkers.length > 1 ? "s" : ""} {tl("working in background:")} {workingWorkers.join(", ")}
             </div>
           )}
         </div>
@@ -1628,10 +1629,10 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         {approval && approval.conv === active?.ID && (
           <div className="flex flex-wrap items-center gap-3 border-t border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
             <span className="flex-1 min-w-40 text-zinc-700 dark:text-zinc-300">
-              Awaiting approval: <strong>{approval.detail}</strong>
+              {tl("Awaiting approval:")} <strong>{approval.detail}</strong>
             </span>
-            <Button onClick={() => resolveApproval(true)}>Approve</Button>
-            <Button variant="outline" onClick={() => resolveApproval(false)}>Deny</Button>
+            <Button onClick={() => resolveApproval(true)}>{tl("Approve")}</Button>
+            <Button variant="outline" onClick={() => resolveApproval(false)}>{tl("Deny")}</Button>
           </div>
         )}
 
@@ -1659,11 +1660,11 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           {queuedHere.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {queuedHere.map((q, i) => (
-                <span key={i} title="上一条回复结束后自动发送"
+                <span key={i} title={tl("上一条回复结束后自动发送")}
                   className="queued-chip flex max-w-full items-center gap-1 rounded-lg bg-indigo-500/10 py-0.5 pl-2 pr-1 text-xs text-indigo-700 dark:text-indigo-300">
                   <Clock size={12} className="shrink-0" aria-hidden="true" />
                   <span className="truncate">{q.text.split("\n")[0]}</span>
-                  <button type="button" aria-label="取消发送" onClick={() => setQueued((cur) => cur.filter((x) => x !== q))}
+                  <button type="button" aria-label={tl("取消发送")} onClick={() => setQueued((cur) => cur.filter((x) => x !== q))}
                     className="rounded p-0.5 hover:bg-indigo-500/15"><X size={12} /></button>
                 </span>
               ))}
@@ -1683,7 +1684,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           <div className="flex gap-2">
             <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => onFiles(e.target.files)} />
             <Button variant="outline" className="self-end px-2.5" onClick={pickFiles} disabled={uploading}
-              title="Attach files (text files are inlined into the message)">
+              title={tl("Attach files (text files are inlined into the message)")}>
               {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
             </Button>
             <Textarea
@@ -1704,26 +1705,26 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
               }}
               placeholder={
-                listening ? "listening…"
+                listening ? tl("listening…")
                 : active?.Kind === "team" && teamRunning ? `[STEER] into ${teamRunning.title.slice(0, 40) || teamRunning.task_id}…`
-                : "Message…  (@ to hand off to an agent)"
+                : tl("Message…  (@ to hand off to an agent)")
               }
             />
             <div className="flex flex-col gap-2">
               <Button onClick={() => send()} disabled={!input.trim()}
-                title={mentionedAgent ? `Run with ${mentionedAgent.name}` : "Send as chat"}>
+                title={mentionedAgent ? `Run with ${mentionedAgent.name}` : tl("Send as chat")}>
                 {mentionedAgent ? <Bot size={16} /> : <Send size={16} />}
               </Button>
               <Button variant="outline" className="px-2.5" onClick={toggleVoice}
                 disabled={!voiceSupported}
-                title={voiceSupported ? (listening ? "Stop dictation" : "Voice input (browser speech)") : "Voice input needs Chrome/Edge (fusion-speech integration pending)"}>
+                title={voiceSupported ? (listening ? tl("Stop dictation") : tl("Voice input (browser speech)")) : tl("Voice input needs Chrome/Edge (fusion-speech integration pending)")}>
                 <Mic size={16} className={listening ? "animate-pulse text-red-500" : ""} />
               </Button>
             </div>
           </div>
           {mentionedAgent?.is_worker && (
             <label className="mt-2 flex items-center gap-2 text-xs text-zinc-500">
-              <input key={mentionedAgent.name} type="checkbox" ref={requiresRepo} /> Requires Git repository
+              <input key={mentionedAgent.name} type="checkbox" ref={requiresRepo} /> {tl("Requires Git repository")}
             </label>
           )}
         </div>
@@ -1731,29 +1732,29 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       {teamModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !teamCreating && setTeamModalOpen(false)}>
           <div className="w-full max-w-md rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-lg dark:border-zinc-800 dark:bg-zinc-900" onClick={(e) => e.stopPropagation()}>
-            <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users size={16} /> New team</h3>
-            <Input className="mb-3" placeholder="team name" value={teamName} onChange={(e) => setTeamName(e.target.value)} autoFocus />
+            <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users size={16} /> {tl("New team")}</h3>
+            <Input className="mb-3" placeholder={tl("team name")} value={teamName} onChange={(e) => setTeamName(e.target.value)} autoFocus />
             <div className="mb-3 grid grid-cols-2 gap-2">
               <label className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                lead budget
+                {tl("lead budget")}
                 <input type="number" value={teamLeadBudget} min={1} onChange={(e) => setTeamLeadBudget(parseInt(e.target.value) || 0)}
                   className="w-full rounded-lg border border-zinc-200 bg-transparent px-2 py-1 text-xs dark:border-zinc-700"
-                  title="Lead budget (tokens). Kernel rule: every member budget must stay <= this (Deadline.child semantics)" />
+                  title={tl("Lead budget (tokens). Kernel rule: every member budget must stay <= this (Deadline.child semantics)")} />
               </label>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400" title="Kernel Playbook ops — renders the playbook panel on the Team page">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400" title={tl("Kernel Playbook ops — renders the playbook panel on the Team page")}>
                 <input type="checkbox" checked={teamPlaybook} onChange={(e) => setTeamPlaybook(e.target.checked)}
                   className="h-4 w-4 rounded border-zinc-300 text-indigo-600" />
                 playbook
               </label>
             </div>
             <label className="mb-3 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              default permission mode
+              {tl("default permission mode")}
               <Select className="w-40" value={teamMode} onChange={(e) => setTeamMode(e.target.value)}
-                title="Applied to members without an explicit per-member override (console#79 R1: override per member below)">
-                <option value="default">default — ask on each tool</option>
-                <option value="approved">approved — auto-accept edits</option>
-                <option value="bypass">bypass — no prompts</option>
-                <option value="plan">plan — read-only</option>
+                title={tl("Applied to members without an explicit per-member override (console#79 R1: override per member below)")}>
+                <option value="default">{tl("default — ask on each tool")}</option>
+                <option value="approved">{tl("approved — auto-accept edits")}</option>
+                <option value="bypass">{tl("bypass — no prompts")}</option>
+                <option value="plan">{tl("plan — read-only")}</option>
               </Select>
             </label>
             <div className="mb-3">
@@ -1762,19 +1763,19 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 className="flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-indigo-600 dark:text-zinc-400 dark:hover:text-indigo-400"
               >
                 {teamSpecOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                Initial SPEC (optional)
+                {tl("Initial SPEC (optional)")}
               </button>
               {teamSpecOpen && (
                 <>
-                  <p className="mb-1 mt-1 text-xs text-zinc-400">Team conventions seeded into SPEC.md at creation — role boundaries, interfaces, delivery norms. Members read it every turn.</p>
+                  <p className="mb-1 mt-1 text-xs text-zinc-400">{tl("Team conventions seeded into SPEC.md at creation — role boundaries, interfaces, delivery norms. Members read it every turn.")}</p>
                   <Textarea rows={4} value={teamSpec} onChange={(e) => setTeamSpec(e.target.value)}
                     placeholder="# SPEC&#10;## Roles&#10;## Conventions&#10;## Interfaces" />
                 </>
               )}
             </div>
-            <p className="mb-2 text-xs font-medium text-zinc-500">Members — pick from configured workers</p>
+            <p className="mb-2 text-xs font-medium text-zinc-500">{tl("Members — pick from configured workers")}</p>
             {teamWorkers.filter((w) => w.enabled).length === 0 && (
-              <p className="mb-2 text-xs text-amber-600 dark:text-amber-400">no workers configured — add one on the Agents page first</p>
+              <p className="mb-2 text-xs text-amber-600 dark:text-amber-400">{tl("no workers configured — add one on the Agents page first")}</p>
             )}
             <div className="mb-3 max-h-56 space-y-1 overflow-y-auto">
               {teamWorkers.filter((w) => w.enabled).map((w) => {
@@ -1806,7 +1807,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                             <option value="plan">plan</option>
                           </select>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap gap-1" title="Tool allowlist (kernel TeamMember.tool_allowlist). file_read kept by default (issue #41)">
+                        <div className="mt-1.5 flex flex-wrap gap-1" title={tl("Tool allowlist (kernel TeamMember.tool_allowlist). file_read kept by default (issue #41)")}>
                           {TEAM_TOOLS.map((t) => {
                             const on = cfg.tools.includes(t);
                             return (
@@ -1819,7 +1820,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                           })}
                         </div>
                         {teamSkills.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1" title="Skills preload — SKILL.md bodies are injected into the member system prompt, agent-studio #482; the list is also the persona allowlist (#707)">
+                          <div className="mt-1.5 flex flex-wrap gap-1" title={tl("Skills preload — SKILL.md bodies are injected into the member system prompt, agent-studio #482; the list is also the persona allowlist (#707)")}>
                             {teamSkills.map((s) => {
                               const on = cfg.skills.includes(s.name);
                               return (
@@ -1844,10 +1845,10 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
               <div className={`mb-3 rounded-xl border px-3 py-2 ${teamPicked.length > TEAM_FANOUT.hardMax ? "border-red-400/40 bg-red-500/10" : teamPicked.length > TEAM_FANOUT.simpleMax ? "border-amber-400/30 bg-amber-400/5" : "border-emerald-400/30 bg-emerald-400/5"}`}>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className={teamPicked.length > TEAM_FANOUT.hardMax ? "text-red-500 dark:text-red-400" : teamPicked.length > TEAM_FANOUT.simpleMax ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}>
-                    fan-out {teamPicked.length} / hard max {TEAM_FANOUT.hardMax}
+                    fan-out {teamPicked.length} {tl("/ hard max")} {TEAM_FANOUT.hardMax}
                   </span>
                   {teamPicked.length > TEAM_FANOUT.simpleMax && (
-                    <span className="text-[10px] text-zinc-500">multi-agent costs ~15× single-chat tokens</span>
+                    <span className="text-[10px] text-zinc-500">{tl("multi-agent costs ~15× single-chat tokens")}</span>
                   )}
                 </div>
                 <div className="flex h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
@@ -1861,7 +1862,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 rides team metadata for the kernel topology scheduler (opt-in
                 upstream, #101 phase 2); hub matches the broadcast default. */}
             <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="flex items-center gap-1.5" title="Communication topology preset stored in team metadata — hub (default) broadcasts through the lead">
+              <span className="flex items-center gap-1.5" title={tl("Communication topology preset stored in team metadata — hub (default) broadcasts through the lead")}>
                 topology
                 <select value={teamTopology} onChange={(e) => setTeamTopology(e.target.value)}
                   className="rounded-lg border border-zinc-200 bg-transparent px-1.5 py-0.5 text-xs dark:border-zinc-700">
@@ -1870,8 +1871,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                   <option value="mesh">mesh</option>
                 </select>
               </span>
-              <span className="flex items-center gap-1.5" title="Kernel TeamDefinition.max_depth — how deep subteams may nest">
-                max depth
+              <span className="flex items-center gap-1.5" title={tl("Kernel TeamDefinition.max_depth — how deep subteams may nest")}>
+                {tl("max depth")}
                 <input type="number" value={teamMaxDepth} min={1} max={10}
                   onChange={(e) => setTeamMaxDepth(Math.max(1, parseInt(e.target.value) || 1))}
                   className="w-16 rounded-lg border border-zinc-200 bg-transparent px-2 py-0.5 text-xs dark:border-zinc-700" />
@@ -1879,9 +1880,9 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
             </div>
             {teamErr && <p className="mb-2 text-sm text-red-500">{teamErr}</p>}
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setTeamModalOpen(false)} disabled={teamCreating}>Cancel</Button>
+              <Button variant="ghost" onClick={() => setTeamModalOpen(false)} disabled={teamCreating}>{tl("Cancel")}</Button>
               <Button onClick={createTeam} disabled={teamCreating}>
-                <Rocket size={14} /> {teamCreating ? "Creating…" : "Create team"}
+                <Rocket size={14} /> {teamCreating ? tl("Creating…") : tl("Create team")}
               </Button>
             </div>
           </div>

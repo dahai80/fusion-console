@@ -10,6 +10,7 @@ import ReportsPanel from "./ReportsPanel";
 import SourceBrowsePanel from "./SourceBrowsePanel";
 import TeamEditor from "./TeamEditor";
 
+import { tl } from "../i18n";
 const TABS = ["团队", "渠道", "外发", "周报", "邀请", "系统"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -36,12 +37,12 @@ export default function SettingsSheet({ config, setup, onSetup, onClose, refresh
                         {tabs.map((t) => (
                             <button key={t} type="button" onClick={() => setTab(t)}
                                 className={`relative whitespace-nowrap px-3 pb-2.5 pt-1 text-sm transition ${tab === t ? "font-medium text-zinc-900 dark:text-zinc-100" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"}`}>
-                                {t}
+                                {tl(t)}
                                 <span className={`absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-indigo-600 transition-transform duration-200 ${tab === t ? "scale-x-100" : "scale-x-0"}`} />
                             </button>
                         ))}
                     </div>
-                    <button type="button" onClick={onClose} className="mb-2 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="关闭"><X size={16} /></button>
+                    <button type="button" onClick={onClose} className="mb-2 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label={tl("关闭")}><X size={16} /></button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto p-4" key={tab}>
                     <div className="[animation:pl-fade_.2s_ease-out]">
@@ -83,7 +84,7 @@ function ChannelsTab({ config, refresh, toast }: { config: PipelineConfig; refre
                     onNotice={(m) => m && toast(m, /失败|错误/.test(m) ? "err" : "info")} onRefresh={refresh} onOpenLead={() => undefined} />
             ) : (
                 <div className="flex items-center gap-2 rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-sm text-zinc-500 dark:border-zinc-700">
-                    <Mail size={15} />还没接邮箱，需求先在工作台手动录入
+                    <Mail size={15} />{tl("还没接邮箱，需求先在工作台手动录入")}
                 </div>
             )}
         </div>
@@ -100,13 +101,13 @@ function ReportsTab() {
             .then((r) => { if (r.reports == null) { setState("offline"); return; } setReports(r.reports); })
             .catch(() => setState("error"));
     }, []);
-    const open = (id: string) => { setSel(id); setMd(null); api.pipelineReport(id).then((r) => setMd(r.markdown)).catch(() => setMd("读取失败")); };
+    const open = (id: string) => { setSel(id); setMd(null); api.pipelineReport(id).then((r) => setMd(r.markdown)).catch(() => setMd(tl("读取失败"))); };
     return (
         <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
             <ReportsPanel reports={reports} reportsState={state} selectedReportId={sel} openReport={open} />
             {sel && (
                 <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300">
-                    {md ?? "读取中…"}
+                    {md ?? tl("读取中…")}
                 </pre>
             )}
         </div>
@@ -125,7 +126,7 @@ function SystemTab({ setup, onSetup, toast, refresh, onRewizard }: {
         setBusy(true);
         api.pipelineAccessRedeem(swap, true)
             .then(() => api.pipelineSetup().then(onSetup))
-            .then(() => { setSwap(null); toast("邀请码已更换", "ok"); })
+            .then(() => { setSwap(null); toast(tl("邀请码已更换"), "ok"); })
             .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), "err"))
             .finally(() => setBusy(false));
     };
@@ -142,16 +143,16 @@ function SystemTab({ setup, onSetup, toast, refresh, onRewizard }: {
                 <div className="flex items-center gap-3">
                     {admin ? <Crown size={16} className="text-amber-500" /> : <KeyRound size={16} className="text-indigo-500" />}
                     <div className="min-w-0 truncate text-sm text-zinc-700 dark:text-zinc-300">
-                        {admin ? "超级邀请码" : "普通邀请码"}{setup.access.holder ? ` · ${setup.access.holder}` : ""}
+                        {admin ? tl("超级邀请码") : tl("普通邀请码")}{setup.access.holder ? ` · ${setup.access.holder}` : ""}
                     </div>
-                    <div className="ml-auto shrink-0 text-xs text-zinc-500">{exp ? `有效期至 ${exp.getFullYear()}-${String(exp.getMonth() + 1).padStart(2, "0")}-${String(exp.getDate()).padStart(2, "0")}` : "长期有效"}</div>
-                    {swap === null && <button type="button" onClick={() => setSwap("")} className="shrink-0 text-xs text-indigo-600 hover:underline dark:text-indigo-400">更换</button>}
+                    <div className="ml-auto shrink-0 text-xs text-zinc-500">{exp ? tl("有效期至 {0}-{1}-{2}", exp.getFullYear(), String(exp.getMonth() + 1).padStart(2, "0"), String(exp.getDate()).padStart(2, "0")) : tl("长期有效")}</div>
+                    {swap === null && <button type="button" onClick={() => setSwap("")} className="shrink-0 text-xs text-indigo-600 hover:underline dark:text-indigo-400">{tl("更换")}</button>}
                 </div>
                 {swap !== null && (
                     <form className="mt-2.5 flex gap-2 [animation:pl-fade_.2s_ease-out]" onSubmit={(e) => { e.preventDefault(); redeem(); }}>
-                        <Input value={swap} onChange={(e) => setSwap(e.target.value)} autoFocus placeholder="粘贴新的邀请码或邀请链接" className="min-w-0 flex-1" />
-                        <Button type="submit" disabled={busy || !swap.trim()}>{busy ? <Loader2 size={15} className="animate-spin" /> : "更换"}</Button>
-                        <Button type="button" variant="ghost" onClick={() => setSwap(null)}>取消</Button>
+                        <Input value={swap} onChange={(e) => setSwap(e.target.value)} autoFocus placeholder={tl("粘贴新的邀请码或邀请链接")} className="min-w-0 flex-1" />
+                        <Button type="submit" disabled={busy || !swap.trim()}>{busy ? <Loader2 size={15} className="animate-spin" /> : tl("更换")}</Button>
+                        <Button type="button" variant="ghost" onClick={() => setSwap(null)}>{tl("取消")}</Button>
                     </form>
                 )}
             </div>
@@ -161,10 +162,10 @@ function SystemTab({ setup, onSetup, toast, refresh, onRewizard }: {
             </div>
             <div className="flex flex-wrap gap-2">
                 <Button onClick={() => api.pipelineSetupStart().then(onSetup)} disabled={setup.running}>
-                    {setup.running ? <Loader2 size={15} className="animate-spin" /> : <RotateCw size={15} />}检查并修复
+                    {setup.running ? <Loader2 size={15} className="animate-spin" /> : <RotateCw size={15} />}{tl("检查并修复")}
                 </Button>
-                <Button variant="outline" onClick={toggle} disabled={busy || setup.running}>{setup.daemon_running ? "停止控制面" : "启动控制面"}</Button>
-                <Button variant="ghost" onClick={onRewizard}><Sparkles size={15} />重走开通向导</Button>
+                <Button variant="outline" onClick={toggle} disabled={busy || setup.running}>{setup.daemon_running ? tl("停止控制面") : tl("启动控制面")}</Button>
+                <Button variant="ghost" onClick={onRewizard}><Sparkles size={15} />{tl("重走开通向导")}</Button>
             </div>
         </div>
     );

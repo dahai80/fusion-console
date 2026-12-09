@@ -11,6 +11,7 @@ import {
   type FloatPos,
   type FloatView,
 } from "./dispatchFloatState";
+import { tl } from "../i18n";
 import "./dispatch-float.css";
 
 const desktopQuery = window.matchMedia("(min-width: 48rem)");
@@ -273,10 +274,10 @@ export function DispatchFloat({ runs, stale, open, onToggle }: {
   const showPeek = peek && !live && !open;
   const { counts } = view;
   const peekStats = [
-    counts.running > 0 ? { key: "running", dot: "running", label: `${counts.running} 运行中` } : null,
-    counts.queued > 0 ? { key: "queued", dot: "queued", label: `${counts.queued} 排队` } : null,
-    counts.issues > 0 ? { key: "issues", dot: "issues", label: `${counts.issues} 异常` } : null,
-    counts.done > 0 ? { key: "done", dot: "done", label: `${counts.done} 已完成` } : null,
+    counts.running > 0 ? { key: "running", dot: "running", label: tl("{0} 运行中", counts.running) } : null,
+    counts.queued > 0 ? { key: "queued", dot: "queued", label: tl("{0} 排队", counts.queued) } : null,
+    counts.issues > 0 ? { key: "issues", dot: "issues", label: tl("{0} 异常", counts.issues) } : null,
+    counts.done > 0 ? { key: "done", dot: "done", label: tl("{0} 已完成", counts.done) } : null,
   ].filter(Boolean) as Array<{ key: string; dot: string; label: string }>;
 
   return (
@@ -307,7 +308,7 @@ export function DispatchFloat({ runs, stale, open, onToggle }: {
         className="dispatch-float-btn"
         aria-controls="dispatch-rail"
         aria-expanded={open}
-        aria-label={open ? "收起任务状态" : "展开任务状态"}
+        aria-label={open ? tl("收起任务状态") : tl("展开任务状态")}
         aria-describedby="dispatch-counts"
         onFocus={(e) => {
           if (!open && !live && e.currentTarget.matches(":focus-visible")) schedulePeek(true, 0);
@@ -443,9 +444,9 @@ export function DispatchRail({ desktop, open, onClose, headerActions, children }
 
   const content = <>
     <header className="flex shrink-0 items-center justify-between gap-1 pb-2 pl-1">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Dispatches</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{tl("Dispatches")}</h2>
       <div className="flex items-center gap-1">{headerActions}
-        <button ref={closeButton} type="button" onClick={onClose} className="dispatch-rail-close" aria-controls="dispatch-rail" aria-expanded={true} aria-label="收起任务状态" title="收起任务状态">
+        <button ref={closeButton} type="button" onClick={onClose} className="dispatch-rail-close" aria-controls="dispatch-rail" aria-expanded={true} aria-label={tl("收起任务状态")} title={tl("收起任务状态")}>
           <PanelRightClose size={17} aria-hidden="true" />
         </button>
       </div>
@@ -455,7 +456,7 @@ export function DispatchRail({ desktop, open, onClose, headerActions, children }
 
   if (desktop) {
     return (
-      <aside id="dispatch-rail" aria-label="Dispatches" className="dispatch-rail" hidden={!open}>
+      <aside id="dispatch-rail" aria-label={tl("Dispatches")} className="dispatch-rail" hidden={!open}>
         {open && content}
       </aside>
     );
@@ -477,7 +478,7 @@ export function DispatchRail({ desktop, open, onClose, headerActions, children }
         ref={drawerRef}
         role="dialog"
         aria-modal="false"
-        aria-label="Dispatches"
+        aria-label={tl("Dispatches")}
         className="dispatch-drawer"
         data-open=""
         style={{ top: drawerTop }}

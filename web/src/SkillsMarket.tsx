@@ -3,6 +3,7 @@ import { BookOpen, Check, Download, ExternalLink, Hexagon, Loader2, RefreshCw, S
 import { api, ApiError, type MarketEntry, type MarketRegistry } from "./api";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ui";
 
+import { tl } from "./i18n";
 // Skills Market tab: browse the fusion-skills catalog (plugin / connector /
 // skill / app). Skills install in one click: the server downloads the pinned
 // artifact (sha256 + size checked) or the in-repo source_path at a pinned
@@ -49,14 +50,14 @@ export function SkillsMarket({ onInstalled }: { onInstalled?: () => void }) {
             (!q || `${e.name} ${e.id} ${e.description?.zh ?? ""} ${e.description?.en ?? ""}`.toLowerCase().includes(q)));
     }, [reg, kind, query]);
 
-    if (loading) return <p className="p-4 text-sm text-zinc-500">loading market…</p>;
+    if (loading) return <p className="p-4 text-sm text-zinc-500">{tl("loading market…")}</p>;
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
                 <div className="relative flex-1 min-w-52">
                     <input
                         className="w-full rounded-lg border border-zinc-200/80 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-zinc-800 dark:bg-zinc-900"
-                        placeholder="Search name or description…"
+                        placeholder={tl("Search name or description…")}
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                     />
@@ -73,11 +74,11 @@ export function SkillsMarket({ onInstalled }: { onInstalled?: () => void }) {
                 </div>
                 <button type="button" onClick={() => load(true)} disabled={refreshing}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200/80 px-3 py-1.5 text-xs text-zinc-500 hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-800">
-                    <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} /> Refresh
+                    <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} /> {tl("Refresh")}
                 </button>
                 {reg && (
                     <span className="ml-auto text-[11px] text-zinc-400">
-                        registry v{reg.version} · {reg.entries.length} entries ·{" "}
+                        {tl("registry v")}{reg.version} · {reg.entries.length} {tl("entries ·")}{" "}
                         {reg.cached
                             ? `cache ${new Date(reg.fetched_at).toLocaleTimeString()}`
                             : "fresh"}
@@ -88,7 +89,7 @@ export function SkillsMarket({ onInstalled }: { onInstalled?: () => void }) {
             {err && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-500">{err}</p>}
             {reg?.stale && !err && (
                 <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
-                    Serving a cached copy (upstream unreachable). Hit Refresh to retry.
+                    {tl("Serving a cached copy (upstream unreachable). Hit Refresh to retry.")}
                 </p>
             )}
 
@@ -96,7 +97,7 @@ export function SkillsMarket({ onInstalled }: { onInstalled?: () => void }) {
                 {entries.map((e) => <MarketCard key={e.id} e={e} onInstalled={() => { load(false); onInstalled?.(); }} />)}
             </div>
             {!loading && entries.length === 0 && !err && (
-                <p className="text-sm text-zinc-500">No matching entries.</p>
+                <p className="text-sm text-zinc-500">{tl("No matching entries.")}</p>
             )}
         </div>
     );
@@ -114,16 +115,16 @@ function MarketCard({ e, onInstalled }: { e: MarketEntry; onInstalled: () => voi
         try {
             const r = await api.marketInstall(e.id, overwrite);
             const pin = r.installed.anchor === "sha256" ? "sha256 verified" : `commit ${r.installed.digest?.slice(0, 7)}`;
-            setNote({ ok: true, text: `已安装到 ${r.path}（${pin}）` + (r.warnings.length ? ` · 注意：${r.warnings.join("；")}` : "") });
+            setNote({ ok: true, text: tl("已安装到 {0}（{1}）", r.path, pin) + (r.warnings.length ? tl(" · 注意：{0}", r.warnings.join("；")) : "") });
             onInstalled();
         } catch (ex) {
             const err = ex as ApiError;
             if (err.status === 409 && !overwrite && !inst?.link) {
                 setBusy(false);
                 setOverwriteReq({
-                    title: "覆盖安装",
-                    body: `~/.claude/skills 里已有同名技能「${e.name}」。用市场版本覆盖吗？原目录会被整体替换。`,
-                    confirmLabel: "覆盖",
+                    title: tl("覆盖安装"),
+                    body: tl("~/.claude/skills 里已有同名技能「{0}」。用市场版本覆盖吗？原目录会被整体替换。", e.name),
+                    confirmLabel: tl("覆盖"),
                     danger: true,
                     onConfirm: () => { void install(true); },
                 });
@@ -161,21 +162,21 @@ function MarketCard({ e, onInstalled }: { e: MarketEntry; onInstalled: () => voi
                 )}
                 {inst && (
                     <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-emerald-600 dark:text-emerald-400"
-                        title={inst.link ? "symlinked skill — the market never replaces it" : fromMarket ? `${inst.anchor} ${inst.digest ?? ""}` : "a local skill with the same name"}>
-                        <Check size={11} /> {inst.link ? "已链接" : fromMarket ? "已安装" : "本地同名"}
+                        title={inst.link ? tl("symlinked skill — the market never replaces it") : fromMarket ? `${inst.anchor} ${inst.digest ?? ""}` : tl("a local skill with the same name")}>
+                        <Check size={11} /> {inst.link ? tl("已链接") : fromMarket ? tl("已安装") : tl("本地同名")}
                     </span>
                 )}
                 {e.installable ? (
                     <button type="button" onClick={() => install(false)} disabled={busy || inst?.link}
-                        title={inst?.link ? "symlinked skill — manage it at its source" : undefined}
+                        title={inst?.link ? tl("symlinked skill — manage it at its source") : undefined}
                         className={`${inst ? "" : "ml-auto "}inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50`}>
                         {busy ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
-                        {busy ? "安装中…" : inst ? "重新安装" : "安装"}
+                        {busy ? tl("安装中…") : inst ? tl("重新安装") : tl("安装")}
                     </button>
                 ) : e.releases_url && (
                     <a href={e.releases_url} target="_blank" rel="noreferrer"
                         className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500">
-                        <ExternalLink size={11} /> Releases 安装
+                        <ExternalLink size={11} /> {tl("Releases 安装")}
                     </a>
                 )}
             </div>

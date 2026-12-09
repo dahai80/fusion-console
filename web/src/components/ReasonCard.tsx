@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import type { ApiError } from "../api";
 import { reasonCopy } from "../reasons";
+import { getLang } from "../i18n";
 import { Button } from "./ui";
 
 // ReasonCard renders a classified failure (issue #45 F1): the reason_code
@@ -30,8 +31,7 @@ export default function ReasonCard({
       </p>
       {copy ? (
         <>
-          <p className="mt-1 text-zinc-700 dark:text-zinc-300">{copy.en}</p>
-          <p className="mt-0.5 text-zinc-500 dark:text-zinc-400">{copy.cn}</p>
+          <p className="mt-1 text-zinc-700 dark:text-zinc-300">{getLang() === "en" ? copy.en : copy.cn}</p>
           {action && onAction && (
             <Button variant="ghost" className="mt-2" onClick={() => onAction(copy.action!)}>
               {action} <ArrowRight size={12} />

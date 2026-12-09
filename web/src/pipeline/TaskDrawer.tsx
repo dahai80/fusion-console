@@ -8,6 +8,7 @@ import StageFlow from "./StageFlow";
 import { eventLabel, fmtTokens, kindTone, totalTokens, type TaskView } from "./taskView";
 import type { usePipelineActions } from "./usePipelineActions";
 
+import { tl } from "../i18n";
 type Props = {
     task: PipelineTask;
     view: TaskView;
@@ -61,7 +62,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{task.title}</h2>
                         <div className="mt-0.5 font-mono text-xs text-zinc-400">{task.id}{totalTokens(task) > 0 && ` · ${fmtTokens(totalTokens(task))} tok`}</div>
                     </div>
-                    <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="关闭"><X size={16} /></button>
+                    <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label={tl("关闭")}><X size={16} /></button>
                 </div>
 
                 <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
@@ -87,34 +88,34 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         {view.reason && <div className="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-600 dark:text-zinc-400">{view.reason}</div>}
                         {failedReview && (view.kind === "wait" || (view.kind === "stuck" && task.state === "gated")) && (
                             <div className="mt-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 [animation:pl-rise_.25s_ease-out] dark:bg-red-950/30 dark:text-red-300">
-                                <span className="font-medium">评审没通过</span>：{failedReview.summary}
+                                <span className="font-medium">{tl("评审没通过")}</span>：{failedReview.summary}
                                 {failedReview.issues && failedReview.issues.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4">{failedReview.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
                             </div>
                         )}
                         {view.price && (
                             <label className="mt-2 flex items-center gap-2 text-xs text-zinc-500">
-                                报价
-                                <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder={task.quote?.amount ?? "不改价可留空"}
+                                {tl("报价")}
+                                <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder={task.quote?.amount ?? tl("不改价可留空")}
                                     className="w-36 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-zinc-700 dark:bg-zinc-900" />
-                                {task.quote?.margin && <span>毛利 {task.quote.margin}</span>}
+                                {task.quote?.margin && <span>{tl("毛利")} {task.quote.margin}</span>}
                             </label>
                         )}
                         {view.primary && view.primary !== "open" && (
                             <div className="mt-3 flex flex-wrap gap-2">
-                                {(view.kind === "wait" || view.kind === "stuck") && <Button variant="outline" className="py-1.5" onClick={() => onAct("reject")} disabled={busy}>{view.rejectText ?? "终止"}</Button>}
-                                {failedReview && view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("dispatch")} disabled={busy}><RotateCw size={14} />重新让 AI 做</Button>}
-                                {view.kind === "stuck" && task.state === "gated" && <Button variant="outline" className="py-1.5" onClick={() => onAct("approve")} disabled={busy}><Check size={14} />重新评审</Button>}
+                                {(view.kind === "wait" || view.kind === "stuck") && <Button variant="outline" className="py-1.5" onClick={() => onAct("reject")} disabled={busy}>{view.rejectText ?? tl("终止")}</Button>}
+                                {failedReview && view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("dispatch")} disabled={busy}><RotateCw size={14} />{tl("重新让 AI 做")}</Button>}
+                                {view.kind === "stuck" && task.state === "gated" && <Button variant="outline" className="py-1.5" onClick={() => onAct("approve")} disabled={busy}><Check size={14} />{tl("重新评审")}</Button>}
                                 <Button className="flex-1 py-1.5" onClick={() => onAct(view.primary as "approve" | "dispatch" | "resume")} disabled={busy}>
                                     {busy ? <Loader2 size={14} className="animate-spin" /> : view.primary === "dispatch" ? (view.kind === "stuck" ? <RotateCw size={14} /> : <Play size={14} />) : <Check size={14} />}
-                                    {view.primary === "dispatch" ? (view.kind === "idle" ? "让 AI 开始" : "重新让 AI 做") : view.primary === "resume" ? "恢复" : view.approveText}
+                                    {view.primary === "dispatch" ? (view.kind === "idle" ? tl("让 AI 开始") : tl("重新让 AI 做")) : view.primary === "resume" ? tl("恢复") : view.approveText}
                                 </Button>
                             </div>
                         )}
                         {isDelivery && (
                             <div className="mt-3 flex flex-wrap gap-1.5 border-t border-zinc-200/60 pt-3 dark:border-zinc-800">
-                                <Button variant="outline" className="py-1 text-xs" onClick={() => actions.outboundDraft(task)} disabled={busy}><FileText size={13} />生成交付邮件</Button>
-                                {task.delivery_id && task.delivery_approved && <Button variant="outline" className="py-1 text-xs" onClick={() => actions.transmitDelivery(task)} disabled={busy}><Send size={13} />发给客户</Button>}
-                                <Button variant="outline" className="py-1 text-xs" onClick={() => actions.acceptDelivery(task)} disabled={busy}><MailCheck size={13} />客户已确认</Button>
+                                <Button variant="outline" className="py-1 text-xs" onClick={() => actions.outboundDraft(task)} disabled={busy}><FileText size={13} />{tl("生成交付邮件")}</Button>
+                                {task.delivery_id && task.delivery_approved && <Button variant="outline" className="py-1 text-xs" onClick={() => actions.transmitDelivery(task)} disabled={busy}><Send size={13} />{tl("发给客户")}</Button>}
+                                <Button variant="outline" className="py-1 text-xs" onClick={() => actions.acceptDelivery(task)} disabled={busy}><MailCheck size={13} />{tl("客户已确认")}</Button>
                             </div>
                         )}
                     </div>
@@ -133,19 +134,19 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
 
                     {retro && (
                         <section>
-                            <h3 className="mb-2 text-xs font-medium text-zinc-500">复盘</h3>
+                            <h3 className="mb-2 text-xs font-medium text-zinc-500">{tl("复盘")}</h3>
                             <div className="grid grid-cols-3 gap-2 text-center">
-                                <Stat label="报价" value={retro.quote_price || "—"} />
-                                <Stat label="实际花费" value={`$${retro.actual_cost.toFixed(2)}`} />
-                                <Stat label="偏差" value={retro.variance_pct == null ? "—" : `${retro.variance_pct > 0 ? "+" : ""}${retro.variance_pct.toFixed(0)}%`} />
+                                <Stat label={tl("报价")} value={retro.quote_price || "—"} />
+                                <Stat label={tl("实际花费")} value={`$${retro.actual_cost.toFixed(2)}`} />
+                                <Stat label={tl("偏差")} value={retro.variance_pct == null ? "—" : `${retro.variance_pct > 0 ? "+" : ""}${retro.variance_pct.toFixed(0)}%`} />
                             </div>
                         </section>
                     )}
 
                     {/* timeline */}
                     <section>
-                        <h3 className="mb-2 text-xs font-medium text-zinc-500">时间线</h3>
-                        {events === null ? <Loader2 size={14} className="animate-spin text-zinc-400" /> : events.length === 0 ? <div className="text-xs text-zinc-400">暂无记录</div> : (
+                        <h3 className="mb-2 text-xs font-medium text-zinc-500">{tl("时间线")}</h3>
+                        {events === null ? <Loader2 size={14} className="animate-spin text-zinc-400" /> : events.length === 0 ? <div className="text-xs text-zinc-400">{tl("暂无记录")}</div> : (
                             <ol className="relative space-y-2.5 border-l border-zinc-200 pl-4 dark:border-zinc-800">
                                 {[...events].reverse().slice(0, 40).map((e, i) => {
                                     const type = String(e.type ?? e.event ?? "");
@@ -164,7 +165,7 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         )}
                     </section>
 
-                    {task.state === "done" && <div className="flex items-center gap-1.5 text-xs text-emerald-600"><PackageCheck size={14} />已交付归档</div>}
+                    {task.state === "done" && <div className="flex items-center gap-1.5 text-xs text-emerald-600"><PackageCheck size={14} />{tl("已交付归档")}</div>}
                 </div>
             </aside>
             {viewing && <FileViewer code={task.id} file={viewing} onClose={() => setViewing(null)} />}

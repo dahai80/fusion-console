@@ -1,5 +1,6 @@
 import type { DispatchRun } from "../api";
 
+import { tl } from "../i18n";
 export type FloatTone = "ok" | "busy" | "mixed" | "alert" | "wait";
 export type FloatRingMode = "none" | "running" | "queued" | "pulse" | "wait";
 export type FloatIconKind = "check" | "activity" | "clock" | "alert" | "offline";
@@ -71,12 +72,12 @@ export function deriveFloatView(runs: DispatchRun[] | null, stale: boolean): Flo
     ring = "pulse";
     icon = "offline";
     issueBadge = counts.issues;
-    note = runs ? "任务状态等待刷新" : "暂时无法获取任务状态";
+    note = runs ? tl("任务状态等待刷新") : tl("暂时无法获取任务状态");
   } else if (!runs) {
     tone = "wait";
     ring = "wait";
     icon = "clock";
-    note = "正在读取任务状态";
+    note = tl("正在读取任务状态");
   } else if (counts.issues > 0 && active > 0) {
     tone = "mixed";
     ring = counts.running > 0 ? "running" : "queued";
@@ -94,7 +95,7 @@ export function deriveFloatView(runs: DispatchRun[] | null, stale: boolean): Flo
     icon = counts.running > 0 ? "activity" : "clock";
     activeBadge = active;
   } else if (!runs.length) {
-    note = "暂无任务";
+    note = tl("暂无任务");
   }
 
   // Batch completion progress arc is shown only while work is actively in
@@ -107,7 +108,7 @@ export function deriveFloatView(runs: DispatchRun[] | null, stale: boolean): Flo
   const summary = [
     note,
     runs?.length
-      ? `${counts.running} 运行中，${counts.queued} 排队，${counts.issues} 异常，${counts.done} 已完成`
+      ? tl("{0} 运行中，{1} 排队，{2} 异常，{3} 已完成", counts.running, counts.queued, counts.issues, counts.done)
       : "",
   ]
     .filter(Boolean)

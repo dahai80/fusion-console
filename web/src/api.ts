@@ -1,3 +1,4 @@
+import { tMsg } from "./i18n";
 export type Provider = {
   id: string;
   name: string;
@@ -143,10 +144,10 @@ export class ApiError extends Error {
 }
 
 function toApiError(status: number, body: { error?: string; reason_code?: string; hint?: string } | null): ApiError {
-  const err = new ApiError(body?.error || `HTTP ${status}`);
+  const err = new ApiError(tMsg(body?.error || `HTTP ${status}`));
   err.status = status;
   err.reason_code = body?.reason_code;
-  err.hint = body?.hint;
+  err.hint = body?.hint ? tMsg(body.hint) : body?.hint;
   return err;
 }
 

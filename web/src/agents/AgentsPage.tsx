@@ -7,6 +7,7 @@ import ToolsSection from "./ToolsSection";
 import MemorySection from "./MemorySection";
 import { SegmentedTabs } from "../components/ui";
 
+import { tl } from "../i18n";
 // Agents page: one tab strip — workers, brain, skills, the command-line
 // tools workers run on, and Memory (the fusion-memory hub installer). It
 // used to be two stacked strips (Coding agents / Memory above the four
@@ -15,9 +16,9 @@ import { SegmentedTabs } from "../components/ui";
 type Tab = "workers" | "brain" | "skills" | "tools" | "memory";
 const TABS: { id: Tab; label: string; icon: typeof Bot }[] = [
   { id: "workers", label: "Worker", icon: Bot },
-  { id: "brain", label: "大脑", icon: Brain },
+  { id: "brain", get label() { return tl("大脑"); }, icon: Brain },
   { id: "skills", label: "Skills", icon: Puzzle },
-  { id: "tools", label: "工具", icon: Wrench },
+  { id: "tools", get label() { return tl("工具"); }, icon: Wrench },
   { id: "memory", label: "Memory", icon: Database },
 ];
 const TAB_KEY = "fc-agents-tab";
@@ -46,7 +47,7 @@ export default function AgentsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 pb-10 pt-4 sm:px-6 sm:pt-6">
-        <SegmentedTabs label="Agents sections" tabs={TABS} value={tab} onChange={setTab} className="mb-4" />
+        <SegmentedTabs label={tl("Agents sections")} tabs={TABS} value={tab} onChange={setTab} className="mb-4" />
         {tab === "workers" && <WorkersSection onGoTools={goTools} />}
         {tab === "brain" && <BrainSection onGoTools={goTools} />}
         {tab === "skills" && <SkillsPanel />}

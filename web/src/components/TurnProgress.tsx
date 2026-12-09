@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { BrainActivity, BrainStep } from "./brainActivity";
+import { tl } from "../i18n";
 import "./chat-progress.css";
 
 // fmtSecs renders an elapsed span compactly: 9s, 1m 05s, 1h 02m.
@@ -60,7 +61,7 @@ export default function TurnProgress({ activity, labels, maxSteps = MAX_STEPS, t
   return (
     <div className="turn-progress" data-state={state}>
       <button type="button" className="turn-progress-head" onClick={() => setOpen(!expanded)} aria-expanded={expanded}
-        title={expanded ? "Hide steps" : "Show steps"}>
+        title={expanded ? tl("Hide steps") : tl("Show steps")}>
         <span className="turn-dot" aria-hidden="true" />
         <strong>{labels?.[state] ?? stateLabel[state]}</strong>
         <span className="turn-progress-summary">{summary}</span>

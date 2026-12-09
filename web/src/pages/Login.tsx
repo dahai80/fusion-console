@@ -3,6 +3,7 @@ import { Terminal } from "lucide-react";
 import { api } from "../api";
 import { Button, Card, Input } from "../components/ui";
 
+import { tl } from "../i18n";
 export default function Login({ onDone }: { onDone: (u: string) => void }) {
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
@@ -18,7 +19,7 @@ export default function Login({ onDone }: { onDone: (u: string) => void }) {
       setUser(h.user || "admin");
       if (h.factory_default) {
         setPassword("fusion-admin-2026");
-        setHint("已填入出厂密码");
+        setHint(tl("已填入出厂密码"));
       }
     }).catch(() => setUser("admin"));
   }, []);
@@ -31,7 +32,7 @@ export default function Login({ onDone }: { onDone: (u: string) => void }) {
       onDone(r.user);
     } catch (ex) {
       const msg = (ex as Error).message;
-      setErr(/401|unauthori[sz]ed|invalid|incorrect/i.test(msg) ? "用户名或密码不对" : msg);
+      setErr(/401|unauthori[sz]ed|invalid|incorrect/i.test(msg) ? tl("用户名或密码不对") : msg);
     } finally {
       setBusy(false);
     }
@@ -44,13 +45,13 @@ export default function Login({ onDone }: { onDone: (u: string) => void }) {
           <h1 className="text-lg font-semibold">fusion-console</h1>
         </div>
         <form onSubmit={submit} className="space-y-3">
-          <Input value={user} onChange={(e) => setUser(e.target.value)} placeholder="用户名" aria-label="用户名" autoFocus
+          <Input value={user} onChange={(e) => setUser(e.target.value)} placeholder={tl("用户名")} aria-label={tl("用户名")} autoFocus
             name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" aria-label="密码"
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={tl("密码")} aria-label={tl("密码")}
             name="password" autoComplete="current-password" />
           {err && <p className="text-sm text-red-500">{err}</p>}
           {hint && <p className="text-xs text-zinc-400">{hint}</p>}
-          <Button type="submit" disabled={busy || !password} className="w-full">{busy ? "登录中…" : "登录"}</Button>
+          <Button type="submit" disabled={busy || !password} className="w-full">{busy ? tl("登录中…") : tl("登录")}</Button>
         </form>
       </Card>
     </div>

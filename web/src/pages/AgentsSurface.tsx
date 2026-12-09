@@ -3,6 +3,7 @@ import { Bot, Gauge, Users } from "lucide-react";
 import { api } from "../api";
 import AgentsPage from "../agents/AgentsPage";
 import TeamPage from "../TeamPage";
+import { tl } from "../i18n";
 
 // One compact figure: today's spend. GET /api/costs returns per-day rows with
 // no server-side today aggregate, so bucket client-side. The server buckets
@@ -24,7 +25,7 @@ function TodayCost() {
   }, []);
   return (
     <span className="inline-flex items-center gap-1.5">
-      <Gauge size={13} className="text-indigo-500" /> today cost{" "}
+      <Gauge size={13} className="text-indigo-500" /> {tl("today cost")}{" "}
       <span className="font-semibold text-zinc-700 dark:text-zinc-200">{usd === null ? "—" : `$${usd.toFixed(2)}`}</span>
     </span>
   );

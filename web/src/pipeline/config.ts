@@ -6,6 +6,7 @@
 
 import { api } from "../api";
 
+import { tl } from "../i18n";
 export type GateVerdict = "pass" | "reject";
 
 export type PipelineGate = {
@@ -108,18 +109,18 @@ export type PipelineReport = {
 };
 
 export const leadSourceMeta: Record<LeadSource, { label: string; cls: string }> = {
-    email: { label: "邮箱", cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
-    platform: { label: "平台", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
-    upload: { label: "上传", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
-    manual: { label: "录入", cls: "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300" },
+    email: { get label() { return tl("邮箱"); }, cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
+    platform: { get label() { return tl("平台"); }, cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
+    upload: { get label() { return tl("上传"); }, cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
+    manual: { get label() { return tl("录入"); }, cls: "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300" },
 };
 
 export const leadStateMeta: Record<LeadState, { label: string }> = {
-    intake: { label: "待筛选" },
-    screening: { label: "筛选中" },
-    quoting: { label: "工作量评估" },
-    rejected: { label: "已筛掉" },
-    lost: { label: "未中标" },
+    intake: { get label() { return tl("待筛选"); } },
+    screening: { get label() { return tl("筛选中"); } },
+    quoting: { get label() { return tl("工作量评估"); } },
+    rejected: { get label() { return tl("已筛掉"); } },
+    lost: { get label() { return tl("未中标"); } },
 };
 
 export type SourceKind = "chat" | "upload" | "email" | "folder";
@@ -137,19 +138,19 @@ export type SourceConfig = {
 };
 
 export const sourceKindMeta: Record<SourceKind, { label: string; cls: string }> = {
-    chat: { label: "对话框录入", cls: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300" },
-    upload: { label: "文件上传", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
-    email: { label: "邮箱接入", cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
-    folder: { label: "文件夹同步", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
+    chat: { get label() { return tl("对话框录入"); }, cls: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300" },
+    upload: { get label() { return tl("文件上传"); }, cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
+    email: { get label() { return tl("邮箱接入"); }, cls: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300" },
+    folder: { get label() { return tl("文件夹同步"); }, cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" },
 };
 
 // M4 S0 browse tab labels: factory-ai source kind vocabulary (rpc-sheet §4).
 // Falls back to sourceKindMeta labels for demo sources without kind_raw.
 export const browseKindLabel: Record<string, string> = {
-    email: "邮箱",
-    manual: "录入",
-    platform: "平台",
-    upload: "上传",
+    get email() { return tl("邮箱"); },
+    get manual() { return tl("录入"); },
+    get platform() { return tl("平台"); },
+    get upload() { return tl("上传"); },
 };
 
 export const demoConfig: PipelineConfig = {

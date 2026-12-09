@@ -3,6 +3,7 @@ import { Database, Download, ExternalLink, Power } from "lucide-react";
 import { api, type RagStatus } from "./api";
 import { Button } from "./components/ui";
 
+import { tl } from "./i18n";
 // Knowledge Base page for the optional fusion-rag integration. Three
 // lifecycle states driven by /api/rag/status:
 //   - not installed: intro + one-click install (live install log while the
@@ -66,21 +67,21 @@ export function RagPage() {
     <div className="mx-auto max-w-4xl space-y-4 p-6">
       <div className="flex items-center gap-2">
         <Database size={20} className="text-indigo-500" />
-        <h1 className="text-lg font-semibold">Knowledge Base</h1>
+        <h1 className="text-lg font-semibold">{tl("Knowledge Base")}</h1>
         {st?.installed && (
           <span className={`rounded-lg px-2 py-0.5 text-xs ${
             st.running
               ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
               : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800"
           }`}>
-            {st.running ? `running on :${st.port}` : "installed · stopped"}
+            {st.running ? `running on :${st.port}` : tl("installed · stopped")}
           </span>
         )}
       </div>
 
       {err && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-500">{err}</p>}
 
-      {!st && <p className="text-sm text-zinc-400">loading…</p>}
+      {!st && <p className="text-sm text-zinc-400">{tl("loading…")}</p>}
 
       {/* Lifecycle status mirrors the Team page's agent-studio card: one row,
           status text on the left, action on the right — always visible. */}
@@ -92,13 +93,13 @@ export function RagPage() {
         }`}>
           <div className="flex flex-wrap items-center gap-2">
             <p className="min-w-0 flex-1 font-medium">
-              {!st.installed && "Knowledge Base 需要 fusion-rag — 本机未安装，一键安装（PyPI）后每个对话自动获得 kb_search / kb_ask 工具"}
-              {st.installed && st.running && `fusion-rag 运行中 :${st.port}`}
-              {st.installed && !st.running && "fusion-rag 已安装，服务未运行 — 启动后对话才能使用 kb_search / kb_ask"}
+              {!st.installed && tl("Knowledge Base 需要 fusion-rag — 本机未安装，一键安装（PyPI）后每个对话自动获得 kb_search / kb_ask 工具")}
+              {st.installed && st.running && tl("fusion-rag 运行中 :{0}", st.port)}
+              {st.installed && !st.running && tl("fusion-rag 已安装，服务未运行 — 启动后对话才能使用 kb_search / kb_ask")}
             </p>
             {!st.installed && !installing && st.phase !== "error" && (
               <Button onClick={() => action(() => api.ragInstall(), "install")} disabled={busy !== ""}>
-                <Download size={14} /> 一键安装（PyPI）
+                <Download size={14} /> {tl("一键安装（PyPI）")}
               </Button>
             )}
             {st.installed && st.running && (
@@ -109,32 +110,32 @@ export function RagPage() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-500"
                 >
-                  <ExternalLink size={14} /> 打开管理控制台
+                  <ExternalLink size={14} /> {tl("打开管理控制台")}
                 </a>
-                <label className="flex items-center gap-1.5 text-xs opacity-80" title="Expose kb_search / kb_ask MCP tools in chat">
+                <label className="flex items-center gap-1.5 text-xs opacity-80" title={tl("Expose kb_search / kb_ask MCP tools in chat")}>
                   <input
                     type="checkbox"
                     checked={st.enabled}
                     onChange={(e) => action(() => api.ragSetEnabled(e.target.checked), "enabled")}
                   />
-                  对话中启用
+                  {tl("对话中启用")}
                 </label>
                 <Button variant="outline" onClick={() => action(() => api.ragStop(), "stop")} disabled={busy !== ""}>
-                  <Power size={14} /> 停止
+                  <Power size={14} /> {tl("停止")}
                 </Button>
               </div>
             )}
             {st.installed && !st.running && !installing && (
               <Button onClick={() => action(() => api.ragStart(), "start")} disabled={busy !== ""} className="shrink-0">
-                <Power size={14} /> 启动 fusion-rag
+                <Power size={14} /> {tl("启动 fusion-rag")}
               </Button>
             )}
           </div>
           {st.phase === "error" && !installing && (
             <div className="mt-2 flex items-center gap-2">
-              <p className="font-mono text-[10px] opacity-80">install failed: {st.error}</p>
+              <p className="font-mono text-[10px] opacity-80">{tl("install failed:")} {st.error}</p>
               <Button variant="outline" onClick={() => action(() => api.ragInstall(), "retry")} disabled={busy !== ""}>
-                <Download size={14} /> 重试安装
+                <Download size={14} /> {tl("重试安装")}
               </Button>
             </div>
           )}
@@ -149,7 +150,7 @@ export function RagPage() {
       {st?.installed && st.running && (
         <iframe
           src="/shell/fusion-rag/"
-          title="fusion-rag console"
+          title={tl("fusion-rag console")}
           className="h-[70vh] w-full rounded-xl border border-zinc-200/80 dark:border-zinc-800"
         />
       )}

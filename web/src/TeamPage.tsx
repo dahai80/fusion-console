@@ -5,6 +5,7 @@ import { useStudio, StudioStatusCard } from "./StudioBootstrap";
 import { Button, Card, ConfirmDialog, Select, type ConfirmRequest } from "./components/ui";
 import ReasonCard from "./components/ReasonCard";
 import RunDrawer from "./components/RunDrawer";
+import { tl } from "./i18n";
 
 // Teams view (T4b, issue #6): pure observer over the agent-studio daemon.
 // Master-detail layout (prototype docs/prototype-team-ops.html): grouped tree
@@ -86,41 +87,41 @@ function WakeupCard({
       <p className="flex items-center gap-1.5 break-words text-sm font-medium">
         <AlarmClock size={14} className="shrink-0 text-amber-500" /> {title}
       </p>
-      <p className="mt-1 text-xs text-zinc-400">blocked — waiting on an external condition</p>
+      <p className="mt-1 text-xs text-zinc-400">{tl("blocked — waiting on an external condition")}</p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
         <Select className="w-auto px-2 py-1" value={kind} onChange={(e) => setKind(e.target.value as "at" | "every")}>
           <option value="every">every</option>
-          <option value="at">at (once)</option>
+          <option value="at">{tl("at (once)")}</option>
         </Select>
         <input
           className="w-16 rounded-lg border border-zinc-200/80 bg-transparent px-2 py-1 dark:border-zinc-700"
           value={minutes}
           onChange={(e) => setMinutes(e.target.value)}
-          title={kind === "every" ? "interval in minutes" : "minutes from now"}
+          title={kind === "every" ? tl("interval in minutes") : tl("minutes from now")}
         />
         <span className="text-zinc-400">min</span>
         <Select className="w-auto px-2 py-1" value={onTimeout} onChange={(e) => setOnTimeout(e.target.value)}>
-          <option value="">on timeout: keep</option>
-          <option value="end">on timeout: cancel</option>
+          <option value="">{tl("on timeout: keep")}</option>
+          <option value="end">{tl("on timeout: cancel")}</option>
         </Select>
         <input
           className="w-16 rounded-lg border border-zinc-200/80 bg-transparent px-2 py-1 dark:border-zinc-700"
           value={expiryMin}
           onChange={(e) => setExpiryMin(e.target.value)}
-          title="wakeup expiry in minutes"
+          title={tl("wakeup expiry in minutes")}
         />
         <span className="text-zinc-400">expiry</span>
       </div>
       {err && <p className="mt-1 text-xs text-red-500">{err}</p>}
       <div className="mt-2 flex flex-wrap gap-1">
         <Button variant="ghost" className="px-2 py-1 text-xs" onClick={arm} disabled={busy}>
-          <AlarmClock size={12} /> Arm wakeup
+          <AlarmClock size={12} /> {tl("Arm wakeup")}
         </Button>
         <Button variant="ghost" className="px-2 py-1 text-xs" onClick={wakeNow} disabled={busy}>
-          <Play size={12} /> Wake now
+          <Play size={12} /> {tl("Wake now")}
         </Button>
         <Button variant="ghost" className="px-2 py-1 text-xs" onClick={onCancel} disabled={busy}>
-          <Ban size={12} /> Cancel task
+          <Ban size={12} /> {tl("Cancel task")}
         </Button>
       </div>
     </Card>
@@ -327,17 +328,17 @@ export default function TeamPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold flex items-center gap-2"><Users size={18} /> Teams</h2>
+        <h2 className="text-lg font-semibold flex items-center gap-2"><Users size={18} /> {tl("Teams")}</h2>
         <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
           {snap?.connected ? (
             <span className="rounded-lg bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400">live</span>
           ) : (
             <span className="rounded-lg bg-amber-500/10 px-2 py-0.5 text-amber-600 dark:text-amber-400">
-              {snap?.error || "connecting…"}
+              {snap?.error || tl("connecting…")}
             </span>
           )}
           {snap?.fetched_at && <span>{new Date(snap.fetched_at).toLocaleTimeString()}</span>}
-          <Button variant="ghost" onClick={load}><RefreshCw size={14} /> Refresh</Button>
+          <Button variant="ghost" onClick={load}><RefreshCw size={14} /> {tl("Refresh")}</Button>
         </div>
       </div>
 
@@ -348,7 +349,7 @@ export default function TeamPage() {
         {/* Left: grouped tree of live teams. Selection deep-links via ?team=
             so the view stays linkable; groups collapse independently. */}
         <Card className="w-full p-3 md:w-72 md:shrink-0">
-          <h3 className="mb-1 text-sm font-medium">Teams</h3>
+          <h3 className="mb-1 text-sm font-medium">{tl("Teams")}</h3>
           <p className="mb-1 text-xs text-zinc-400">{liveTeams.length} live</p>
           {GROUPS.map((g) => {
             const members = treeTeams.filter((t) => groupOf(t.lifecycle) === g.id);
@@ -376,7 +377,7 @@ export default function TeamPage() {
                           }`}
                         >
                           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${g.dot}`} />
-                          <span className="flex-1 truncate">{t.name || "(default team)"}</span>
+                          <span className="flex-1 truncate">{t.name || tl("(default team)")}</span>
                         </button>
                         {focusTeam === t.name && (
                           <div className="mb-1 space-y-2 rounded-lg bg-zinc-50 p-2 dark:bg-zinc-900/60">
@@ -389,37 +390,37 @@ export default function TeamPage() {
                                   {lifecycle.toLowerCase()}
                                 </span>
                               ) : (
-                                <span className="text-xs text-zinc-400">not registered yet</span>
+                                <span className="text-xs text-zinc-400">{tl("not registered yet")}</span>
                               )}
                               <div className="ml-auto flex items-center gap-1">
                                 {lifecycle !== "PAUSED" ? (
-                                  <Button variant="ghost" className="px-1.5 py-0.5" title="Pause" onClick={() => teamOp("pause")} disabled={busy !== "" || !lifecycle}>
+                                  <Button variant="ghost" className="px-1.5 py-0.5" title={tl("Pause")} onClick={() => teamOp("pause")} disabled={busy !== "" || !lifecycle}>
                                     <Pause size={12} />
                                   </Button>
                                 ) : (
-                                  <Button variant="ghost" className="px-1.5 py-0.5" title="Resume" onClick={() => teamOp("resume")} disabled={busy !== ""}>
+                                  <Button variant="ghost" className="px-1.5 py-0.5" title={tl("Resume")} onClick={() => teamOp("resume")} disabled={busy !== ""}>
                                     <Play size={12} />
                                   </Button>
                                 )}
-                                <Button variant="ghost" className="px-1.5 py-0.5 text-red-500 dark:text-red-400" title="Disband" onClick={disband} disabled={busy !== "" || !lifecycle}>
+                                <Button variant="ghost" className="px-1.5 py-0.5 text-red-500 dark:text-red-400" title={tl("Disband")} onClick={disband} disabled={busy !== "" || !lifecycle}>
                                   <Ban size={12} />
                                 </Button>
                               </div>
                             </div>
                             <div className="border-t border-zinc-200/60 pt-2 dark:border-zinc-800">
-                              <p className="mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">Lead loop</p>
+                              <p className="mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">{tl("Lead loop")}</p>
                               {lead?.running ? (
                                 <div className="flex items-center gap-1.5">
                                   <span className="min-w-0 flex-1 truncate text-xs text-indigo-600 dark:text-indigo-400">
                                     round {lead.round ?? 0}{lead.n_stalls ? ` · ${lead.n_stalls} stall(s)` : ""}
                                   </span>
-                                  <Button variant="ghost" className="px-1.5 py-0.5" title="Stop" onClick={() => teamOp("lead_stop")} disabled={busy !== ""}>
+                                  <Button variant="ghost" className="px-1.5 py-0.5" title={tl("Stop")} onClick={() => teamOp("lead_stop")} disabled={busy !== ""}>
                                     <Square size={12} />
                                   </Button>
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-1">
-                                  <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="goal…"
+                                  <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder={tl("goal…")}
                                     className="min-w-0 flex-1 rounded-lg border border-zinc-200/80 bg-transparent px-2 py-1 text-xs dark:border-zinc-700" />
                                   <Button className="px-2 py-1 text-xs" onClick={() => teamOp("lead_start", { goal })} disabled={busy !== "" || !goal.trim()}>
                                     <Play size={11} />
@@ -444,7 +445,7 @@ export default function TeamPage() {
       {/* Health + limits */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Card className="p-4">
-          <h3 className="mb-2 text-sm font-medium">Health</h3>
+          <h3 className="mb-2 text-sm font-medium">{tl("Health")}</h3>
           {snap?.health ? (
             <dl className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
               {Object.entries(snap.health).filter(([, v]) => typeof v !== "object").slice(0, 8).map(([k, v]) => (
@@ -454,7 +455,7 @@ export default function TeamPage() {
           ) : <p className="text-sm text-zinc-400">—</p>}
         </Card>
         <Card className="p-4">
-          <h3 className="mb-2 text-sm font-medium">Limits</h3>
+          <h3 className="mb-2 text-sm font-medium">{tl("Limits")}</h3>
           {snap?.limits ? (
             <dl className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
               {Object.entries(snap.limits).filter(([, v]) => typeof v !== "object").map(([k, v]) => (
@@ -463,7 +464,7 @@ export default function TeamPage() {
             </dl>
           ) : <p className="text-sm text-zinc-400">—</p>}
           <Button variant="ghost" className="mt-2" onClick={() => op("set_limits")} disabled={busy !== ""}>
-            <RotateCcw size={12} /> Re-apply defaults
+            <RotateCcw size={12} /> {tl("Re-apply defaults")}
           </Button>
         </Card>
       </div>
@@ -474,11 +475,11 @@ export default function TeamPage() {
           "offline + queued" as a distinct red stuck state. */}
       <Card className="p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-          <h3 className="text-sm font-medium">Members</h3>
-          <span className="text-xs text-zinc-400">manage members from the chat sidebar team panel</span>
+          <h3 className="text-sm font-medium">{tl("Members")}</h3>
+          <span className="text-xs text-zinc-400">{tl("manage members from the chat sidebar team panel")}</span>
         </div>
         {(snap?.roster ?? []).length === 0 ? (
-          <p className="text-sm text-zinc-400">No roster reported by the daemon.</p>
+          <p className="text-sm text-zinc-400">{tl("No roster reported by the daemon.")}</p>
         ) : (
           <div className="space-y-1.5">
             {snap!.roster.map((m, i) => {
@@ -493,7 +494,7 @@ export default function TeamPage() {
                     <span className="rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs tabular-nums text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
                       title={spend && spend[name] !== undefined
                         ? `Spent ${Number(spend[name]).toLocaleString()} of ${Number(m.budget_tokens).toLocaleString()} tokens (ledger #859 via teams.spend)`
-                        : "Configured member token budget (kernel TeamMember.budget_tokens); per-member spend needs teams.spend (agent-studio #872)"}>
+                        : tl("Configured member token budget (kernel TeamMember.budget_tokens); per-member spend needs teams.spend (agent-studio #872)")}>
                       {spend && spend[name] !== undefined
                         ? `${Math.min(100, Math.round((spend[name] / Number(m.budget_tokens)) * 100))}% of ${Number(m.budget_tokens).toLocaleString()}`
                         : `budget ${Number(m.budget_tokens).toLocaleString()}`}
@@ -511,13 +512,13 @@ export default function TeamPage() {
                   )}
                   {(!m.budget_tokens || Number(m.budget_tokens) <= 0) && spend && spend[name] !== undefined && spend[name] > 0 && (
                     <span className="rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs tabular-nums text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
-                      title="Cumulative member token spend (no token budget cap configured)">
+                      title={tl("Cumulative member token spend (no token budget cap configured)")}>
                       {Number(spend[name]).toLocaleString()} tok
                     </span>
                   )}
                   {stuck ? (
                     <span className="rounded-lg bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
-                      stuck · {(m.presence || "offline").toLowerCase()} · {wl.queued + wl.running} open
+                      {tl("stuck ·")} {(m.presence || "offline").toLowerCase()} · {wl.queued + wl.running} open
                     </span>
                   ) : (
                     <>
@@ -528,7 +529,7 @@ export default function TeamPage() {
                         {(m.presence || m.status || "unknown").toLowerCase()}
                       </span>
                       <span className="text-xs text-zinc-400">
-                        {wl.running > 0 ? `working ${wl.running}${wl.capacity > 0 ? `/${wl.capacity}` : ""}` : wl.queued > 0 ? `${wl.queued} queued` : "idle"}
+                        {wl.running > 0 ? `working ${wl.running}${wl.capacity > 0 ? `/${wl.capacity}` : ""}` : wl.queued > 0 ? `${wl.queued} queued` : tl("idle")}
                       </span>
                     </>
                   )}
@@ -558,8 +559,8 @@ export default function TeamPage() {
           <Card className="p-4">
             <div className="mb-2 flex items-center gap-2">
               <Eye size={14} className="text-indigo-500" />
-              <h3 className="text-sm font-medium">Guard report</h3>
-              <span className="text-xs text-zinc-400">conversation #{repConv} · sidecar funnel + failure attribution</span>
+              <h3 className="text-sm font-medium">{tl("Guard report")}</h3>
+              <span className="text-xs text-zinc-400">{tl("conversation #")}{repConv} {tl("· sidecar funnel + failure attribution")}</span>
             </div>
             {stats.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -580,7 +581,7 @@ export default function TeamPage() {
                   ))}
                 </div>
                 {run.decisive_moment && Object.keys(run.decisive_moment).length > 0 && (
-                  <p className="mt-1 break-words text-zinc-500 dark:text-zinc-400">Decisive: {JSON.stringify(run.decisive_moment)}</p>
+                  <p className="mt-1 break-words text-zinc-500 dark:text-zinc-400">{tl("Decisive:")} {JSON.stringify(run.decisive_moment)}</p>
                 )}
               </div>
             ))}
@@ -594,13 +595,13 @@ export default function TeamPage() {
         <Card className="p-4">
           <div className="mb-2 flex items-center gap-2">
             <BookOpen size={14} className="text-indigo-500" />
-            <h3 className="text-sm font-medium">Playbook</h3>
+            <h3 className="text-sm font-medium">{tl("Playbook")}</h3>
             {pb && <span className="text-xs text-zinc-400">{pb.entries.length} entr{pb.entries.length === 1 ? "y" : "ies"}</span>}
           </div>
           {pbError && <p className="text-sm text-red-500">{pbError}</p>}
-          {!pbError && !pb && <p className="text-sm text-zinc-400">loading…</p>}
+          {!pbError && !pb && <p className="text-sm text-zinc-400">{tl("loading…")}</p>}
           {pb && pb.entries.length === 0 && (
-            <p className="text-sm text-zinc-400">no playbook entries yet — the lead loop writes lessons here</p>
+            <p className="text-sm text-zinc-400">{tl("no playbook entries yet — the lead loop writes lessons here")}</p>
           )}
           {pb && pb.entries.length > 0 && (
             <div className="space-y-2">
@@ -618,13 +619,13 @@ export default function TeamPage() {
                         {String(e.title || e.summary || e.lesson || id)}
                       </span>
                       <Button variant="ghost" onClick={() => (open ? setTrace(null) : loadTrace(id))} disabled={busy !== ""}>
-                        {open ? "Hide trace" : "Trace"}
+                        {open ? tl("Hide trace") : tl("Trace")}
                       </Button>
                     </div>
                     {open && (
                       <div className="mt-2 border-t border-zinc-200/60 pt-2 dark:border-zinc-800">
                         {traceErr && <p className="text-xs text-red-500">{traceErr}</p>}
-                        {trace && trace.episodes.length === 0 && <p className="text-xs text-zinc-400">no provenance episodes</p>}
+                        {trace && trace.episodes.length === 0 && <p className="text-xs text-zinc-400">{tl("no provenance episodes")}</p>}
                         {trace && trace.episodes.length > 0 && (
                           <pre className="max-h-48 overflow-auto rounded-lg bg-zinc-100 p-2 text-[11px] leading-4 dark:bg-zinc-800">
                             {JSON.stringify(trace.episodes, null, 2)}
@@ -648,7 +649,7 @@ export default function TeamPage() {
             </p>
           ))}
           {alerts.length > 5 && (
-            <p className="mt-1 text-xs text-zinc-400">+{alerts.length - 5} more alerts suppressed — export the failure log for the full list</p>
+            <p className="mt-1 text-xs text-zinc-400">+{alerts.length - 5} {tl("more alerts suppressed — export the failure log for the full list")}</p>
           )}
         </Card>
       )}
@@ -679,23 +680,23 @@ export default function TeamPage() {
                     <p className="mt-1 truncate text-xs text-zinc-400" title={t.agent_id || ""}>{t.agent_id || ""}</p>
                     {!runsUnavailable && (
                       <Button variant="ghost" className="mt-1 px-2 py-1 text-xs" onClick={() => setRunDrawer(String(t.task_id || t.id))}>
-                        <Eye size={12} /> View run
+                        <Eye size={12} /> {tl("View run")}
                       </Button>
                     )}
                     {brief[t.task_id || t.id] && (
                       <p className="mt-1 text-xs text-amber-500">
-                        brief: {brief[t.task_id || t.id].length} contract item(s) missing
+                        brief: {brief[t.task_id || t.id].length} {tl("contract item(s) missing")}
                       </p>
                     )}
                     {(col.id === "failed" || col.id === "running") && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {col.id === "failed" && (
                           <Button variant="ghost" onClick={() => op("rerun", t.task_id || t.id)} disabled={busy !== ""}>
-                            <RotateCcw size={12} /> Rerun
+                            <RotateCcw size={12} /> {tl("Rerun")}
                           </Button>
                         )}
                         <Button variant="ghost" onClick={() => op("cancel", t.task_id || t.id)} disabled={busy !== ""}>
-                          <Ban size={12} /> Cancel
+                          <Ban size={12} /> {tl("Cancel")}
                         </Button>
                       </div>
                     )}

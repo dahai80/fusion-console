@@ -6,6 +6,7 @@ import { BrainCard, DispatchCard, DispatchDetails } from "./DispatchCard";
 import { DispatchRail } from "./DispatchStatus";
 import { Button } from "./ui";
 
+import { tl } from "../i18n";
 // DispatchPanel is the right rail of the chat page: every background run
 // (run_agent background=true) grouped into running / queued / finished.
 // Cards open live run details, with a link back to the originating conversation.
@@ -49,7 +50,7 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
   const copyBtn = (key: string, onClick: () => void) => (
     <button onClick={(e) => { e.stopPropagation(); onClick(); }}
       className="shrink-0 rounded-md p-0.5 text-zinc-400 hover:bg-zinc-200/60 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300"
-      title="Copy card details">
+      title={tl("Copy card details")}>
       {copied === key ? <CheckCircle size={12} className="text-emerald-500" /> : <Copy size={12} />}
     </button>
   );
@@ -75,7 +76,7 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
         {r.work_item_id && (
           <button onClick={(e) => { e.stopPropagation(); setExpanded({ id: r.id, bill: true }); }}
             className="shrink-0 rounded-md p-0.5 text-zinc-400 hover:bg-zinc-200/60 hover:text-indigo-500 dark:hover:bg-zinc-700"
-            title="任务账单">
+            title={tl("任务账单")}>
             <Receipt size={12} />
           </button>
         )}
@@ -87,14 +88,14 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
               .catch(() => {});
           }}
             className="shrink-0 rounded-md p-0.5 text-zinc-400 hover:bg-zinc-200/60 hover:text-indigo-500 dark:hover:bg-zinc-700"
-            title="Re-dispatch the same task (one-click re-deliver)">
+            title={tl("Re-dispatch the same task (one-click re-deliver)")}>
             <RotateCcw size={12} />
           </button>
         )}
         {(r.status === "done" || r.status === "blocked" || r.status === "error") && (
           <button onClick={(e) => { e.stopPropagation(); dismissRun(r.id); }}
             className="shrink-0 rounded-md p-0.5 text-zinc-400 hover:bg-zinc-200/60 hover:text-red-500 dark:hover:bg-zinc-700"
-            title="Dismiss this card">
+            title={tl("Dismiss this card")}>
             <X size={12} />
           </button>
         )}
@@ -103,11 +104,11 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
   return (
     <>
       <DispatchRail desktop={desktop} open={open} onClose={onClose} headerActions={finished.length > 0 && (
-        <Button variant="ghost" className="px-2 py-1 text-xs" onClick={clearFinished} title="Remove all finished cards">Clear</Button>
+        <Button variant="ghost" className="px-2 py-1 text-xs" onClick={clearFinished} title={tl("Remove all finished cards")}>{tl("Clear")}</Button>
       )}>
         <BrainCard activity={activity} runningCount={running.length} />
         {(!loaded || stale) && <p className="px-1 py-2 text-xs text-zinc-500" role="status">
-          {stale ? "任务状态暂时无法刷新" : "正在读取任务状态…"}
+          {stale ? tl("任务状态暂时无法刷新") : tl("正在读取任务状态…")}
         </p>}
         <div className="flex-1 space-y-2 overflow-y-auto">
           {/* Agent status strip: every worker with a live agent process, even
@@ -120,7 +121,7 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
                     <Loader2 size={12} className="shrink-0 animate-spin text-indigo-500" />
                     <span className="truncate text-xs font-medium">{w.name}</span>
                     <span className="ml-auto shrink-0 text-[11px] text-indigo-600 dark:text-indigo-400">
-                      {typeof w.elapsed_s === "number" ? `${w.elapsed_s}s` : "working"}
+                      {typeof w.elapsed_s === "number" ? `${w.elapsed_s}s` : tl("working")}
                     </span>
                     {copyBtn(`worker:${w.name}`, () => copyRun(w, "worker"))}
                   </div>
@@ -135,12 +136,12 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
           {finished.map(row)}
           {loaded && runs.length === 0 && busyWorkers.length === 0 && (
             <p className="px-1 pt-4 text-center text-xs text-zinc-400">
-              No background runs yet. The brain dispatches with background=true for long tasks.
+              {tl("No background runs yet. The brain dispatches with background=true for long tasks.")}
             </p>
           )}
         </div>
         <p className="border-t border-zinc-200/80 px-1 pt-2 text-[11px] leading-4 text-zinc-400 dark:border-zinc-800">
-          Finished runs post their outcome into the conversation automatically.
+          {tl("Finished runs post their outcome into the conversation automatically.")}
         </p>
       </DispatchRail>
       {expandedRun && (

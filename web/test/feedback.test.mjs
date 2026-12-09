@@ -27,7 +27,8 @@ after(async () => {
 });
 
 async function openConsole(t, { chatEvent, respondToDraft }) {
-  const page = await browser.newPage();
+  // The assertions use the Chinese UI copy, so pin the browser language.
+  const page = await browser.newPage({ locale: "zh-CN" });
   t.after(() => page.close());
   page.setDefaultTimeout(8000);
   const drafts = [];
@@ -61,8 +62,8 @@ async function openConsole(t, { chatEvent, respondToDraft }) {
   });
   await page.goto(vite.resolvedUrls.local[0]);
   await page.getByTitle(/^Chat brain:/).waitFor();
-  await page.getByPlaceholder(/^Message…/).fill("Run the task");
-  await page.getByTitle("Send as chat").click();
+  await page.getByPlaceholder(/^输入消息…/).fill("Run the task");
+  await page.getByTitle("作为对话发送").click();
   return { page, drafts, submissions };
 }
 
@@ -107,7 +108,7 @@ test("clicking the error toast starts one editable draft and reopening Feedback 
   await waitForDraft(page);
   await title.fill("Edited worker issue");
   assert.equal(await title.inputValue(), "Edited worker issue");
-  await page.getByRole("button", { name: "close feedback" }).click();
+  await page.getByRole("button", { name: "关闭反馈" }).click();
   await title.waitFor({ state: "detached" });
   await openFeedbackFromMenu(page);
   assert.equal(await title.inputValue(), "");

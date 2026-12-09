@@ -3,6 +3,7 @@ import { FolderCheck, PenLine, ShieldAlert, Sparkles, Store, Upload } from "luci
 import { api, type CavemanStatus, type SkillDoc, type SkillEntry } from "./api";
 import { Badge, Button, Card, Input, Select, Textarea } from "./components/ui";
 import { SkillsMarket } from "./SkillsMarket";
+import { tl } from "./i18n";
 
 // Curated industry skills worth one-click importing. Sources are pinned to
 // repos we have vetted; everything else can be typed into the import box.
@@ -154,9 +155,8 @@ const [caveman, setCaveman] = useState<CavemanStatus | null>(null);
     return (
         <div className="space-y-4">
             <p className="text-sm text-zinc-500">
-                Skills are <code>SKILL.md</code> directories agents load natively — global ones from
-                <code> ~/.claude/skills/</code>, project ones from <code>&lt;repo&gt;/.claude/skills/</code>.
-                Scope only applies to the Claude agent.
+                {tl("Skills are")} <code>{tl("SKILL.md")}</code> {tl("directories agents load natively — global ones from")}
+                <code> ~/.claude/skills/</code>{tl(", project ones from")} <code>{tl("<repo>/.claude/skills/")}</code>{tl(". Scope only applies to the Claude agent.")}
             </p>
 
             {caveman && (
@@ -164,15 +164,15 @@ const [caveman, setCaveman] = useState<CavemanStatus | null>(null);
                     <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                             <p className="font-medium flex items-center gap-2">
-                                Built-in injection: caveman
+                                {tl("Built-in injection: caveman")}
                                 {caveman.enabled
-                                    ? <Badge>on · {caveman.level}</Badge>
+                                    ? <Badge>{tl("on ·")} {caveman.level}</Badge>
                                     : <Badge>off</Badge>}
                             </p>
                             <p className="mt-0.5 truncate text-xs text-zinc-500">
                                 {caveman.enabled
                                     ? `activation ruleset injected into ${caveman.targets.join(" and ")} (${caveman.ruleset_bytes} bytes)`
-                                    : "no injection — set orchestrator.caveman_default to true to enable"}
+                                    : tl("no injection — set orchestrator.caveman_default to true to enable")}
                             </p>
                             <p className="mt-0.5 truncate text-xs text-zinc-500" title={caveman.source}>
                                 source: {caveman.source}
@@ -201,11 +201,11 @@ const [caveman, setCaveman] = useState<CavemanStatus | null>(null);
             {tab === "installed" && (
                 <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-medium text-zinc-500">Installed skills ({skills.length})</p>
+                        <p className="text-xs font-medium text-zinc-500">{tl("Installed skills (")}{skills.length})</p>
                         <Input
                             value={skillQuery}
                             onChange={(e) => setSkillQuery(e.target.value)}
-                            placeholder="Filter by name or description"
+                            placeholder={tl("Filter by name or description")}
                             className="h-8 w-56 text-xs"
                         />
                     </div>
@@ -231,74 +231,74 @@ const [caveman, setCaveman] = useState<CavemanStatus | null>(null);
                                 </div>
                             </Card>
                         ))}
-                        {skills.length === 0 && <p className="text-sm text-zinc-400">No skills installed yet.</p>}
+                        {skills.length === 0 && <p className="text-sm text-zinc-400">{tl("No skills installed yet.")}</p>}
                     </div>
                 </div>
             )}
 
             {tab === "new" && (
                 <Card className="space-y-3 p-4">
-                    <h3 className="font-medium">{name ? `Edit skill: ${name}` : "New skill"}</h3>
+                    <h3 className="font-medium">{name ? `Edit skill: ${name}` : tl("New skill")}</h3>
                     {review && (review.source || review.warnings.length > 0 || review.missing.length > 0) && (
                         <div className="space-y-1 rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
                             {review.source && <p className="break-all">source: <code>{review.source}</code></p>}
                             {review.warnings.length > 0 && (
                                 <>
-                                    <p className="flex items-center gap-1 font-medium"><ShieldAlert size={14} /> Review before saving — skills run with the agent's permissions:</p>
+                                    <p className="flex items-center gap-1 font-medium"><ShieldAlert size={14} /> {tl("Review before saving — skills run with the agent's permissions:")}</p>
                                     <ul className="list-disc pl-5">{review.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
                                 </>
                             )}
                             {review.missing.length > 0 && (
-                                <p>Only SKILL.md was imported. It references files that were not fetched: {review.missing.map((f) => <code key={f} className="mr-1">{f}</code>)}</p>
+                                <p>{tl("Only SKILL.md was imported. It references files that were not fetched:")} {review.missing.map((f) => <code key={f} className="mr-1">{f}</code>)}</p>
                             )}
-                            {review.warnings.length === 0 && review.missing.length === 0 && <p>Automatic checks found nothing — still read it before saving.</p>}
+                            {review.warnings.length === 0 && review.missing.length === 0 && <p>{tl("Automatic checks found nothing — still read it before saving.")}</p>}
                         </div>
                     )}
                     <div className="grid grid-cols-2 gap-3">
-                        <Input placeholder="name (lowercase-dash)" value={name} onChange={(e) => setName(e.target.value)} />
-                        <Input placeholder="description — when should the agent use it" value={description} onChange={(e) => setDescription(e.target.value)} />
+                        <Input placeholder={tl("name (lowercase-dash)")} value={name} onChange={(e) => setName(e.target.value)} />
+                        <Input placeholder={tl("description — when should the agent use it")} value={description} onChange={(e) => setDescription(e.target.value)} />
                         <Select value={scope} onChange={(e) => setScope(e.target.value as "global" | "project")}>
-                            <option value="global">global (~/.claude/skills)</option>
-                            <option value="project">project (&lt;repo&gt;/.claude/skills)</option>
+                            <option value="global">{tl("global (~/.claude/skills)")}</option>
+                            <option value="project">{tl("project (<repo>/.claude/skills)")}</option>
                         </Select>
                         {scope === "project" && (
                             <Input placeholder="/absolute/path/to/repo" value={repo} onChange={(e) => setRepo(e.target.value)} />
                         )}
                     </div>
-                    <Textarea className="min-h-48 font-mono text-xs" placeholder="Skill body — markdown instructions, steps, guardrails" value={body} onChange={(e) => setBody(e.target.value)} />
+                    <Textarea className="min-h-48 font-mono text-xs" placeholder={tl("Skill body — markdown instructions, steps, guardrails")} value={body} onChange={(e) => setBody(e.target.value)} />
                     <details open={extra.trim() !== ""} className="text-xs">
-                        <summary className="cursor-pointer text-zinc-500">Other frontmatter fields (allowed-tools, license, metadata …) — saved as-is</summary>
-                        <Textarea className="mt-2 min-h-16 font-mono text-xs" placeholder={"allowed-tools: Bash, Read\nlicense: MIT"} value={extra} onChange={(e) => setExtra(e.target.value)} />
+                        <summary className="cursor-pointer text-zinc-500">{tl("Other frontmatter fields (allowed-tools, license, metadata …) — saved as-is")}</summary>
+                        <Textarea className="mt-2 min-h-16 font-mono text-xs" placeholder={tl("allowed-tools: Bash, Read\nlicense: MIT")} value={extra} onChange={(e) => setExtra(e.target.value)} />
                     </details>
                     <div className="flex gap-2">
-                        <Button onClick={save} disabled={busy || !name || !body}>Save skill</Button>
-                        <Button variant="ghost" onClick={() => { setEditing(false); setReview(null); setTab("installed"); }}>Cancel</Button>
+                        <Button onClick={save} disabled={busy || !name || !body}>{tl("Save skill")}</Button>
+                        <Button variant="ghost" onClick={() => { setEditing(false); setReview(null); setTab("installed"); }}>{tl("Cancel")}</Button>
                     </div>
                 </Card>
             )}
 
             {tab === "draft" && (
                 <Card className="space-y-3 p-4">
-                    <h3 className="font-medium flex items-center gap-2"><Sparkles size={16} /> AI draft</h3>
-                    <p className="text-xs text-zinc-500">Describe the skill (or paste reference material — session logs, manuals, wiki) and the brain drafts a SKILL.md. Review before saving.</p>
-                    <Input placeholder="what should this skill do?" value={draftHint} onChange={(e) => setDraftHint(e.target.value)} />
-                    <Textarea className="min-h-20 text-xs" placeholder="optional: paste reference text to distill" value={draftText} onChange={(e) => setDraftText(e.target.value)} />
-                    <Button onClick={draft} disabled={busy || (!draftHint && !draftText)}>Draft with AI</Button>
+                    <h3 className="font-medium flex items-center gap-2"><Sparkles size={16} /> {tl("AI draft")}</h3>
+                    <p className="text-xs text-zinc-500">{tl("Describe the skill (or paste reference material — session logs, manuals, wiki) and the brain drafts a SKILL.md. Review before saving.")}</p>
+                    <Input placeholder={tl("what should this skill do?")} value={draftHint} onChange={(e) => setDraftHint(e.target.value)} />
+                    <Textarea className="min-h-20 text-xs" placeholder={tl("optional: paste reference text to distill")} value={draftText} onChange={(e) => setDraftText(e.target.value)} />
+                    <Button onClick={draft} disabled={busy || (!draftHint && !draftText)}>{tl("Draft with AI")}</Button>
                 </Card>
             )}
 
             {tab === "import" && (
                 <Card className="space-y-3 p-4">
-                    <h3 className="font-medium flex items-center gap-2"><Upload size={16} /> Import skill</h3>
+                    <h3 className="font-medium flex items-center gap-2"><Upload size={16} /> {tl("Import skill")}</h3>
                     <Select value={importKind} onChange={(e) => setImportKind(e.target.value as "github" | "local")} className="w-44">
-                        <option value="github">GitHub repo</option>
-                        <option value="local">Local directory</option>
+                        <option value="github">{tl("GitHub repo")}</option>
+                        <option value="local">{tl("Local directory")}</option>
                     </Select>
                     {importKind === "github" ? (
                         <>
                             <div className="flex gap-2">
-                                <Input className="flex-1" placeholder="owner/repo or owner/repo/path (SKILL.md is fetched)" value={importSource} onChange={(e) => setImportSource(e.target.value)} />
-                                <Button onClick={() => importSkill(importSource)} disabled={busy || !importSource.trim()}>Fetch</Button>
+                                <Input className="flex-1" placeholder={tl("owner/repo or owner/repo/path (SKILL.md is fetched)")} value={importSource} onChange={(e) => setImportSource(e.target.value)} />
+                                <Button onClick={() => importSkill(importSource)} disabled={busy || !importSource.trim()}>{tl("Fetch")}</Button>
                             </div>
                             <div className="flex flex-wrap gap-1">
                                 {CURATED.map((c) => (
@@ -311,10 +311,10 @@ const [caveman, setCaveman] = useState<CavemanStatus | null>(null);
                         </>
                     ) : (
                         <>
-                            <p className="text-xs text-zinc-500">Reads <code>SKILL.md</code> from an absolute directory on this host — review, then save to install.</p>
+                            <p className="text-xs text-zinc-500">{tl("Reads")} <code>{tl("SKILL.md")}</code> {tl("from an absolute directory on this host — review, then save to install.")}</p>
                             <div className="flex gap-2">
                                 <Input className="flex-1" placeholder="/absolute/path/to/skill-directory" value={localPath} onChange={(e) => setLocalPath(e.target.value)} />
-                                <Button onClick={() => importLocal(localPath)} disabled={busy || !localPath.trim()}>Read &amp; review</Button>
+                                <Button onClick={() => importLocal(localPath)} disabled={busy || !localPath.trim()}>{tl("Read & review")}</Button>
                             </div>
                         </>
                     )}

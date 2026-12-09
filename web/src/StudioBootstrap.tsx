@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api, type StudioStatus } from "./api";
 
+import { tl } from "./i18n";
 // Shared agent-studio bootstrap for every surface that needs the daemon
 // (chat sidebar Team tab, TeamPage). The hook polls slow, faster while an
 // install job is running; retry forces an immediate refetch. The card renders
@@ -31,8 +32,8 @@ export function StudioStatusCard({ showRunningChip = false }: { showRunningChip?
   if (studio === null) {
     return (
       <div className="rounded-xl border border-zinc-300/80 bg-zinc-100/60 p-3 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300">
-        <p>无法获取 agent-studio 状态</p>
-        <button onClick={retry} className={`mt-2 ${btnCls}`}>重试</button>
+        <p>{tl("无法获取 agent-studio 状态")}</p>
+        <button onClick={retry} className={`mt-2 ${btnCls}`}>{tl("重试")}</button>
       </div>
     );
   }
@@ -40,7 +41,7 @@ export function StudioStatusCard({ showRunningChip = false }: { showRunningChip?
     if (!showRunningChip) return null;
     return (
       <p className="flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" /> agent-studio 运行中
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" /> {tl("agent-studio 运行中")}
       </p>
     );
   }
@@ -50,22 +51,22 @@ export function StudioStatusCard({ showRunningChip = false }: { showRunningChip?
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           {studio.installed ? (
-            <p className="font-medium">fusion-agent-studio 已安装，daemon 未运行 — 启动后才能使用 Team</p>
+            <p className="font-medium">{tl("fusion-agent-studio 已安装，daemon 未运行 — 启动后才能使用 Team")}</p>
           ) : (
-            <p className="font-medium">Team 需要 fusion-agent-studio — 当前这台机器上没有安装，选一种方式安装（完成后自动启动 daemon）</p>
+            <p className="font-medium">{tl("Team 需要 fusion-agent-studio — 当前这台机器上没有安装，选一种方式安装（完成后自动启动 daemon）")}</p>
           )}
         </div>
         {installing ? (
-          <p className="flex shrink-0 items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {studio.phase === "starting" ? "启动 daemon…" : "安装中…"}</p>
+          <p className="flex shrink-0 items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {studio.phase === "starting" ? tl("启动 daemon…") : tl("安装中…")}</p>
         ) : (
           <div className="flex min-w-0 max-w-full flex-wrap gap-1.5">
             {studio.installed ? (
-              <button onClick={() => void install("auto")} className={btnCls}>启动 agent-studio</button>
+              <button onClick={() => void install("auto")} className={btnCls}>{tl("启动 agent-studio")}</button>
             ) : (
               <>
-                <button onClick={() => void install("workspace")} className={btnCls}>一键安装（工作区 pip）</button>
-                <button onClick={() => void install("pypi")} className={btnCls}>pip（PyPI）</button>
-                <button onClick={() => void install("brew")} className={btnCls}>Homebrew</button>
+                <button onClick={() => void install("workspace")} className={btnCls}>{tl("一键安装（工作区 pip）")}</button>
+                <button onClick={() => void install("pypi")} className={btnCls}>{tl("pip（PyPI）")}</button>
+                <button onClick={() => void install("brew")} className={btnCls}>{tl("Homebrew")}</button>
               </>
             )}
           </div>

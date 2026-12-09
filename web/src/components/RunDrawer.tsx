@@ -4,6 +4,7 @@ import { api, ApiError } from "../api";
 import { tokensOf, verdictOf, REWORK_ALARM, type RunVerdict } from "./runEfficiency";
 import { Button, Card } from "./ui";
 
+import { tl } from "../i18n";
 // RunDrawer replays one task's runs over the daemon's read-only run RPCs
 // (issue #45 F2): attempt list, timestamped event timeline, usage footer,
 // copy-jsonl. Degraded path: an RPC that fails with spec_unavailable /
@@ -133,7 +134,7 @@ export default function RunDrawer({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-zinc-200/60 p-4 dark:border-zinc-800">
-          <h3 className="flex-1 truncate text-sm font-medium">Run: {taskId}</h3>
+          <h3 className="flex-1 truncate text-sm font-medium">{tl("Run:")} {taskId}</h3>
           <Button variant="ghost" onClick={onClose} aria-label="close">
             <X size={14} />
           </Button>
@@ -145,7 +146,7 @@ export default function RunDrawer({
               {verdict?.kind === "clean" && (
                 <p className="flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-400">
                   <CircleCheck size={14} className="shrink-0" />
-                  一次到位 · 零返工
+                  {tl("一次到位 · 零返工")}
                 </p>
               )}
               {verdict?.kind === "rework" && (
@@ -153,8 +154,8 @@ export default function RunDrawer({
                   (verdict.ratio > REWORK_ALARM ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400")}>
                   <TriangleAlert size={14} className="mt-0.5 shrink-0" />
                   <span>
-                    返工 {Math.round(verdict.ratio * 100)}%：{verdict.failed} 次失败浪费
-                    {verdict.unknownWaste ? " ≥" : " "}{fmtTokens(verdict.wasted)} tokens，交付件 {fmtTokens(deliverable ? tokensOf(deliverable.usage) : 0)}
+                    {tl("返工")} {Math.round(verdict.ratio * 100)}%：{verdict.failed} {tl("次失败浪费")}
+                    {verdict.unknownWaste ? " ≥" : " "}{fmtTokens(verdict.wasted)} {tl("tokens，交付件")} {fmtTokens(deliverable ? tokensOf(deliverable.usage) : 0)}
                   </span>
                 </p>
               )}
@@ -162,10 +163,10 @@ export default function RunDrawer({
                 <p className="flex items-start gap-1.5 text-sm text-amber-600 dark:text-amber-400">
                   <TriangleAlert size={14} className="mt-0.5 shrink-0" />
                   <span>
-                    第 {verdict.attempts.join("、")} 次尝试失败，
+                    {tl("第")} {verdict.attempts.join("、")} {tl("次尝试失败，")}
                     {verdict.unknownWaste
-                      ? verdict.wasted > 0 ? `浪费 ≥ ${fmtTokens(verdict.wasted)} tokens（未知用量未计入）` : "浪费无法计入（用量未知）"
-                      : `浪费 ${fmtTokens(verdict.wasted)} tokens`}
+                      ? verdict.wasted > 0 ? tl("浪费 ≥ {0} tokens（未知用量未计入）", fmtTokens(verdict.wasted)) : tl("浪费无法计入（用量未知）")
+                      : tl("浪费 {0} tokens", fmtTokens(verdict.wasted))}
                   </span>
                 </p>
               )}
@@ -178,21 +179,21 @@ export default function RunDrawer({
                     onClick={() => setAttempt(r.attempt)}
                     className={"flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left text-sm " +
                       (attempt === r.attempt ? "bg-indigo-500/10" : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60")}>
-                    <span className="w-16 shrink-0 text-zinc-500 dark:text-zinc-400">尝试 {r.attempt}</span>
+                    <span className="w-16 shrink-0 text-zinc-500 dark:text-zinc-400">{tl("尝试")} {r.attempt}</span>
                     {r.member && <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{r.member}</span>}
                     <span className={"shrink-0 text-xs " +
                       (isDeliverable ? "text-emerald-700 dark:text-emerald-400" : failed ? "text-red-600 dark:text-red-400" : "text-zinc-500 dark:text-zinc-400")}>
-                      {isDeliverable ? "交付件 · " : ""}{r.status || "?"}
+                      {isDeliverable ? tl("交付件 · ") : ""}{r.status || "?"}
                     </span>
                     <span className={"ml-auto shrink-0 font-mono text-xs tabular-nums " + (failed && !isDeliverable ? "text-zinc-400 dark:text-zinc-500" : "")}>
-                      {tok === null ? "未知" : fmtTokens(tok)}
+                      {tok === null ? tl("未知") : fmtTokens(tok)}
                     </span>
                   </button>
                 );
               })}
             </div>
           )}
-          {events && events.length === 0 && <p className="text-sm text-zinc-400">empty run log</p>}
+          {events && events.length === 0 && <p className="text-sm text-zinc-400">{tl("empty run log")}</p>}
           <div className="space-y-1.5">
             {(events ?? []).map((ev) => {
               const Icon = TYPE_ICON[ev.type] ?? Play;
@@ -213,9 +214,9 @@ export default function RunDrawer({
           </div>
         </div>
         <div className="flex items-center gap-2 border-t border-zinc-200/60 p-3 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-          <span className="flex-1 truncate tabular-nums">{usageLine(usage) || (events ? "no usage recorded" : "")}</span>
+          <span className="flex-1 truncate tabular-nums">{usageLine(usage) || (events ? tl("no usage recorded") : "")}</span>
           <Button variant="ghost" onClick={copyJsonl} disabled={!events?.length}>
-            <Copy size={12} /> {copied ? "copied" : "copy jsonl"}
+            <Copy size={12} /> {copied ? tl("copied") : tl("copy jsonl")}
           </Button>
         </div>
       </Card>

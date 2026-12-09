@@ -4,6 +4,7 @@ import { api, type PipelineAccess, type PipelineSetup } from "../api";
 import { AccessGate, SetupWizard } from "./Onboarding";
 import Workbench from "./Workbench";
 
+import { tl } from "../i18n";
 // The page decides what to show; the user never switches modes:
 // no invite -> invite gate; never set up -> 3-step wizard (step 1 runs by
 // itself); set up -> workbench (a status dot handles health afterwards).
@@ -23,7 +24,7 @@ export default function PipelinePage() {
         };
         (inv ? api.pipelineAccessRedeem(inv).finally(strip) : api.pipelineAccess())
             .then(setAccess)
-            .catch(() => api.pipelineAccess().then(setAccess).catch(() => setAccess({ allowed: false, reason: "读取 Pipeline 状态失败，请刷新重试" })));
+            .catch(() => api.pipelineAccess().then(setAccess).catch(() => setAccess({ allowed: false, reason: tl("读取 Pipeline 状态失败，请刷新重试") })));
     }, []);
 
     // Setup snapshot: fast poll while the setup job runs, slow otherwise.
@@ -63,5 +64,5 @@ export default function PipelinePage() {
 }
 
 function Center() {
-    return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 Pipeline…</div>;
+    return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{tl("加载 Pipeline…")}</div>;
 }
