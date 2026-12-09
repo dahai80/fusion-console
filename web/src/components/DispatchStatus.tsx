@@ -101,7 +101,9 @@ export function DispatchFloat({ runs, stale, open, onToggle }: {
 
   const wrap = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(readFloatPos);
-  const [box, setBox] = useState<{ w: number; h: number; s: number } | null>(null);
+  // w spans the whole page (the orb docks to the page edge); h and top are
+  // the chat column's, so it never covers the app navigation or composer.
+  const [box, setBox] = useState<{ w: number; h: number; s: number; top: number } | null>(null);
   const [ready, setReady] = useState(false);
   const [live, setLive] = useState<{ x: number; y: number } | null>(null);
   const [peek, setPeek] = useState(false);
@@ -116,11 +118,15 @@ export function DispatchFloat({ runs, stale, open, onToggle }: {
     const el = wrap.current;
     const parent = el?.parentElement;
     if (!el || !parent) return;
-    const measure = () => setBox({ w: parent.clientWidth, h: parent.clientHeight, s: el.offsetWidth || 46 });
+    const measure = () => setBox({
+      w: document.documentElement.clientWidth, h: parent.clientHeight,
+      s: el.offsetWidth || 40, top: parent.getBoundingClientRect().top,
+    });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(parent);
-    return () => ro.disconnect();
+    window.addEventListener("resize", measure);
+    return () => { ro.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
 
   // Enable snap transform transitions only after the first measured paint so
@@ -286,7 +292,7 @@ export function DispatchFloat({ runs, stale, open, onToggle }: {
       data-open={open ? "" : undefined}
       data-event={eventAnim?.kind}
       data-peek={showPeek ? "" : undefined}
-      style={{ transform: `translate3d(${at.x}px,${at.y}px,0)`, visibility: box ? undefined : "hidden" }}
+      style={{ transform: `translate3d(${at.x}px,${at.y + (box?.top ?? 0)}px,0)`, visibility: box ? undefined : "hidden" }}
       onMouseEnter={() => {
         if (!open && !live && hoverFineQuery.matches) schedulePeek(true, 150);
       }}

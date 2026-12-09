@@ -766,7 +766,7 @@ func (s *Server) runPlannerLoop(ctx context.Context, tp chat.ToolProvider, prov 
 			// approval flow no matter which tool it is. Confirm mode still
 			// applies to run_agent when the kernel did not ask. Timeout = deny.
 			if needsApproval {
-				ok, waitReason := s.awaitApproval(ctx, prov, call, send)
+				ok, waitReason := s.awaitApproval(ctx, prov, call, admit.ApprovalID, send)
 				if !ok {
 					log.Printf("orchestrator: dispatch not approved: %s", waitReason)
 					send(map[string]any{"type": "tool", "tool": call.Name, "status": "denied", "detail": waitReason})
@@ -799,9 +799,32 @@ func (s *Server) runPlannerLoop(ctx context.Context, tp chat.ToolProvider, prov 
 // human decision before failing closed.
 const approvalTimeout = 10 * time.Minute
 
-// awaitApproval surfaces a run_agent dispatch in the browser and blocks until
-// the user approves or denies it (or the timeout / request context ends).
-func (s *Server) awaitApproval(ctx context.Context, prov *providerOpts, call chat.ToolCall, send func(map[string]any)) (bool, string) {
+// awaitApproval surfaces one tool call in the browser and blocks until the
+// user approves or denies it (or the timeout / request context ends). When
+// the harness kernel asked (kernelID != ""), the decision is handed back to it
+// so the kernel records the grant and re-runs its admission chain: approval
+// only lets the call through if that re-check allows it.
+func (s *Server) awaitApproval(ctx context.Context, prov *providerOpts, call chat.ToolCall, kernelID string, send func(map[string]any)) (bool, string) {
+	ok, reason := s.waitApproval(ctx, prov, call, send)
+	if kernelID == "" {
+		return ok, reason
+	}
+	verdict, err := s.harness.Resolve(prov.convID, kernelID, ok)
+	if !ok {
+		return false, reason
+	}
+	if err != nil {
+		log.Printf("orchestrator: harness resolve %s failed, failing closed: %v", kernelID, err)
+		return false, "approval could not be recorded (fail-closed)"
+	}
+	if !verdict.Allowed {
+		return false, "still blocked after approval: " + verdict.Reason
+	}
+	return true, ""
+}
+
+// waitApproval is the browser half of awaitApproval.
+func (s *Server) waitApproval(ctx context.Context, prov *providerOpts, call chat.ToolCall, send func(map[string]any)) (bool, string) {
 	id := fmt.Sprintf("appr-%d-%d", prov.convID, time.Now().UnixNano())
 	ch := make(chan bool, 1)
 	s.approvals.Store(id, ch)
@@ -828,7 +851,10 @@ func (s *Server) awaitApproval(ctx context.Context, prov *providerOpts, call cha
 // the tool is a declared planner tool; plain allow must still be a declared
 // tool. Returns allowed, needsApproval, deny reason, and blocked_by.
 func admitDecision(admit harness.Admit, toolName string, tools []chat.ToolDecl, confirmMode bool) (bool, bool, string, string) {
-	if !admit.Allowed {
+	// The kernel's permission stage answers "ask" as allowed=false plus
+	// needs_approval (reason "default mode requires approval"): that is a
+	// human gate, not a deny. Only a plain deny stops here.
+	if !admit.Allowed && !admit.NeedsApproval {
 		return false, false, admit.Reason, admit.BlockedBy
 	}
 	declared := false
@@ -868,6 +894,21 @@ func toolDetail(call chat.ToolCall) string {
 		return detail + ": " + args.Task
 	case "read_artifact":
 		return args.Path
+	case "weekly_report":
+		var w struct {
+			Start   string   `json:"start"`
+			End     string   `json:"end"`
+			Workers []string `json:"workers"`
+		}
+		_ = json.Unmarshal([]byte(call.Arguments), &w)
+		detail := call.Name
+		if w.Start != "" || w.End != "" {
+			detail += " " + w.Start + ".." + w.End
+		}
+		if len(w.Workers) > 0 {
+			detail += " (" + strings.Join(w.Workers, ", ") + ")"
+		}
+		return detail
 	}
 	return call.Name
 }

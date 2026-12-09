@@ -34,7 +34,9 @@
 }
 
 .dispatch-float {
-  position: absolute;
+  /* Fixed to the viewport: the orb docks against the page edge, not the
+     chat column, so an open task rail never pushes it inward. */
+  position: fixed;
   left: 0;
   top: 0;
   z-index: 20;
@@ -61,32 +63,37 @@
   --orb-edge: #059669;
   --orb-glow: #10b981;
   --orb-core-stop: 0%;
-  --float-ink: #ffffff;
+  --float-ink: #047857;
   --orbit-color: #f5b301;
   position: relative;
   display: grid;
   place-items: center;
-  width: 2.875rem;
-  height: 2.875rem;
+  width: 2.5rem;
+  height: 2.5rem;
   border: 0;
   border-radius: 50%;
   cursor: grab;
   color: var(--float-ink);
+  /* Frosted glass disc: the state reads from the glyph colour, a soft
+     tinted core (red heart for mixed) and the thin orbital ring. */
+  --orb-surface: rgb(255 255 255 / .94);
   background:
-    radial-gradient(circle at 30% 22%, rgb(255 255 255 / .34) 0%, rgb(255 255 255 / .08) 38%, transparent 62%),
-    radial-gradient(circle at 50% 50%, var(--orb-core) 0%, var(--orb-core) var(--orb-core-stop), var(--orb-mid) 60%, var(--orb-edge) 100%);
+    radial-gradient(circle at 50% 50%,
+      color-mix(in srgb, var(--orb-core) 30%, transparent) 0%,
+      color-mix(in srgb, var(--orb-core) 30%, transparent) var(--orb-core-stop),
+      color-mix(in srgb, var(--orb-mid) 13%, transparent) 64%,
+      transparent 100%),
+    var(--orb-surface);
+  backdrop-filter: blur(14px) saturate(170%);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
   box-shadow:
-    inset 0 1px 1px rgb(255 255 255 / .36),
-    inset 0 -1px 2px rgb(0 0 0 / .16),
-    0 8px 20px -7px color-mix(in srgb, var(--orb-glow) 72%, black),
-    0 0 0 2.5px color-mix(in srgb, var(--orb-glow) 18%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--orb-mid) 30%, rgb(24 24 27 / .06)),
+    0 1px 2px rgb(15 23 42 / .06),
+    0 10px 24px -12px color-mix(in srgb, var(--orb-glow) 60%, rgb(15 23 42 / .55));
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
-}
-.dispatch-float[data-tone=ok] .dispatch-float-btn {
-  opacity: .95;
 }
 .dispatch-float[data-tone=busy] .dispatch-float-btn {
   --orb-core: #fcd34d;
@@ -94,7 +101,7 @@
   --orb-edge: #d97706;
   --orb-glow: #f5b301;
   --orb-core-stop: 0%;
-  --float-ink: #3a2400;
+  --float-ink: #b45309;
   --orbit-color: #f5b301;
 }
 .dispatch-float[data-tone=mixed] .dispatch-float-btn {
@@ -103,7 +110,7 @@
   --orb-edge: #f5b301;
   --orb-glow: #d95d06;
   --orb-core-stop: 34%;
-  --float-ink: #ffffff;
+  --float-ink: #C7000B;
   --orbit-color: #f5b301;
 }
 .dispatch-float[data-tone=alert] .dispatch-float-btn {
@@ -112,7 +119,7 @@
   --orb-edge: #991b1b;
   --orb-glow: #C7000B;
   --orb-core-stop: 42%;
-  --float-ink: #ffffff;
+  --float-ink: #b91c1c;
   border-radius: 28%;
 }
 .dispatch-float[data-tone=wait] .dispatch-float-btn {
@@ -121,18 +128,27 @@
   --orb-edge: #52525b;
   --orb-glow: #71717a;
   --orb-core-stop: 0%;
-  --float-ink: #ffffff;
+  --float-ink: #52525b;
   --orbit-color: var(--color-zinc-400);
 }
 
 .dispatch-float[data-open]:not([data-dragging]) .dispatch-float-btn {
-  opacity: .9;
   box-shadow:
-    inset 0 1px 1px rgb(255 255 255 / .4),
-    inset 0 -1px 2px rgb(0 0 0 / .16),
-    0 8px 20px -7px color-mix(in srgb, var(--orb-glow) 72%, black),
-    0 0 0 3px color-mix(in srgb, var(--orb-glow) 28%, transparent);
+    inset 0 0 0 1.5px color-mix(in srgb, var(--orb-mid) 55%, transparent),
+    0 1px 2px rgb(15 23 42 / .06),
+    0 10px 24px -12px color-mix(in srgb, var(--orb-glow) 60%, rgb(15 23 42 / .55));
 }
+.dark .dispatch-float-btn {
+  --orb-surface: rgb(24 24 27 / .92);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--orb-mid) 40%, rgb(255 255 255 / .08)),
+    0 12px 26px -12px rgb(0 0 0 / .7);
+}
+.dark .dispatch-float[data-tone=ok] .dispatch-float-btn { --float-ink: #34d399; }
+.dark .dispatch-float[data-tone=busy] .dispatch-float-btn { --float-ink: #fbbf24; }
+.dark .dispatch-float[data-tone=mixed] .dispatch-float-btn { --float-ink: #ff6b72; }
+.dark .dispatch-float[data-tone=alert] .dispatch-float-btn { --float-ink: #f87171; }
+.dark .dispatch-float[data-tone=wait] .dispatch-float-btn { --float-ink: #a1a1aa; }
 /* Flip badges to the visible inward edge when tucked into the right side */
 .dispatch-float[data-open][data-side=right]:not([data-dragging]) .dispatch-float-count {
   left: -.3rem;
@@ -141,12 +157,10 @@
 .dispatch-float[data-dragging] .dispatch-float-btn {
   cursor: grabbing;
   opacity: 1;
-  transform: scale(1.09);
+  transform: scale(1.08);
   box-shadow:
-    inset 0 1px 1px rgb(255 255 255 / .42),
-    inset 0 -1px 2px rgb(0 0 0 / .16),
-    0 16px 32px -10px color-mix(in srgb, var(--orb-glow) 82%, black),
-    0 0 0 4px color-mix(in srgb, var(--orb-glow) 24%, transparent);
+    inset 0 0 0 1.5px color-mix(in srgb, var(--orb-mid) 50%, transparent),
+    0 18px 34px -14px color-mix(in srgb, var(--orb-glow) 75%, rgb(15 23 42 / .6));
 }
 .dispatch-float-btn:focus-visible {
   outline: 2px solid var(--orb-glow);
@@ -161,14 +175,11 @@
   place-items: center;
 }
 .df-glyph svg {
-  width: 1.2rem;
-  height: 1.2rem;
-  stroke-width: 2.4;
+  width: 1.1rem;
+  height: 1.1rem;
+  stroke-width: 2.3;
 }
-.dispatch-float[data-tone=mixed] .df-glyph svg,
-.dispatch-float[data-tone=alert] .df-glyph svg {
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / .3));
-}
+
 
 /* Concentric calm radar aura (pure alert) & one-shot transition burst */
 .df-aura,
@@ -190,9 +201,9 @@
 /* Precision SVG orbital ring */
 .df-orbit {
   position: absolute;
-  inset: -7px;
-  width: calc(100% + 14px);
-  height: calc(100% + 14px);
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
   pointer-events: none;
   overflow: visible;
   opacity: 0;
@@ -207,7 +218,7 @@
 }
 .df-orbit circle {
   fill: none;
-  stroke-width: 2.3;
+  stroke-width: 2;
 }
 .df-orbit-track {
   stroke: color-mix(in srgb, var(--orbit-color) 20%, transparent);
@@ -438,12 +449,11 @@
 @media (hover: hover) {
   .dispatch-float:not([data-dragging]) .dispatch-float-btn:hover {
     opacity: 1;
-    transform: scale(1.06);
+    transform: scale(1.05);
     box-shadow:
-      inset 0 1px 1px rgb(255 255 255 / .42),
-      inset 0 -1px 2px rgb(0 0 0 / .16),
-      0 12px 24px -8px color-mix(in srgb, var(--orb-glow) 80%, black),
-      0 0 0 3.5px color-mix(in srgb, var(--orb-glow) 22%, transparent);
+      inset 0 0 0 1px color-mix(in srgb, var(--orb-mid) 48%, transparent),
+      0 2px 4px rgb(15 23 42 / .06),
+      0 14px 28px -12px color-mix(in srgb, var(--orb-glow) 72%, rgb(15 23 42 / .55));
   }
   /* Magnetic edge peek: hovering a tucked orb slides it smoothly out toward the user */
   .dispatch-float[data-open][data-side=right]:not([data-dragging]) .dispatch-float-btn:hover {
