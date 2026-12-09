@@ -162,9 +162,9 @@ export default function TeamPage() {
   const load = () => {
     setErr(null);
     api.teamView(focusTeam || undefined).then(setSnap).catch((e) => setErr(e as ApiError));
-    // Per-member spend rides the same poll; a daemon without teams.spend
-    // (agent-studio #872 not merged yet) just hides the bars — never zeros.
-    api.teamSpend(focusTeam || undefined).then((r) => setSpend(r.spend ?? {})).catch(() => setSpend(null));
+    // Per-member spend rides the same poll; resolve the default team name so
+    // the default view does not 400 with a missing team query param.
+    api.teamSpend(focusTeam || snap?.team || "default").then((r) => setSpend(r.spend ?? {})).catch(() => setSpend(null));
     // Lead loop status rides the same poll; an unregistered team (or daemon
     // without the RPC) just means "no lead" — never a visible error here.
     api.teamOp({ op: "lead_status", team: focusTeam || undefined }).then((r) => setLead(r as LeadStatus)).catch(() => setLead(null));
@@ -188,7 +188,10 @@ export default function TeamPage() {
         else { setPb(null); setPbError(msg); }
       });
   };
-  useEffect(() => { if (daemonUp) load(); }, [focusTeam, daemonUp]);
+  useEffect(() => {
+    setRunsUnavailable(false);
+    if (daemonUp) load();
+  }, [focusTeam, daemonUp]);
   useEffect(() => {
     if (!daemonUp) return;
     const t = setInterval(load, 5000);
@@ -231,7 +234,7 @@ export default function TeamPage() {
   const op = async (op: string, task_id?: string) => {
     setBusy(task_id ? `${op}:${task_id}` : op);
     try {
-      await api.teamOp({ op, task_id });
+      await api.teamOp({ op, task_id, team: focusTeam || undefined });
       load();
     } catch (e) {
       setErr(e as ApiError);
@@ -486,7 +489,7 @@ export default function TeamPage() {
                 <div key={m.member_id || m.name || i} className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="font-medium">{name}</span>
                   {m.role && <span className="rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">{m.role}</span>}
-                  {!!m.budget_tokens && (
+                  {!!m.budget_tokens && Number(m.budget_tokens) > 0 && (
                     <span className="rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs tabular-nums text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
                       title={spend && spend[name] !== undefined
                         ? `Spent ${Number(spend[name]).toLocaleString()} of ${Number(m.budget_tokens).toLocaleString()} tokens (ledger #859 via teams.spend)`
@@ -496,7 +499,7 @@ export default function TeamPage() {
                         : `budget ${Number(m.budget_tokens).toLocaleString()}`}
                     </span>
                   )}
-                  {spend && spend[name] !== undefined && (
+                  {!!m.budget_tokens && Number(m.budget_tokens) > 0 && spend && spend[name] !== undefined && (
                     <span className="inline-flex h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700"
                       role="img" aria-label={`${name} budget usage`}>
                       <span
@@ -504,6 +507,12 @@ export default function TeamPage() {
                           : spend[name] >= 0.8 * Number(m.budget_tokens) ? "h-full bg-amber-500"
                           : "h-full bg-indigo-500"}
                         style={{ width: `${Math.min(100, (spend[name] / Number(m.budget_tokens)) * 100)}%` }} />
+                    </span>
+                  )}
+                  {(!m.budget_tokens || Number(m.budget_tokens) <= 0) && spend && spend[name] !== undefined && spend[name] > 0 && (
+                    <span className="rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs tabular-nums text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
+                      title="Cumulative member token spend (no token budget cap configured)">
+                      {Number(spend[name]).toLocaleString()} tok
                     </span>
                   )}
                   {stuck ? (

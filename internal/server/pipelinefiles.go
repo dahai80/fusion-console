@@ -208,23 +208,38 @@ func (s *Server) handlePipelineTaskFile(w http.ResponseWriter, r *http.Request) 
 		pipelineFilesError(w, err)
 		return
 	}
+	forceDownload := r.URL.Query().Get("download") == "1" || strings.EqualFold(r.URL.Query().Get("download"), "true")
 	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(realFull)))
 	switch pipelineFileKind(realFull) {
 	case "html":
-		ctype = "text/html; charset=utf-8"
+		if forceDownload {
+			ctype = "application/octet-stream"
+		} else {
+			ctype = "text/html; charset=utf-8"
+		}
 	case "image":
 		if ctype == "" {
 			ctype = "application/octet-stream"
 		}
-	default:
+	case "doc", "code", "data":
 		ctype = "text/plain; charset=utf-8"
+	default:
+		if ctype == "" {
+			ctype = "application/octet-stream"
+		}
 	}
 	h := w.Header()
 	h.Set("Content-Type", ctype)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
-	// Generated pages run in an opaque origin: scripts work (a game must
-	// run), but they can never reach the console's cookies or API.
-	h.Set("Content-Security-Policy", "sandbox allow-scripts allow-pointer-lock")
+	if forceDownload {
+		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(realFull)}); cd != "" {
+			h.Set("Content-Disposition", cd)
+		}
+	} else {
+		// Generated pages run in an opaque origin: scripts work (a game must
+		// run), but they can never reach the console's cookies or API.
+		h.Set("Content-Security-Policy", "sandbox allow-scripts allow-pointer-lock")
+	}
 	_, _ = w.Write(data)
 }

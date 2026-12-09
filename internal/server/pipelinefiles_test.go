@@ -115,3 +115,24 @@ func TestPipelineTaskFileServe(t *testing.T) {
 		t.Fatalf("missing file status = %d", rec.Code)
 	}
 }
+
+func TestPipelineTaskFileDownload(t *testing.T) {
+	s, root := pipelineFilesFixture(t)
+	pdfPath := filepath.Join(root, "ai-1001", "docs", "洞察报告.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/pipeline/task/ai-1001/file?path="+url.QueryEscape("docs/洞察报告.pdf")+"&download=1", nil)
+	req.SetPathValue("id", "ai-1001")
+	s.handlePipelineTaskFile(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf download status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment") {
+		t.Fatalf("download=1 disposition = %q, want attachment", cd)
+	}
+	if ct := rec.Header().Get("Content-Type"); strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("pdf content-type should not be text/plain, got %q", ct)
+	}
+}

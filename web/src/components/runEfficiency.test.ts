@@ -72,3 +72,16 @@ test("capped status counts as failed, not deliverable", () => {
   assert.equal(v.kind, "rework");
   if (v.kind === "rework") assert.equal(v.failed, 1);
 });
+
+test("repeated completed attempts count as rework, never clean", () => {
+  const v = verdictOf([
+    row(1, "completed", { total_tokens: 40_000 }),
+    row(2, "completed", { total_tokens: 20_000 }),
+  ]);
+  assert.equal(v.kind, "rework");
+  if (v.kind === "rework") {
+    assert.equal(v.failed, 1);
+    assert.equal(v.wasted, 40_000);
+    assert.equal(v.unknownWaste, false);
+  }
+});

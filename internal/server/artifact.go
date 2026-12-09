@@ -54,6 +54,10 @@ func (s *Server) artifactRoots() []string {
 			add(repo)
 		}
 	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		add(filepath.Join(home, ".fusion-agent-studio", "teams"))
+		add(filepath.Join(home, ".fusion-agent-studio", "worker_artifacts"))
+	}
 	return roots
 }
 
@@ -140,8 +144,9 @@ func (s *Server) handleArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctype, inline := artifactContentType(resolved)
+	forceDownload := r.URL.Query().Get("download") == "1" || strings.EqualFold(r.URL.Query().Get("download"), "true")
 	disposition := "attachment"
-	if inline {
+	if inline && !forceDownload {
 		disposition = "inline"
 	}
 	name := filepath.Base(resolved)

@@ -163,11 +163,7 @@ func (s *Server) teamChatPullMessages(user string, id int64) ([]map[string]any, 
 
 // teamChatAssign assigns one task to the team and returns the receipt text.
 func (s *Server) teamChatAssign(conv *store.Conversation, content string) (string, string, error) {
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		return "", "", err
-	}
-	res, err := teamRPC(studioSocketPath(), jwt, "teams.add_task", map[string]any{
+	res, err := s.teamCall("teams.add_task", map[string]any{
 		"team": conv.AgentName, "title": taskTitleFromBrief(content), "detail": content,
 	})
 	if err != nil {
@@ -180,7 +176,7 @@ func (s *Server) teamChatAssign(conv *store.Conversation, content string) (strin
 	taskID, _ := res["task_id"].(string)
 	// Lead-loop hint so the user knows whether anything will pick the task up.
 	hint := " Lead loop is not running — start it on the Team page or with teams.lead_start to dispatch queued tasks."
-	if ls, err := teamRPC(studioSocketPath(), jwt, "teams.lead_status", map[string]any{"team": conv.AgentName}); err == nil {
+	if ls, err := s.teamCall("teams.lead_status", map[string]any{"team": conv.AgentName}); err == nil {
 		if running, _ := ls["running"].(bool); running {
 			hint = " The lead loop is running and will dispatch it."
 		}

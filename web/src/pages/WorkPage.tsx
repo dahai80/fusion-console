@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CirclePause,
   Clock,
+  Download,
   FileText,
   Gauge,
   Loader2,
@@ -38,36 +39,14 @@ import TurnRail, { type RailTurn } from "../components/TurnRail";
 import FoldBody from "../components/FoldBody";
 import { DispatchFloat, useDispatchRail } from "../components/DispatchStatus";
 import { toolLabel } from "../agents/workerModel";
-
-// Plain file paths cited by workers (~/fusion/…/report.pptx, /Users/…) become
-// artifact download links. Lookbehind skips paths already inside markdown
-// link targets so existing links are not mangled.
-const artifactPathRE = /(?<!\]\()((?:~|\/(?:Users|home|Volumes|private|tmp))\/[\w.\-/]+)/g;
-
-function artifactUrl(path: string): string {
-  return `/api/artifact?path=${encodeURIComponent(path)}`;
-}
-
-// linkifyArtifactPaths links file paths outside code spans; backticked paths
-// stay literal so quoted commands and paths keep their exact text.
-function linkifyArtifactPaths(text: string): string {
-  return text.split(/(`[^`\n]*`)/).map((part) => {
-    if (part.length > 1 && part.startsWith("`") && part.endsWith("`")) return part;
-    return part.replace(artifactPathRE, (raw) => {
-      const trimmed = raw.replace(/[.,;:!?、。：；）)\]]+$/, "");
-      const trail = raw.slice(trimmed.length);
-      if (!/\.[A-Za-z0-9]{1,8}$/.test(trimmed)) return raw;
-      const name = trimmed.split("/").pop() || trimmed;
-      return `[${name}](${artifactUrl(trimmed)})${trail}`;
-    });
-  }).join("");
-}
+import { artifactUrl, extractArtifactPaths, linkifyArtifactPaths, normalizeArtifactPath } from "../components/artifactLinks";
 
 const chatMarkdownComponents: Components = {
   a({ children, href, title }) {
-    // Artifact downloads open in a new tab so the conversation stays put.
-    if (href && (href.startsWith("/api/artifact?path=") || /^\/(?:Users|home|Volumes|private|tmp)\//.test(href))) {
-      const target = href.startsWith("/api/artifact?path=") ? href : artifactUrl(href);
+    // Artifact links open in a new tab so the conversation stays put; file://
+    // and raw workspace paths route through /api/artifact.
+    if (href && (href.startsWith("/api/artifact?path=") || /^file:\/\//i.test(href) || /^\/(?:Users|home|Volumes|private|tmp)\//.test(href))) {
+      const target = href.startsWith("/api/artifact?path=") ? href : artifactUrl(normalizeArtifactPath(href));
       return <a href={target} title={title} target="_blank" rel="noreferrer">{children}</a>;
     }
     return <a href={href} title={title}>{children}</a>;
@@ -638,7 +617,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     }).catch(() => setBrainLabel(""));
   }, []);
   const openTeamPanel = async () => {
-    setTeamPicked([]);
+    setTeamPickAdd([]);
     setTeamPanelOpen(true);
     // Member picks come from the console fleet (orchestrator workers) — the
     // same source the team-creation modal uses, so create and modify always
@@ -669,7 +648,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           capabilities: Array.isArray(a?.capabilities) ? a.capabilities.map(String) : [],
         });
       }
-      setTeamPicked([]);
+      setTeamPickAdd([]);
       setTeamPanelOpen(false);
       await loadTeamRoster(active.AgentName);
     } catch (ex) {
@@ -1500,7 +1479,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                       return (
                         <label key={id} className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-sm hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60">
                           <input type="checkbox" checked={on} className="h-4 w-4 rounded border-zinc-300 text-indigo-600"
-                            onChange={() => setTeamPicked(on ? teamPickAdd.filter((x) => x !== id) : [...teamPickAdd, id])} />
+                            onChange={() => setTeamPickAdd(on ? teamPickAdd.filter((x) => x !== id) : [...teamPickAdd, id])} />
                           <span className="font-medium">{String(a.name || id)}</span>
                           <span className="text-xs text-zinc-500">{id}</span>
                         </label>
@@ -1511,7 +1490,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                     <Button variant="outline" onClick={() => setTeamPanelOpen(false)} disabled={teamPanelBusy}>Cancel</Button>
                     <Button onClick={addTeamMembers} disabled={teamPickAdd.length === 0 || teamPanelBusy}>
                       {teamPanelBusy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                      Add {teamPickAdd.length > 0 ? `${teamPicked.length} member${teamPicked.length > 1 ? "s" : ""}` : "members"}
+                      Add {teamPickAdd.length > 0 ? `${teamPickAdd.length} member${teamPickAdd.length > 1 ? "s" : ""}` : "members"}
                     </Button>
                   </div>
                 </div>
@@ -1572,6 +1551,21 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                     </div>
                   </FoldBody>
                 )}
+                {m.role !== "user" && m.content && (() => {
+                  const files = extractArtifactPaths(m.content);
+                  if (files.length === 0) return null;
+                  return (
+                    <div className="mt-2 flex flex-wrap gap-1.5 border-t border-zinc-100 pt-2 dark:border-zinc-800">
+                      {files.map((f) => (
+                        <a key={f.path} href={artifactUrl(f.path, true)} download={f.name} title={`下载 ${f.path}`}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300">
+                          <Download size={12} className="shrink-0 text-indigo-500" />
+                          <span className="truncate">{f.name}</span>
+                        </a>
+                      ))}
+                    </div>
+                  );
+                })()}
                 {m.meta && (() => {
                   try {
                     const j = JSON.parse(m.meta);
