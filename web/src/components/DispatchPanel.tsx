@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle, Copy, Loader2, RotateCcw, X } from "lucide-react";
+import { CheckCircle, Copy, Loader2, Receipt, RotateCcw, X } from "lucide-react";
 import { api, type Conversation, type DispatchRun, type WorkerStatus } from "../api";
 import type { BrainActivity } from "./brainActivity";
 import { BrainCard, DispatchCard, DispatchDetails } from "./DispatchCard";
@@ -67,11 +67,18 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
   };
   // Expanded card view: a fixed overlay showing the full task / detail /
   // error / result of one run — cards in the rail stay a fixed small size.
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const expanded = runs.find((r) => r.id === expandedId);
-  const conversation = expanded && convs.find((c) => c.ID === expanded.conversation_id);
+  const [expanded, setExpanded] = useState<{ id: number; bill: boolean } | null>(null);
+  const expandedRun = expanded ? runs.find((r) => r.id === expanded.id) : undefined;
+  const conversation = expandedRun && convs.find((c) => c.ID === expandedRun.conversation_id);
   const row = (r: DispatchRun) => (
-    <DispatchCard key={r.id} run={r} liveDetail={liveByRun.get(r.id)?.detail} onExpand={() => setExpandedId(r.id)} actions={<>
+    <DispatchCard key={r.id} run={r} liveDetail={liveByRun.get(r.id)?.detail} onExpand={() => setExpanded({ id: r.id, bill: false })} actions={<>
+        {r.work_item_id && (
+          <button onClick={(e) => { e.stopPropagation(); setExpanded({ id: r.id, bill: true }); }}
+            className="shrink-0 rounded-md p-0.5 text-zinc-400 hover:bg-zinc-200/60 hover:text-indigo-500 dark:hover:bg-zinc-700"
+            title="任务账单">
+            <Receipt size={12} />
+          </button>
+        )}
         {copyBtn(`run:${r.id}`, () => copyRun(r, "run"))}
         {(r.status === "error" || r.status === "blocked") && (
           <button onClick={(e) => {
@@ -136,9 +143,11 @@ export default function DispatchPanel({ activity, runs, loaded, stale, convs, bu
           Finished runs post their outcome into the conversation automatically.
         </p>
       </DispatchRail>
-      {expanded && (
-        <DispatchDetails run={expanded} liveDetail={liveByRun.get(expanded.id)?.detail} onClose={() => setExpandedId(null)}
-          onConversation={conversation ? () => { setExpandedId(null); onOpen(conversation); } : undefined}
+      {expandedRun && (
+        <DispatchDetails key={`${expandedRun.id}:${expanded?.bill ? 1 : 0}`} run={expandedRun} liveDetail={liveByRun.get(expandedRun.id)?.detail}
+          initialShowBill={!!expanded?.bill}
+          onClose={() => setExpanded(null)}
+          onConversation={conversation ? () => { setExpanded(null); onOpen(conversation); } : undefined}
         />
       )}
     </>

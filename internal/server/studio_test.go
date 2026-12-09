@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -20,5 +22,21 @@ func TestStudioInstallWorkspaceRequiresDir(t *testing.T) {
 	s.handleStudioInstall(rec, req)
 	if rec.Code != 400 {
 		t.Fatalf("workspace install without project dir: got %d, want 400", rec.Code)
+	}
+}
+
+func TestStudioCandidatesIncludeManagedVenv(t *testing.T) {
+	dir := t.TempDir()
+	s := &Server{cfgDir: dir}
+	py := venvBin(s.managedVenvDir(), "python")
+	if err := os.MkdirAll(filepath.Dir(py), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(py, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cands := s.allStudioPythonCandidates("")
+	if len(cands) == 0 || cands[0] != py {
+		t.Fatalf("first candidate = %v, want managed venv %s", cands, py)
 	}
 }

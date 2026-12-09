@@ -124,3 +124,32 @@ func TestArtifactMissingAndRelative(t *testing.T) {
 		t.Fatalf("relative path want 400, got %d", rec.Code)
 	}
 }
+
+func TestArtifactForceDownloadAndUnicodeName(t *testing.T) {
+	s := artifactTestServer(t)
+	root := filepath.Join(s.brainBaseDir(), "local file")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "洞察报告_20261209.md")
+	if err := os.WriteFile(file, []byte("# 洞察结论"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/artifact", nil)
+	q := req.URL.Query()
+	q.Set("path", file)
+	q.Set("download", "1")
+	req.URL.RawQuery = q.Encode()
+	s.handleArtifact(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	cd := rec.Header().Get("Content-Disposition")
+	if !strings.HasPrefix(cd, "attachment") {
+		t.Fatalf("download=1 must force attachment, got %q", cd)
+	}
+	if rec.Body.String() != "# 洞察结论" {
+		t.Fatalf("body wrong: %q", rec.Body.String())
+	}
+}

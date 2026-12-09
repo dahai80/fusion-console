@@ -117,8 +117,7 @@ func (s *Server) teamCreateCore(in teamCreateReq) (*teamCreateRes, int, error) {
 	if len(in.Team.Members) == 0 {
 		return nil, http.StatusBadRequest, fmt.Errorf("team needs at least one member")
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
+	if _, err := s.teamEnsureJWT(); err != nil {
 		log.Printf("server: team create auth: %v", err)
 		return nil, http.StatusBadGateway, err
 	}
@@ -139,7 +138,7 @@ func (s *Server) teamCreateCore(in teamCreateReq) (*teamCreateRes, int, error) {
 			log.Printf("server: team create member %s/%s: empty allowlist, defaulting to file_read", def.Name, def.Members[i].Name)
 		}
 	}
-	regRes, err := teamRPC(studioSocketPath(), jwt, "teams.register", map[string]any{"definition": def, "spec": in.Spec})
+	regRes, err := s.teamCall("teams.register", map[string]any{"definition": def, "spec": in.Spec})
 	if err != nil {
 		log.Printf("server: team create register %s: %v", def.Name, err)
 		return nil, http.StatusBadGateway, err
@@ -157,7 +156,7 @@ func (s *Server) teamCreateCore(in teamCreateReq) (*teamCreateRes, int, error) {
 	out := teamCreateRes{Status: "ok", Team: def.Name, NamespaceKey: nsKey, Tasks: []teamTaskResult{}}
 	for i, t := range in.Tasks {
 		res := teamTaskResult{Index: i, Title: t.Title}
-		addRes, err := teamRPC(studioSocketPath(), jwt, "teams.add_task", map[string]any{
+		addRes, err := s.teamCall("teams.add_task", map[string]any{
 			"team": def.Name, "title": t.Title, "detail": t.Detail,
 		})
 		if err != nil {
@@ -184,7 +183,7 @@ func (s *Server) teamCreateCore(in teamCreateReq) (*teamCreateRes, int, error) {
 		if goal == "" {
 			out.LeadError = "lead_start requested without a goal"
 		} else {
-			leadRes, err := teamRPC(studioSocketPath(), jwt, "teams.lead_start", map[string]any{
+			leadRes, err := s.teamCall("teams.lead_start", map[string]any{
 				"team": def.Name, "goal": goal,
 			})
 			if err != nil {
@@ -207,11 +206,7 @@ func (s *Server) teamCreateCore(in teamCreateReq) (*teamCreateRes, int, error) {
 // needs the set of live team anchors (teams.list is the only read the daemon
 // exposes for that; anchor collisions show up as live team names).
 func (s *Server) teamListTeams() ([]map[string]any, error) {
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		return nil, err
-	}
-	res, err := teamRPC(studioSocketPath(), jwt, "teams.list", map[string]any{})
+	res, err := s.teamCall("teams.list", map[string]any{})
 	if err != nil {
 		return nil, err
 	}

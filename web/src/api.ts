@@ -440,8 +440,8 @@ export const api = {
     req<PipelineTraceRes>(`/api/pipeline/task/${encodeURIComponent(code)}/trace`),
   pipelineFiles: (code: string) =>
     req<PipelineFilesRes>(`/api/pipeline/task/${encodeURIComponent(code)}/files`),
-  pipelineFileUrl: (code: string, path: string) =>
-    `/api/pipeline/task/${encodeURIComponent(code)}/file?path=${encodeURIComponent(path)}`,
+  pipelineFileUrl: (code: string, path: string, download = false) =>
+    `/api/pipeline/task/${encodeURIComponent(code)}/file?path=${encodeURIComponent(path)}${download ? "&download=1" : ""}`,
   pipelineSourceBrowse: (id: string, limit?: number) =>
     req<PipelineBrowseRes>(`/api/pipeline/source/${encodeURIComponent(id)}/browse${limit ? `?limit=${limit}` : ""}`),
   pipelineSourceIngest: (id: string, uid: number) =>
@@ -618,6 +618,7 @@ export type PipelineOutboundConfig = {
 export type TeamSnapshot = {
   fetched_at: string;
   connected: boolean;
+  team?: string;
   error?: string;
   tasks: Record<string, any>[];
   roster: Record<string, any>[];

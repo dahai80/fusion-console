@@ -1,28 +1,13 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, CircleCheck, TriangleAlert } from "lucide-react";
-import { api, ApiError, type DispatchBill, type DispatchBillAttempt, type DispatchBillGateway } from "../api";
+import { api, ApiError, type DispatchBill } from "../api";
+import { attemptTokens, fmtNum, gatewayLine, REWORK_ALARM, usageUnknown, verdictOf } from "./dispatchBillModel";
 
 // Task-efficiency bill, verdict-first layout (issue #163): the headline is
 // what the viewer should feel — rework waste, or a clean one-shot delivery.
 // Numbers come from dispatch_runs only — cost_log is never summed in, so a
 // run's own accounting is not double counted. Missing final usage renders
 // as 未知, never 0; totals then show the lower bound with a ≥ prefix.
-
-// usageUnknown: a queued/running attempt has no final usage yet, and a
-// failed attempt with zero recorded tokens cannot be distinguished from a
-// stream cut mid-flight — both render as 未知, not confirmed zero.
-function usageUnknown(a: DispatchBillAttempt): boolean {
-  return a.status === "queued" || a.status === "running" ||
-    (a.status === "error" && (a.tokens_in || 0) + (a.tokens_out || 0) === 0);
-}
-
-function attemptTokens(a: DispatchBillAttempt): number {
-  return (a.tokens_in || 0) + (a.tokens_out || 0);
-}
-
-function fmtNum(n: number): string {
-  return n.toLocaleString("en-US");
-}
 
 function fmtCost(n: number): string {
   return `$${n.toFixed(2)}`;
@@ -38,53 +23,6 @@ function fmtDuration(ms: number): string {
 const STATUS_LABEL: Record<string, string> = {
   queued: "排队中", running: "运行中", done: "已完成", blocked: "受阻", error: "失败",
 };
-
-// Verdict thresholds: rework below 20% is normal churn (no banner),
-// 20-50% worth noticing, above 50% the task mostly went to waste.
-const REWORK_NOTICE = 0.2;
-const REWORK_ALARM = 0.5;
-
-type Verdict =
-  | { kind: "clean" }
-  | { kind: "none" }
-  | { kind: "rework"; ratio: number; failed: number; wasted: number; unknownWaste: boolean }
-  | { kind: "failed"; attempts: number[]; wasted: number; unknownWaste: boolean };
-
-// verdict: last done attempt is the deliverable; everything else spent on
-// this work item counts as rework. A failed attempt whose usage is unknown
-// still means rework happened — report it, flag the waste as uncounted,
-// and never call the item "一次到位". In-progress items get no verdict yet.
-function verdictOf(attempts: DispatchBillAttempt[], total: number): Verdict {
-  if (!attempts.some((a) => a.status === "done")) return { kind: "none" };
-  const lastDone = attempts.filter((a) => a.status === "done").at(-1)!;
-  const wasted = total - attemptTokens(lastDone);
-  const ratio = total > 0 ? wasted / total : 0;
-  const failedRuns = attempts.filter((a) => a.status === "error" || a.status === "blocked");
-  const unknownWaste = failedRuns.some((a) => usageUnknown(a));
-  if (failedRuns.length === 0) return { kind: "clean" };
-  if (ratio >= REWORK_NOTICE) {
-    return { kind: "rework", ratio, failed: failedRuns.length, wasted, unknownWaste };
-  }
-  return {
-    kind: "failed",
-    attempts: failedRuns.map((a) => a.attempt),
-    wasted,
-    unknownWaste,
-  };
-}
-
-// gatewayLine: one sentence for the gateway read leg. An enabled store that
-// returns no rows means the requests predate correlation headers (historical
-// runs) — say so instead of showing a bare 0.
-function gatewayLine(g: DispatchBillGateway | undefined): string {
-  if (!g) return "网关关联用量不可用。";
-  if (g.source !== "gateway") return `网关关联用量不可用${g.note ? `：${g.note}` : ""}。`;
-  const requests = (g.brain.requests || 0) + (g.worker.requests || 0);
-  if (requests === 0) return "网关 0 请求（历史 run 无关联记录）。";
-  const tokens = (g.brain.input_tokens || 0) + (g.brain.output_tokens || 0) +
-    (g.worker.input_tokens || 0) + (g.worker.output_tokens || 0);
-  return `网关 ${fmtNum(requests)} 请求 · ${fmtNum(tokens)} tokens。`;
-}
 
 export default function DispatchBill({ workItemId }: {
   workItemId: string;
@@ -157,8 +95,19 @@ export default function DispatchBill({ workItemId }: {
               (verdict.ratio > REWORK_ALARM ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400")}>
               <TriangleAlert size={14} className="mt-0.5 shrink-0" />
               <span>
-                返工 {Math.round(verdict.ratio * 100)}%：{verdict.failed} 次失败浪费
+                返工 {Math.round(verdict.ratio * 100)}%：{verdict.failed > 0 ? `${verdict.failed} 次失败` : `${verdict.priorCount} 次重做`}浪费
                 {verdict.unknownWaste ? " ≥" : " "}{fmtNum(verdict.wasted)} tokens，成功件 {fmtNum(attemptTokens(lastDone!))}
+              </span>
+            </p>
+          )}
+          {verdict.kind === "unsettled_fail" && (
+            <p className="flex items-start gap-1.5 text-sm text-red-600 dark:text-red-400">
+              <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+              <span>
+                尚未交付：{verdict.failed} 次尝试失败/受阻，
+                {verdict.unknownWaste
+                  ? verdict.wasted > 0 ? `已消耗 ≥ ${fmtNum(verdict.wasted)} tokens（未知用量未计入）` : "消耗无法计入（用量未知）"
+                  : `已消耗 ${fmtNum(verdict.wasted)} tokens`}
               </span>
             </p>
           )}
@@ -185,18 +134,29 @@ export default function DispatchBill({ workItemId }: {
                     </span>
                     {openDetail === a.id ? <ChevronUp size={13} className="shrink-0 text-zinc-400" /> : <ChevronDown size={13} className="shrink-0 text-zinc-400" />}
                   </button>
-                  {openDetail === a.id && (
-                    <p className="pb-3 text-xs text-zinc-500 dark:text-zinc-400">
-                      {usageUnknown(a)
-                        ? "缺少最终 usage；不估成零。"
-                        : `输入 ${fmtNum(a.tokens_in || 0)} + 输出 ${fmtNum(a.tokens_out || 0)} tokens。调用号：${bill.work_item_id}-C${a.attempt}。`}
-                      {a.error ? ` 失败原因：${a.error}` : ""}
-                    </p>
-                  )}
+                  {openDetail === a.id && (() => {
+                    const gwAtt = bill.gateway?.source === "gateway" ? bill.gateway.attempts?.[String(a.attempt)] : undefined;
+                    const gwAttTok = gwAtt ? (gwAtt.input_tokens || 0) + (gwAtt.output_tokens || 0) : 0;
+                    return (
+                      <p className="pb-3 text-xs text-zinc-500 dark:text-zinc-400">
+                        {bill.worker ? `执行器 ${bill.worker} · ` : ""}
+                        {usageUnknown(a)
+                          ? "缺少最终 usage；不估成零。"
+                          : `输入 ${fmtNum(a.tokens_in || 0)} + 输出 ${fmtNum(a.tokens_out || 0)} tokens。调用号：${bill.work_item_id}-C${a.attempt}。`}
+                        {gwAtt && gwAtt.requests > 0 ? ` 网关 ${fmtNum(gwAtt.requests)} 请求（${fmtNum(gwAttTok)} tokens）。` : ""}
+                        {a.error ? ` 失败原因：${a.error}` : ""}
+                      </p>
+                    );
+                  })()}
                 </li>
               );
             })}
           </ul>
+          {bill.stage && bill.stage.runs > attempts.length && (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              本对话共 {fmtNum(bill.stage.runs)} 次派发 · 合计 {fmtNum(bill.stage.tokens)} tokens{bill.stage.cost_usd > 0 ? ` · ${fmtCost(bill.stage.cost_usd)}` : ""}。
+            </p>
+          )}
           <p className="text-xs text-zinc-500 dark:text-zinc-400">{gatewayLine(bill.gateway)}</p>
           <p className="text-xs text-zinc-400 dark:text-zinc-500">
             重派同件不双计，只记 dispatch_runs 自身账。

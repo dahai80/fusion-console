@@ -23,6 +23,7 @@ import (
 type teamSnapshot struct {
 	FetchedAt time.Time                 `json:"fetched_at"`
 	Connected bool                      `json:"connected"`
+	Team      string                    `json:"team,omitempty"`
 	Error     string                    `json:"error,omitempty"`
 	Tasks     []map[string]any          `json:"tasks"`
 	Roster    []map[string]any          `json:"roster"`
@@ -35,10 +36,15 @@ type teamSnapshot struct {
 
 // teamDialer holds the mutable client state (JWT cache + snapshot).
 type teamDialer struct {
-	mu   sync.Mutex
-	jwt  string
-	snap *teamSnapshot
+	mu          sync.Mutex
+	jwt         string
+	jwtExp      time.Time
+	loopbackKey string
+	snap        *teamSnapshot
 }
+
+// storeStudioAPIKey persists a loopback-bootstrapped key; swappable in tests.
+var storeStudioAPIKey = config.StoreAPIKey
 
 const teamPollInterval = 5 * time.Second
 
@@ -128,17 +134,78 @@ func teamResult(res map[string]any) (map[string]any, error) {
 	return res, &teamRPCError{Code: code, Message: msg, Hint: hint}
 }
 
-// teamEnsureJWT exchanges the configured apikey for a daemon JWT (cached).
+func isTeamAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "rpc error 401") || strings.Contains(msg, "jwt expired") || strings.Contains(msg, "malformed jwt")
+}
+
+func (s *Server) teamInvalidateJWT() {
+	s.team.mu.Lock()
+	s.team.jwt = ""
+	s.team.jwtExp = time.Time{}
+	s.team.mu.Unlock()
+}
+
+// teamCall runs one authenticated UDS RPC against agent-studio, transparently
+// refreshing the cached JWT once when the daemon rejects an expired or
+// invalidated token with 401.
+func (s *Server) teamCall(method string, params map[string]any) (map[string]any, error) {
+	jwt, err := s.teamEnsureJWT()
+	if err != nil {
+		return nil, err
+	}
+	res, err := teamRPC(studioSocketPath(), jwt, method, params)
+	if err != nil && isTeamAuthError(err) {
+		s.teamInvalidateJWT()
+		if jwt2, err2 := s.teamEnsureJWT(); err2 == nil {
+			res, err = teamRPC(studioSocketPath(), jwt2, method, params)
+		}
+	}
+	return res, err
+}
+
+// teamEnsureJWT exchanges the configured apikey for a daemon JWT (cached until
+// shortly before expiry). When no API key is configured yet, it attempts a
+// local peer-uid-verified apikey.loopback_create bootstrap over the UDS socket
+// so a fresh Console+Studio install works out of the box.
 func (s *Server) teamEnsureJWT() (string, error) {
 	s.team.mu.Lock()
 	jwt := s.team.jwt
+	exp := s.team.jwtExp
+	cachedKey := s.team.loopbackKey
 	s.team.mu.Unlock()
-	if jwt != "" {
+	if jwt != "" && (exp.IsZero() || time.Now().Before(exp.Add(-time.Minute))) {
 		return jwt, nil
 	}
-	apikey, err := config.GetAPIKey(s.cfg.AgentStudio.APIKeyID)
-	if err != nil || apikey == "" {
-		return "", fmt.Errorf("no agent-studio apikey (set FUSION_CONSOLE_APIKEY_%s or store it in the keychain)", s.cfg.AgentStudio.APIKeyID)
+	keyID := strings.TrimSpace(s.cfg.AgentStudio.APIKeyID)
+	if keyID == "" {
+		keyID = "agent-studio"
+	}
+	apikey, err := config.GetAPIKey(keyID)
+	if (err != nil || apikey == "") && cachedKey != "" {
+		apikey = cachedKey
+	}
+	if apikey == "" {
+		bootRes, bootErr := teamRPC(studioSocketPath(), "", "apikey.loopback_create", map[string]any{"name": "fusion-console"})
+		if bootErr == nil {
+			if sec, _ := bootRes["key_secret"].(string); sec != "" {
+				apikey = sec
+				s.team.mu.Lock()
+				s.team.loopbackKey = sec
+				s.team.mu.Unlock()
+				if err := storeStudioAPIKey(keyID, sec); err != nil {
+					log.Printf("server: studio loopback key cached in memory (keychain unavailable): %v", err)
+				}
+			}
+		} else if strings.Contains(bootErr.Error(), "connect:") {
+			return "", fmt.Errorf("agent-studio daemon is not running (socket %s) — start or install it from the Team page", studioSocketPath())
+		}
+	}
+	if apikey == "" {
+		return "", fmt.Errorf("no agent-studio apikey (set FUSION_CONSOLE_APIKEY_%s or store it in the keychain)", keyID)
 	}
 	res, err := teamRPC(studioSocketPath(), "", "auth.login", map[string]any{"apikey": apikey})
 	if err != nil {
@@ -153,8 +220,13 @@ func (s *Server) teamEnsureJWT() (string, error) {
 	if jwt == "" {
 		return "", fmt.Errorf("auth.login returned no jwt")
 	}
+	var jwtExp time.Time
+	if rawExp, ok := res["expires_at"].(float64); ok && rawExp > 0 {
+		jwtExp = time.Unix(int64(rawExp), 0)
+	}
 	s.team.mu.Lock()
 	s.team.jwt = jwt
+	s.team.jwtExp = jwtExp
 	s.team.mu.Unlock()
 	return jwt, nil
 }
@@ -193,18 +265,13 @@ func (s *Server) startTeamPoller() {
 func (s *Server) pollTeam(team string) *teamSnapshot {
 	snap := &teamSnapshot{
 		FetchedAt: time.Now().UTC(),
+		Team:      team,
 		Tasks:     []map[string]any{},
 		Roster:    []map[string]any{},
 		Brief:     map[string][]briefWarning{},
 		Alerts:    []string{},
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		snap.Error = err.Error()
-		return snap
-	}
-
-	if res, err := teamRPC(studioSocketPath(), jwt, "task.list", map[string]any{"team": team, "limit": 100}); err != nil {
+	if res, err := s.teamCall("task.list", map[string]any{"team": team, "limit": 100}); err != nil {
 		snap.Error = err.Error()
 	} else if raw, ok := res["tasks"].([]any); ok {
 		for _, t := range raw {
@@ -218,7 +285,7 @@ func (s *Server) pollTeam(team string) *teamSnapshot {
 	}
 	snap.Connected = true
 
-	if res, err := teamRPC(studioSocketPath(), jwt, "team.roster_list", map[string]any{"team": team}); err == nil {
+	if res, err := s.teamCall("team.roster_list", map[string]any{"team": team}); err == nil {
 		if raw, ok := res["agents"].([]any); ok {
 			for _, m := range raw {
 				if mm, ok := m.(map[string]any); ok {
@@ -227,10 +294,10 @@ func (s *Server) pollTeam(team string) *teamSnapshot {
 			}
 		}
 	}
-	if res, err := teamRPC(studioSocketPath(), jwt, "team.health", map[string]any{"team": team}); err == nil {
+	if res, err := s.teamCall("team.health", map[string]any{"team": team}); err == nil {
 		snap.Health = res
 	}
-	if res, err := teamRPC(studioSocketPath(), jwt, "team.get_limits", map[string]any{}); err == nil {
+	if res, err := s.teamCall("team.get_limits", map[string]any{}); err == nil {
 		snap.Limits = res
 	}
 	// Team lifecycle (ACTIVE/PAUSED/...) drives the pause/resume/disband
@@ -239,7 +306,7 @@ func (s *Server) pollTeam(team string) *teamSnapshot {
 	// Wizard-created teams own their tasks/members in the kernel team
 	// registry (teams.status), NOT the infra task store (task.list) — when
 	// the team is registered, its tasks and members replace the store view.
-	if res, err := teamRPC(studioSocketPath(), jwt, "teams.status", map[string]any{"team": team}); err == nil && res["status"] == "ok" {
+	if res, err := s.teamCall("teams.status", map[string]any{"team": team}); err == nil && res["status"] == "ok" {
 		snap.Lifecycle, _ = res["lifecycle"].(string)
 		if tm, ok := res["tasks"].(map[string]any); ok && len(tm) > 0 {
 			tasks := make([]map[string]any, 0, len(tm))
@@ -365,14 +432,10 @@ func presenceStuckAlerts(tasks, roster []map[string]any) []string {
 // daemon — the console-side "create team member" entry (user-facing team
 // setup without leaving the console). Returns the daemon result verbatim.
 func (s *Server) teamRegisterMember(agentID, name, team, status string, capabilities []string) (map[string]any, error) {
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		return nil, err
-	}
 	if strings.TrimSpace(team) == "" {
 		team = s.cfg.AgentStudio.Team
 	}
-	return teamRPC(studioSocketPath(), jwt, "team.roster_register", map[string]any{
+	return s.teamCall("team.roster_register", map[string]any{
 		"agent_id": agentID, "name": name, "team": team,
 		"capabilities": capabilities, "status": status,
 	})
@@ -383,11 +446,7 @@ func (s *Server) teamRegisterMember(agentID, name, team, status string, capabili
 // tasks dispatched to a roster id that is not a real agent fail with
 // "agent not found".
 func (s *Server) teamListAgents() ([]map[string]any, error) {
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		return nil, err
-	}
-	res, err := teamRPC(studioSocketPath(), jwt, "agent.list", map[string]any{})
+	res, err := s.teamCall("agent.list", map[string]any{})
 	if err != nil {
 		return nil, err
 	}

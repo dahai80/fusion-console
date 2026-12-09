@@ -517,6 +517,9 @@ func Load(dir string) (*Config, error) {
 	if strings.TrimSpace(cfg.AgentStudio.Team) == "" {
 		cfg.AgentStudio.Team = "default"
 	}
+	if strings.TrimSpace(cfg.AgentStudio.APIKeyID) == "" {
+		cfg.AgentStudio.APIKeyID = "agent-studio"
+	}
 	// FactoryAI pipeline daemon: absent section = disabled (opt-in). A present
 	// section opts in by default — "enabled": false in the section disables
 	// it without deleting it.

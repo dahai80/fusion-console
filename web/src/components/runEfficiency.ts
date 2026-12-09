@@ -44,15 +44,21 @@ export function verdictOf(runs: RunUsageRow[]): RunVerdict {
   const done = runs.filter((r) => r.status === "completed");
   if (!done.length) return { kind: "none" };
   const deliverable = done[done.length - 1];
+  const nonDeliverable = runs.filter((r) => r !== deliverable);
+  if (nonDeliverable.length === 0) return { kind: "clean" };
   const delivered = tokensOf(deliverable.usage) ?? 0;
   const total = runs.reduce((sum, r) => sum + (tokensOf(r.usage) ?? 0), 0);
   const wasted = total - delivered;
   const ratio = total > 0 ? wasted / total : 0;
-  const failedRuns = runs.filter((r) => r.status && r.status !== "completed");
-  const unknownWaste = failedRuns.some((r) => tokensOf(r.usage) === null);
-  if (failedRuns.length === 0) return { kind: "clean" };
+  const failedRuns = nonDeliverable.filter((r) => r.status && r.status !== "completed");
+  const unknownWaste = nonDeliverable.some((r) => tokensOf(r.usage) === null);
   if (ratio >= REWORK_NOTICE) {
-    return { kind: "rework", ratio, failed: failedRuns.length, wasted, unknownWaste };
+    return { kind: "rework", ratio, failed: nonDeliverable.length, wasted, unknownWaste };
   }
-  return { kind: "failed", attempts: failedRuns.map((r) => r.attempt), wasted, unknownWaste };
+  return {
+    kind: "failed",
+    attempts: (failedRuns.length ? failedRuns : nonDeliverable).map((r) => r.attempt),
+    wasted,
+    unknownWaste,
+  };
 }

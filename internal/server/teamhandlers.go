@@ -224,8 +224,7 @@ func (s *Server) handleTeamOp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json"})
 		return
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
+	if _, err := s.teamEnsureJWT(); err != nil {
 		log.Printf("server: team op auth: %v", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -256,7 +255,7 @@ func (s *Server) handleTeamOp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	res, err := teamRPC(studioSocketPath(), jwt, method, params)
+	res, err := s.teamCall(method, params)
 	if err != nil {
 		log.Printf("server: team op %s: %v", in.Op, err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -306,13 +305,7 @@ func (s *Server) teamRunsReadProxy(w http.ResponseWriter, r *http.Request, metho
 		}
 		params["attempt"] = n
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		log.Printf("server: %s auth: %v", method, err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	res, err := teamRPC(studioSocketPath(), jwt, method, params)
+	res, err := s.teamCall(method, params)
 	if err == nil {
 		res, err = teamResult(res)
 	}
@@ -363,13 +356,7 @@ func (s *Server) handleTeamSpend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "team required"})
 		return
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		log.Printf("server: teams.spend auth: %v", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	res, err := teamRPC(studioSocketPath(), jwt, "teams.spend", map[string]any{"team": team})
+	res, err := s.teamCall("teams.spend", map[string]any{"team": team})
 	if err == nil {
 		res, err = teamResult(res)
 	}
@@ -403,10 +390,6 @@ func (s *Server) teamSend(team, from, to, body, msgType, replyTo string, mention
 	if body == "" {
 		return "", "", fmt.Errorf("team send body is required")
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		return "", "", err
-	}
 	if msgType == "" {
 		msgType = "text"
 	}
@@ -417,7 +400,7 @@ func (s *Server) teamSend(team, from, to, body, msgType, replyTo string, mention
 	if len(mentions) > 0 {
 		params["mentions"] = mentions
 	}
-	res, err := teamRPC(studioSocketPath(), jwt, "teams.send", params)
+	res, err := s.teamCall("teams.send", params)
 	if err != nil {
 		return "", "", err
 	}
@@ -435,11 +418,7 @@ func (s *Server) teamInbox(team, member string) ([]map[string]any, error) {
 	if member == "" {
 		return nil, fmt.Errorf("team inbox needs a member name")
 	}
-	jwt, err := s.teamEnsureJWT()
-	if err != nil {
-		return nil, err
-	}
-	res, err := teamRPC(studioSocketPath(), jwt, "teams.inbox", map[string]any{"team": team, "member": member})
+	res, err := s.teamCall("teams.inbox", map[string]any{"team": team, "member": member})
 	if err != nil {
 		return nil, err
 	}

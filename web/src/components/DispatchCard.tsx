@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Brain, CheckCircle, CirclePause, Clock, ExternalLink, Loader2, Maximize2, Receipt, X, XCircle } from "lucide-react";
+import { Bot, Brain, CheckCircle, CirclePause, Clock, Download, ExternalLink, Loader2, Maximize2, Receipt, X, XCircle } from "lucide-react";
 import type { DispatchRun, HarnessReport } from "../api";
 import { api } from "../api";
+import { artifactUrl, extractArtifactPaths } from "./artifactLinks";
 import DispatchBill from "./DispatchBill";
 import type { BrainActivity } from "./brainActivity";
 import TurnProgress from "./TurnProgress";
@@ -121,6 +122,7 @@ export function DispatchCard({ run, liveDetail, actions, onExpand }: {
         {run.status === "running" && <Loader2 size={13} className="dispatch-spin" aria-hidden="true" />}
         <Bot size={13} /><span>{run.worker}</span>
         {run.status !== "queued" && <><i>·</i>{duration(run.elapsed_s)}</>}
+        {(run.attempt ?? 0) > 1 && <span className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] font-medium text-amber-700 dark:text-amber-300" title="此任务存在返工重试">第 {run.attempt} 次</span>}
       </span>
       <div className="dispatch-actions">{actions}</div>
     </div>
@@ -174,10 +176,10 @@ function DispatchGuardReport({ convId }: { convId: number }) {
   </section>;
 }
 
-export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
-  run: DispatchRun; liveDetail?: string; onClose: () => void; onConversation?: () => void;
+export function DispatchDetails({ run, liveDetail, initialShowBill = false, onClose, onConversation }: {
+  run: DispatchRun; liveDetail?: string; initialShowBill?: boolean; onClose: () => void; onConversation?: () => void;
 }) {
-  const [showBill, setShowBill] = useState(false);
+  const [showBill, setShowBill] = useState(initialShowBill);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = dialog.current!;
@@ -207,11 +209,34 @@ export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
           {ended && <div><dt>Finished</dt><dd>{ended}</dd></div>}
           {run.status !== "queued" && <div><dt>Elapsed</dt><dd>{duration(run.elapsed_s)}</dd></div>}
           {reportedTokens > 0 && <div><dt>Reported tokens</dt><dd>{reportedTokens.toLocaleString()}</dd></div>}
-          {(!active || run.cost_usd > 0) && <div><dt>Reported cost</dt><dd>${run.cost_usd.toFixed(4)}</dd></div>}
+          {(!active || run.cost_usd > 0) && (
+            <div>
+              <dt>Reported cost</dt>
+              <dd>{run.agent === "agy" && run.cost_usd === 0 ? "不计费" : `$${run.cost_usd.toFixed(4)}`}</dd>
+            </div>
+          )}
         </dl>
         {fields.map(([label,content]) => content && <section key={label}>
           <h3>{label}</h3><p className={label === "Error" ? "dispatch-error-text" : ""}>{content}</p>
         </section>)}
+        {run.result && (() => {
+          const files = extractArtifactPaths(run.result);
+          if (files.length === 0) return null;
+          return (
+            <section>
+              <h3>附件</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {files.map((f) => (
+                  <a key={f.path} href={artifactUrl(f.path, true)} download={f.name} title={`下载 ${f.path}`}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200">
+                    <Download size={12} className="shrink-0 text-indigo-500" />
+                    <span className="truncate">{f.name}</span>
+                  </a>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
         {showBill && run.work_item_id && <DispatchBill workItemId={run.work_item_id} />}
         <DispatchGuardReport convId={run.conversation_id} />
       </div>
@@ -221,7 +246,7 @@ export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
             work item. RFC-012 1b review: no second stacked window. */}
         {run.work_item_id &&
           <button type="button" onClick={() => setShowBill(v => !v)}>
-            <Receipt size={13} />{showBill ? "收起床单" : "任务账单"}
+            <Receipt size={13} />{showBill ? "收起账单" : "任务账单"}
           </button>}
         {onConversation && <button type="button" onClick={onConversation}><ExternalLink size={13} />Open conversation</button>}
       </footer>

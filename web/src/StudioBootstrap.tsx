@@ -36,7 +36,7 @@ export function StudioStatusCard({ showRunningChip = false }: { showRunningChip?
       </div>
     );
   }
-  if (studio.installed && studio.daemon_running) {
+  if (studio.daemon_running) {
     if (!showRunningChip) return null;
     return (
       <p className="flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">

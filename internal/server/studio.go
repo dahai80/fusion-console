@@ -86,10 +86,9 @@ type studioStatusOut struct {
 
 func (s *Server) handleStudioStatus(w http.ResponseWriter, r *http.Request) {
 	dir := studioDir()
-	// Installed = some candidate interpreter (workspace venv, Homebrew
-	// formula venv, or system python3) can import agent_runtime — pip
-	// metadata lies after partial installs, the import does not.
-	installed := studioInstalled(dir)
+	// Installed = some candidate interpreter (console-managed venv, workspace
+	// venv, Homebrew formula venv, or system python3) can import agent_runtime.
+	installed := s.studioInstalledWithManaged(dir)
 	phase, logs, jobErr := s.studioInstall.snapshot()
 	writeJSON(w, http.StatusOK, studioStatusOut{
 		Installed:     installed,
@@ -149,6 +148,25 @@ func studioPythonCandidates(dir string) []string {
 	return append(out, "python3")
 }
 
+func (s *Server) allStudioPythonCandidates(dir string) []string {
+	out := []string{}
+	if s != nil && s.cfgDir != "" {
+		if p := venvBin(s.managedVenvDir(), "python"); fileExists(p) {
+			out = append(out, p)
+		}
+	}
+	return append(out, studioPythonCandidates(dir)...)
+}
+
+func (s *Server) studioInstalledWithManaged(dir string) bool {
+	for _, py := range s.allStudioPythonCandidates(dir) {
+		if exec.Command(py, "-c", "import agent_runtime").Run() == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // studioInstalled reports whether any candidate interpreter can import
 // agent_runtime — the authoritative check regardless of install method.
 func studioInstalled(dir string) bool {
@@ -162,13 +180,13 @@ func studioInstalled(dir string) bool {
 
 // startStudioDaemon launches the daemon: via the workspace start.sh when the
 // checkout exists, otherwise detached under the first interpreter that has
-// agent_runtime importable (PyPI / Homebrew installs have no start.sh).
+// agent_runtime importable (PyPI / Homebrew / managed venv installs have no start.sh).
 func (s *Server) startStudioDaemon(ctx context.Context, st *ragInstallState, dir string) error {
 	if dir != "" && fileExists(filepath.Join(dir, "start.sh")) {
 		return runStream(ctx, st, dir, "bash", "start.sh", "start")
 	}
 	python := "python3"
-	for _, py := range studioPythonCandidates(dir) {
+	for _, py := range s.allStudioPythonCandidates(dir) {
 		if exec.Command(py, "-c", "import agent_runtime").Run() == nil {
 			python = py
 			break
