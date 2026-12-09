@@ -127,7 +127,10 @@ for t in "${TARGETS[@]}"; do
         rm -rf "$d"
     else
         stage_dir "fusion-console-$VERSION-$t" "bin/fusion-console-$t" "$GW"
-        (cd "$DIST" && tar -czf "fusion-console-$VERSION-$t.tar.gz" "fusion-console-$VERSION-$t")
+        # Strip macOS metadata: COPYFILE_DISABLE drops ._ AppleDouble files,
+        # --no-xattrs drops LIBARCHIVE.xattr.* pax headers that GNU tar warns
+        # about ("Ignoring unknown extended header keyword") on Linux.
+        (cd "$DIST" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "fusion-console-$VERSION-$t.tar.gz" "fusion-console-$VERSION-$t")
         rm -rf "$DIST/fusion-console-$VERSION-$t"
     fi
     rm -rf "$gwtmp"
