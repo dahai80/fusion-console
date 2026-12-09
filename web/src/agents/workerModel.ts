@@ -32,6 +32,7 @@ const TOOL_LABELS: Record<string, string> = {
   opencode: "OpenCode",
   "fusion-code": "Fusion Code",
   atlascode: "AtlasCode",
+  agy: "agy",
 };
 
 export const toolLabel = (agent: string) => TOOL_LABELS[agent.toLowerCase()] ?? agent;
@@ -117,7 +118,9 @@ export function toSettings(d: WorkerDraft, workers: Pick<WorkerSettings, "name" 
     agent: d.agent,
     enabled: base?.enabled ?? true,
     isolation: d.place,
-    permission_mode: base?.permission_mode || "acceptEdits",
+    // agy print mode cannot prompt: any narrower mode auto-denies shell
+    // commands, which leaves a coding worker unable to build or test.
+    permission_mode: base?.permission_mode || (d.agent === "agy" ? "bypassPermissions" : "acceptEdits"),
     max_budget_usd: d.budget,
     provider_id: d.provider,
     model: d.model.trim(),

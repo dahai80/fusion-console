@@ -571,8 +571,8 @@ func (c *Config) Save(dir string) error {
 
 // DefaultAgents returns the built-in agent registry used on first run. All
 // entries carry Builtin so MergeBuiltinAgents can re-add missing ones to
-// older configs. atlascode arms the token budget cap because its result
-// events carry no cost when the endpoint has no pricing (cost cap only works
+// older configs. atlascode and agy arm the token budget cap because their result
+// events carry no cost (cost cap only works
 // once cost data flows).
 func DefaultAgents() []AgentSettings {
 	return []AgentSettings{
@@ -581,6 +581,10 @@ func DefaultAgents() []AgentSettings {
 		{Name: "codex", Command: "codex", PermissionMode: "dontAsk", Enabled: true, MaxBudgetUSD: 5, Builtin: true},
 		{Name: "opencode", Command: "opencode", PermissionMode: "dontAsk", Enabled: true, MaxBudgetUSD: 5, Builtin: true},
 		{Name: "atlascode", Command: "atlascode", PermissionMode: "acceptEdits", Enabled: true, MaxBudgetUSD: 5, MaxBudgetTokens: 2_000_000, Builtin: true},
+		// agy (Google) runs on the user's own Google login and reports no cost,
+		// so the token cap is the budget guard. Print mode cannot prompt, so
+		// anything short of bypassPermissions auto-denies shell commands.
+		{Name: "agy", Command: "agy", PermissionMode: "bypassPermissions", Enabled: true, MaxBudgetUSD: 5, MaxBudgetTokens: 2_000_000, Builtin: true},
 	}
 }
 

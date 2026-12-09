@@ -984,6 +984,12 @@ func (s *Server) providerEnv(cli string, wk *config.WorkerConfig) (map[string]st
 			prov = &s.cfg.Provider[i]
 		}
 	}
+	if as := s.agentSettings(cli); agent.ProtocolFor(as.Name, as.Protocol) == agent.ProtocolAgyStreamJSON {
+		// agy only runs on its own Google login; there is no endpoint/key
+		// override to inject. Keep the model, report the ignored binding.
+		log.Printf("orchestrator: worker %s: agy ignores provider %s, using its own login", cli, pid)
+		return nil, strings.TrimSpace(agentModel), "agy runs on its own Google login — provider " + pid + " is ignored for " + cli
+	}
 	if prov == nil || !prov.Enabled {
 		log.Printf("orchestrator: worker %s: provider %s not found or disabled, using CLI default", cli, pid)
 		return nil, "", "configured provider " + pid + " not found or disabled for " + cli + " — falling back to the CLI default login/model"

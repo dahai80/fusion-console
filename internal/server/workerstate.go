@@ -95,7 +95,7 @@ var (
 
 // agentProcessNames are the CLI commands a worker dispatch can spawn.
 var agentProcessNames = map[string]bool{
-	"claude": true, "codex": true, "opencode": true, "fusion": true,
+	"claude": true, "codex": true, "opencode": true, "fusion": true, "agy": true,
 }
 
 // discoverOrphans finds live agent CLI processes and maps their working
