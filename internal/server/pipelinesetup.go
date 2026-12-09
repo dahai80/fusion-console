@@ -58,8 +58,10 @@ import (
 // counts only review verdicts on the current artifact version, which the
 // real review leg relies on to let a redone stage pass; v0.1.8 adds build
 // stages — stages[].kind: build writes the runnable product into
-// <project>/app/ and fails the run when nothing was written).
-const factoryAIPinnedVersion = "v0.1.8"
+// <project>/product/ and fails the run when nothing was written; v0.1.9
+// moves the product dir off "app", which agent-studio's framing calls
+// read-only, so members write where the drawer previews).
+const factoryAIPinnedVersion = "v0.1.9"
 
 // factoryAIPermMapVersion is the first daemon release that translates the
 // Claude permission names to agent-studio's names at teams.register.
