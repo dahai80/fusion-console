@@ -1,9 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Clock, CloudOff, Loader2, PanelRightClose, TriangleAlert } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Activity, Check, Clock, CloudOff, PanelRightClose, TriangleAlert } from "lucide-react";
 import type { DispatchRun } from "../api";
+import {
+  clampNum,
+  classifyEventTransition,
+  deriveFloatView,
+  snapFloatPos,
+  type FloatIconKind,
+  type FloatPos,
+  type FloatView,
+} from "./dispatchFloatState";
 import "./dispatch-float.css";
 
 const desktopQuery = window.matchMedia("(min-width: 48rem)");
+const hoverFineQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
 // v2: the desktop rail now starts collapsed behind the floating status pill;
 // the new key drops the old "expanded unless collapsed" default.
 const preferenceKey = "fc-dispatch-rail-v2";
@@ -27,73 +37,129 @@ export function useDispatchRail() {
   return { desktop, open: desktop ? docked : drawer, setOpen };
 }
 
-type Tone = "ok" | "busy" | "alert" | "wait";
-type FloatPos = { side: "left" | "right"; y: number };
 const floatPosKey = "fc-dispatch-float-pos";
 const DRAG_SLOP = 6;
+const ORBIT_R = 27.5;
+const ORBIT_C = 2 * Math.PI * ORBIT_R;
 
 function readFloatPos(): FloatPos {
   try {
     const p = JSON.parse(localStorage.getItem(floatPosKey) || "null");
     if ((p?.side === "left" || p?.side === "right") && typeof p.y === "number") {
-      return { side: p.side, y: Math.min(1, Math.max(0, p.y)) };
+      return { side: p.side, y: clampNum(p.y, 0, 1) };
     }
   } catch { /* fall through to the default corner */ }
   return { side: "right", y: 0 };
 }
 
-// DispatchFloat is the floating task-status bubble over the message list,
-// shown whenever the dispatch rail is closed, on phones and desktops alike.
-// It carries no visible text: colour and shape say the state (green circle +
-// check = everything finished fine, amber circle + spinning ring = work is
-// running or queued, red rounded square + alert = something needs a look),
-// the accessible name and tooltip carry the full counts. Mouse and touch can
-// drag it; it snaps to the nearer side edge and remembers where it was put.
-// A press that moved past DRAG_SLOP is a drag and never opens the rail.
-export function DispatchFloat({ runs, stale, onOpen }: {
-  runs: DispatchRun[] | null; stale: boolean; onOpen: () => void;
-}) {
-  const counts = { running: 0, queued: 0, issues: 0, done: 0 };
-  for (const run of runs ?? []) {
-    const group = run.status === "blocked" || run.status === "error" ? "issues" : run.status;
-    counts[group]++;
+function FloatGlyph({ kind }: { kind: FloatIconKind }) {
+  switch (kind) {
+    case "activity": return <Activity aria-hidden="true" />;
+    case "clock": return <Clock aria-hidden="true" />;
+    case "alert": return <TriangleAlert aria-hidden="true" />;
+    case "offline": return <CloudOff aria-hidden="true" />;
+    default: return <Check aria-hidden="true" />;
   }
-  let tone: Tone = "ok";
-  let Icon = Check;
-  let badge = 0;
-  let note = "";
-  if (stale) { tone = "alert"; Icon = CloudOff; note = runs ? "任务状态等待刷新" : "暂时无法获取任务状态"; }
-  else if (!runs) { tone = "wait"; Icon = Clock; note = "正在读取任务状态"; }
-  else if (counts.issues) { tone = "alert"; Icon = TriangleAlert; badge = counts.issues; }
-  else if (counts.running || counts.queued) { tone = "busy"; Icon = counts.running ? Loader2 : Clock; badge = counts.running + counts.queued; }
-  else if (!runs.length) note = "暂无任务";
-  const summary = [note, runs?.length ? `${counts.running} 运行中，${counts.queued} 排队，${counts.issues} 异常，${counts.done} 已完成` : ""]
-    .filter(Boolean).join(" · ");
+}
+
+function formatBadge(n: number): string {
+  return n > 99 ? "99+" : String(n);
+}
+
+type GestureState = {
+  id: number;
+  sx: number;
+  sy: number;
+  ox: number;
+  oy: number;
+  moved: boolean;
+  x: number;
+  y: number;
+  lastX: number;
+  lastY: number;
+  lastT: number;
+  vx: number;
+  vy: number;
+};
+
+// DispatchFloat is the floating task-status orb over the message list,
+// shown whenever the dispatch rail is closed on phones and desktops alike.
+// Colour, radial gradient, shape, and orbital motion carry all states without
+// visible text on the orb:
+//   - ok:    emerald circle + check
+//   - busy:  amber circle + fluid orbital comet (or dashed orbit when queued)
+//   - mixed: radial crimson core blooming into amber rim + orbital comet + dual badges
+//   - alert: crimson rounded square + alert (or offline) + calm radar pulse
+//   - wait:  neutral frosted circle while initial snapshot loads
+// Mouse and touch can drag it with velocity-aware edge snapping; a frosted
+// quick-peek card surfaces counts and top active/issue items on desktop hover.
+export function DispatchFloat({ runs, stale, hidden = false, onOpen }: {
+  runs: DispatchRun[] | null; stale: boolean; hidden?: boolean; onOpen: () => void;
+}) {
+  const view = useMemo(() => deriveFloatView(runs, stale), [runs, stale]);
 
   const wrap = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(readFloatPos);
   const [box, setBox] = useState<{ w: number; h: number; s: number } | null>(null);
+  const [ready, setReady] = useState(false);
   const [live, setLive] = useState<{ x: number; y: number } | null>(null);
-  const gesture = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean; x: number; y: number } | null>(null);
+  const [peek, setPeek] = useState(false);
+  const [eventAnim, setEventAnim] = useState<{ kind: "done" | "alert"; seq: number } | null>(null);
+
+  const gesture = useRef<GestureState | null>(null);
   const draggedAt = useRef(0);
+  const prevView = useRef<FloatView | null>(null);
+  const peekTimer = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const el = wrap.current;
     const parent = el?.parentElement;
     if (!el || !parent) return;
-    const measure = () => setBox({ w: parent.clientWidth, h: parent.clientHeight, s: el.offsetWidth || 44 });
+    const measure = () => setBox({ w: parent.clientWidth, h: parent.clientHeight, s: el.offsetWidth || 46 });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(parent);
     return () => ro.disconnect();
   }, []);
 
-  const margin = box && box.w < 480 ? 8 : 12;
+  // Enable snap transform transitions only after the first measured paint so
+  // the orb never slides across the viewport from (0, 0) on initial mount.
+  useEffect(() => {
+    if (!box || ready) return;
+    const id = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(id);
+  }, [box, ready]);
+
+  // Trigger a one-shot completion bloom or alert attention pulse when state
+  // crosses a meaningful threshold.
+  useEffect(() => {
+    const kind = classifyEventTransition(prevView.current, view);
+    prevView.current = view;
+    if (!kind) return;
+    setEventAnim((prev) => ({ kind, seq: (prev?.seq ?? 0) + 1 }));
+    const timer = window.setTimeout(() => setEventAnim(null), 740);
+    return () => window.clearTimeout(timer);
+  }, [view]);
+
+  useEffect(() => {
+    if (hidden) {
+      if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
+      setPeek(false);
+      gesture.current = null;
+      setLive(null);
+    }
+  }, [hidden]);
+
+  useEffect(() => () => {
+    if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
+  }, []);
+
+  const margin = box && box.w < 480 ? 13 : 16;
   function clamp(x: number, y: number) {
     if (!box) return { x, y };
     return {
-      x: Math.min(Math.max(margin, x), Math.max(margin, box.w - box.s - margin)),
-      y: Math.min(Math.max(margin, y), Math.max(margin, box.h - box.s - margin)),
+      x: clampNum(x, margin, Math.max(margin, box.w - box.s - margin)),
+      y: clampNum(y, margin, Math.max(margin, box.h - box.s - margin)),
     };
   }
   function place(p: FloatPos) {
@@ -103,25 +169,76 @@ export function DispatchFloat({ runs, stale, onOpen }: {
   }
   const at = live ?? place(pos);
 
+  function clearPeekTimer() {
+    if (peekTimer.current !== null) {
+      window.clearTimeout(peekTimer.current);
+      peekTimer.current = null;
+    }
+  }
+  function schedulePeek(show: boolean, delay: number) {
+    clearPeekTimer();
+    if (delay <= 0) { setPeek(show); return; }
+    peekTimer.current = window.setTimeout(() => {
+      peekTimer.current = null;
+      setPeek(show);
+    }, delay);
+  }
+
   function onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+    if (hidden) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    gesture.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: at.x, oy: at.y, moved: false, x: at.x, y: at.y };
+    schedulePeek(false, 0);
+    const now = performance.now();
+    gesture.current = {
+      id: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: at.x,
+      oy: at.y,
+      moved: false,
+      x: at.x,
+      y: at.y,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastT: now,
+      vx: 0,
+      vy: 0,
+    };
     // Mouse has no implicit capture: without this a quick drag leaves the
     // button before crossing DRAG_SLOP and the moves never arrive.
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   }
+
   function onPointerMove(e: React.PointerEvent<HTMLButtonElement>) {
     const g = gesture.current;
     if (!g || g.id !== e.pointerId) return;
-    const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+    const dx = e.clientX - g.sx;
+    const dy = e.clientY - g.sy;
     if (!g.moved) {
       if (Math.hypot(dx, dy) < DRAG_SLOP) return;
       g.moved = true;
     }
+    const now = performance.now();
+    const dt = now - g.lastT;
+    if (dt > 0 && dt < 120) {
+      const ivx = (e.clientX - g.lastX) / dt;
+      const ivy = (e.clientY - g.lastY) / dt;
+      g.vx = g.vx * 0.4 + ivx * 0.6;
+      g.vy = g.vy * 0.4 + ivy * 0.6;
+    } else if (dt >= 120) {
+      g.vx = 0;
+      g.vy = 0;
+    }
+    g.lastX = e.clientX;
+    g.lastY = e.clientY;
+    g.lastT = now;
+
     const next = clamp(g.ox + dx, g.oy + dy);
-    g.x = next.x; g.y = next.y;
+    g.x = next.x;
+    g.y = next.y;
     setLive(next);
   }
+
   function onPointerEnd(e: React.PointerEvent<HTMLButtonElement>) {
     const g = gesture.current;
     if (!g || g.id !== e.pointerId) return;
@@ -129,30 +246,152 @@ export function DispatchFloat({ runs, stale, onOpen }: {
     if (!g.moved) return;
     draggedAt.current = Date.now();
     if (box) {
-      const span = Math.max(1, box.h - box.s - 2 * margin);
-      const next: FloatPos = { side: g.x + box.s / 2 < box.w / 2 ? "left" : "right", y: Math.min(1, Math.max(0, (g.y - margin) / span)) };
+      const staleVelocity = performance.now() - g.lastT > 85;
+      const vel = staleVelocity ? { vx: 0, vy: 0 } : { vx: g.vx, vy: g.vy };
+      const next = snapFloatPos({ x: g.x, y: g.y }, vel, box, margin);
       setPos(next);
       try { localStorage.setItem(floatPosKey, JSON.stringify(next)); } catch { /* position stays for this tab */ }
     }
     setLive(null);
   }
+
   function onClick() {
+    if (hidden) return;
     // The click that ends a drag lands on the button too; swallow it.
     if (Date.now() - draggedAt.current < 400) return;
+    schedulePeek(false, 0);
     onOpen();
   }
 
-  return <div ref={wrap} className="dispatch-float" data-tone={tone} data-dragging={live ? "" : undefined}
-    style={{ transform: `translate3d(${at.x}px,${at.y}px,0)`, visibility: box ? undefined : "hidden" }}>
-    <span id="dispatch-counts" role="status" aria-atomic="true" className="sr-only">{summary}</span>
-    <button type="button" id="dispatch-toggle" aria-controls="dispatch-rail" aria-expanded={false}
-      aria-label="展开任务状态" aria-describedby="dispatch-counts" title={summary}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}
-      onClick={onClick}>
-      <Icon aria-hidden="true" />
-      {badge > 0 && <b className="dispatch-float-count" aria-hidden="true">{badge > 99 ? "99+" : badge}</b>}
-    </button>
-  </div>;
+  const vpos = pos.y < 0.25 ? "top" : pos.y > 0.75 ? "bottom" : "mid";
+  const showPeek = peek && !live && !hidden;
+  const { counts } = view;
+  const peekStats = [
+    counts.running > 0 ? { key: "running", dot: "running", label: `${counts.running} 运行中` } : null,
+    counts.queued > 0 ? { key: "queued", dot: "queued", label: `${counts.queued} 排队` } : null,
+    counts.issues > 0 ? { key: "issues", dot: "issues", label: `${counts.issues} 异常` } : null,
+    counts.done > 0 ? { key: "done", dot: "done", label: `${counts.done} 已完成` } : null,
+  ].filter(Boolean) as Array<{ key: string; dot: string; label: string }>;
+
+  return (
+    <div
+      ref={wrap}
+      className="dispatch-float"
+      data-tone={view.tone}
+      data-ring={view.ring}
+      data-side={pos.side}
+      data-vpos={vpos}
+      data-ready={ready ? "" : undefined}
+      data-dragging={live ? "" : undefined}
+      data-hidden={hidden ? "" : undefined}
+      data-event={eventAnim?.kind}
+      data-peek={showPeek ? "" : undefined}
+      aria-hidden={hidden || undefined}
+      style={{ transform: `translate3d(${at.x}px,${at.y}px,0)`, visibility: box ? undefined : "hidden" }}
+      onMouseEnter={() => {
+        if (!hidden && !live && hoverFineQuery.matches) schedulePeek(true, 150);
+      }}
+      onMouseLeave={() => schedulePeek(false, 90)}
+    >
+      <span id="dispatch-counts" role="status" aria-atomic="true" className="sr-only">
+        {view.summary}
+      </span>
+      <button
+        type="button"
+        id="dispatch-toggle"
+        className="dispatch-float-btn"
+        tabIndex={hidden ? -1 : 0}
+        aria-controls="dispatch-rail"
+        aria-expanded={false}
+        aria-label="展开任务状态"
+        aria-describedby="dispatch-counts"
+        onFocus={(e) => {
+          if (!hidden && !live && e.currentTarget.matches(":focus-visible")) schedulePeek(true, 0);
+        }}
+        onBlur={() => schedulePeek(false, 0)}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onClick={onClick}
+      >
+        <span className="df-aura" aria-hidden="true" />
+        {eventAnim && <span key={eventAnim.seq} className="df-burst" aria-hidden="true" />}
+        <svg className="df-orbit" viewBox="0 0 60 60" aria-hidden="true">
+          <circle className="df-orbit-track" cx="30" cy="30" r={ORBIT_R} />
+          <circle
+            className="df-orbit-progress"
+            cx="30"
+            cy="30"
+            r={ORBIT_R}
+            transform="rotate(-90 30 30)"
+            strokeDasharray={ORBIT_C}
+            strokeDashoffset={ORBIT_C * (1 - view.progress)}
+            style={{ opacity: view.progress > 0 ? 1 : 0 }}
+          />
+          <g className="df-orbit-spin">
+            <circle className="df-orbit-comet" cx="30" cy="30" r={ORBIT_R} />
+          </g>
+          <circle className="df-orbit-dash" cx="30" cy="30" r={ORBIT_R} />
+        </svg>
+        <span className="df-glyph" key={view.icon}>
+          <FloatGlyph kind={view.icon} />
+        </span>
+        {view.activeBadge > 0 && (
+          <b
+            key={`a-${view.activeBadge}`}
+            className="dispatch-float-count"
+            data-kind="active"
+            aria-hidden="true"
+          >
+            {formatBadge(view.activeBadge)}
+          </b>
+        )}
+        {view.issueBadge > 0 && (
+          <b
+            key={`i-${view.issueBadge}`}
+            className="dispatch-float-count"
+            data-kind={view.tone === "mixed" ? "issue-sub" : "issue"}
+            aria-hidden="true"
+          >
+            {formatBadge(view.issueBadge)}
+          </b>
+        )}
+      </button>
+
+      <div className="df-peek" role="tooltip" aria-hidden={!showPeek}>
+        {view.note && (
+          <div className="df-peek-note" data-alert={stale ? "" : undefined}>
+            {view.note}
+          </div>
+        )}
+        {peekStats.length > 0 && (
+          <div className="df-peek-stats">
+            {peekStats.map((s) => (
+              <span key={s.key} className="df-peek-stat">
+                <i className="df-dot" data-dot={s.dot} aria-hidden="true" />
+                {s.label}
+              </span>
+            ))}
+          </div>
+        )}
+        {view.highlights.length > 0 && (
+          <ul className="df-peek-list">
+            {view.highlights.map((item) => (
+              <li key={item.id} className="df-peek-item">
+                <i
+                  className="df-dot"
+                  data-dot={item.status === "error" || item.status === "blocked" ? "issues" : item.status}
+                  aria-hidden="true"
+                />
+                <span>{item.label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function DispatchRail({ desktop, open, onClose, headerActions, children }: {
