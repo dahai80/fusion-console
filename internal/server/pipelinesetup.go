@@ -1183,7 +1183,67 @@ func (s *Server) pipelineSelfHeal() {
 		default:
 			log.Printf("server: pipeline supervisor: daemon restart failed: %v", err)
 		}
+	} else if prev, running := s.staleEngineVersion(); running != "" && s.pipelineRunsIdle() {
+		// A console update raised factoryAIPinnedVersion but the old daemon is
+		// still answering, so nothing above fires and the new engine never
+		// takes over until a reboot. Rerun setup while no stage is running: it
+		// downloads the pinned engine first, then swaps the daemon in seconds.
+		st.mu.Lock()
+		due := engineReinstallDue(prev, st.autoReinstallAt, time.Now())
+		if due && !st.running {
+			st.autoReinstallAt = time.Now()
+			st.running = true
+			st.steps = newSetupSteps()
+			st.errMsg, st.errRaw = "", ""
+			st.logs = nil
+			go s.runPipelineSetup()
+		} else {
+			due = false
+		}
+		st.mu.Unlock()
+		if due {
+			log.Printf("server: pipeline supervisor: running engine v%s is older than pinned %s, upgrading", running, factoryAIPinnedVersion)
+		}
 	}
+}
+
+// staleEngineVersion reports the binary the running daemon was set up from
+// and its version when that version is below the pinned one ("" otherwise).
+func (s *Server) staleEngineVersion() (string, string) {
+	if s.cfg == nil {
+		return "", ""
+	}
+	prev := strings.TrimSpace(s.cfg.FactoryAI.Binary)
+	if prev == "" {
+		return "", ""
+	}
+	v := factoryAIVersionOf(expandSocketPath(prev))
+	if !engineOlderThanPin(v) {
+		return prev, ""
+	}
+	return prev, v
+}
+
+// engineOlderThanPin is true only for a known version below the pin; an
+// unreadable version is left alone rather than triggering a reinstall loop.
+func engineOlderThanPin(v string) bool {
+	return v != "" && !versionAtLeast(v, factoryAIPinnedVersion)
+}
+
+// pipelineRunsIdle reports whether the daemon has no stage run in flight, so
+// restarting it cannot cut a member off mid-run. Errors count as busy.
+func (s *Server) pipelineRunsIdle() bool {
+	res, err := s.factoryAI.runList("")
+	return err == nil && runsIdle(res.Runs)
+}
+
+func runsIdle(runs []runRow) bool {
+	for _, r := range runs {
+		if r.Status == "running" {
+			return false
+		}
+	}
+	return true
 }
 
 // engineAutoReinstallEvery throttles supervisor-initiated setup so a failing

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -22,5 +23,32 @@ func TestEngineReinstallDue(t *testing.T) {
 		if got := engineReinstallDue(c.prev, c.last, now); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestEngineOlderThanPin(t *testing.T) {
+	cases := map[string]bool{
+		"":      false,
+		"0.1.4": true,
+		"0.1.9": true,
+		strings.TrimPrefix(factoryAIPinnedVersion, "v"): false,
+		"9.9.9": false,
+	}
+	for v, want := range cases {
+		if got := engineOlderThanPin(v); got != want {
+			t.Errorf("engineOlderThanPin(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+func TestRunsIdle(t *testing.T) {
+	if !runsIdle(nil) {
+		t.Error("no runs should be idle")
+	}
+	if !runsIdle([]runRow{{Status: "ok"}, {Status: "error"}}) {
+		t.Error("finished runs should be idle")
+	}
+	if runsIdle([]runRow{{Status: "ok"}, {Status: "running"}}) {
+		t.Error("a running stage must block the engine swap")
 	}
 }
