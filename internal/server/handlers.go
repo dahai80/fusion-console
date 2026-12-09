@@ -1154,7 +1154,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if rangeID == "" {
 		rangeID = "week"
 	}
-	data, err := s.store.UsageDashboard(s.auth.User(r), rangeID, s.workerNames()...)
+	tz, ok := viewerTZ(w, r)
+	if !ok {
+		return
+	}
+	data, err := s.store.UsageDashboard(s.auth.User(r), rangeID, tz, s.workerNames()...)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1166,14 +1170,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 // totals and today's hourly curve behind the overview usage charts. tz is
 // the viewer's UTC offset in minutes (JS: -new Date().getTimezoneOffset()).
 func (s *Server) handleDashboardSeries(w http.ResponseWriter, r *http.Request) {
-	tz := 0
-	if v := r.URL.Query().Get("tz"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tz must be minutes east of UTC"})
-			return
-		}
-		tz = n
+	tz, ok := viewerTZ(w, r)
+	if !ok {
+		return
 	}
 	data, err := s.store.UsageSeries(s.auth.User(r), tz, s.workerNames()...)
 	if err != nil {
@@ -1181,6 +1180,23 @@ func (s *Server) handleDashboardSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
+}
+
+// viewerTZ reads the viewer's UTC offset in minutes from ?tz= (JS:
+// -new Date().getTimezoneOffset()). Without it the console host's own zone
+// applies — the console runs on the user's machine, so that is their day too.
+func viewerTZ(w http.ResponseWriter, r *http.Request) (int, bool) {
+	v := r.URL.Query().Get("tz")
+	if v == "" {
+		_, off := time.Now().Zone()
+		return off / 60, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tz must be minutes east of UTC"})
+		return 0, false
+	}
+	return n, true
 }
 
 // workerNames lists configured worker names as they appear in the cost log

@@ -394,28 +394,46 @@ type usageBucket struct {
 
 // UsageDashboard derives the timeline, daily activity and per-worker sums from
 // one user-scoped SQLite result. Legacy MCP rows keep their original attribution.
-func (s *Store) UsageDashboard(user, rangeID string, workers ...string) (map[string]any, error) {
-	today := time.Now().UTC()
+// tzOffsetMin is the viewer's UTC offset in minutes (Taipei = 480): "today",
+// day buckets and the hour axis follow the viewer's wall clock, so usage at
+// 00:00–08:00 Taipei lands on that day instead of the previous UTC day.
+func (s *Store) UsageDashboard(user, rangeID string, tzOffsetMin int, workers ...string) (map[string]any, error) {
+	return s.usageDashboardAt(time.Now(), user, rangeID, tzOffsetMin, workers...)
+}
+
+func (s *Store) usageDashboardAt(now time.Time, user, rangeID string, tzOffsetMin int, workers ...string) (map[string]any, error) {
+	if tzOffsetMin < -14*60 || tzOffsetMin > 14*60 {
+		return nil, fmt.Errorf("store: tz offset %d out of range", tzOffsetMin)
+	}
+	loc := time.FixedZone("viewer", tzOffsetMin*60)
+	local := now.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	end := today.Format(time.DateOnly)
 	start, unit, timestampLen := "", "day", 10
+	var from time.Time
 	switch rangeID {
 	case "today":
-		start, unit, timestampLen = end, "hour", 13
+		from, unit, timestampLen = today, "hour", 13
 	case "week":
-		start = today.AddDate(0, 0, -6).Format(time.DateOnly)
+		from = today.AddDate(0, 0, -6)
 	case "month":
-		start = today.AddDate(0, 0, -29).Format(time.DateOnly)
+		from = today.AddDate(0, 0, -29)
 	case "all":
 		unit = "month"
 	default:
 		return nil, fmt.Errorf("store: unknown range %q", rangeID)
 	}
-	rows, err := s.db.Query(`SELECT substr(created_at,1,?), source, COUNT(*),
+	fromQ := ""
+	if !from.IsZero() {
+		start, fromQ = from.Format(time.DateOnly), from.UTC().Format(time.RFC3339)
+	}
+	rows, err := s.db.Query(`SELECT substr(COALESCE(strftime('%Y-%m-%d %H', created_at, ?), ''),1,?), source, COUNT(*),
           SUM(CASE WHEN tokens_in > 0 OR tokens_out > 0 THEN 1 ELSE 0 END),
           SUM(tokens_in), SUM(tokens_out), SUM(cost_usd)
         FROM cost_log WHERE (user = ? OR user = 'mcp-brain')
           AND created_at >= ? AND created_at < ?
-        GROUP BY 1,2 ORDER BY 1,2`, timestampLen, user, start, today.AddDate(0, 0, 1).Format(time.DateOnly))
+        GROUP BY 1,2 ORDER BY 1,2`, fmt.Sprintf("%+d minutes", tzOffsetMin), timestampLen, user, fromQ,
+		today.AddDate(0, 0, 1).UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}

@@ -69,6 +69,9 @@ func (s *Server) orchestratorPrompt() string {
 	b.WriteString(orchestratorSystemPrompt)
 	b.WriteString("\n\nYour workspace configuration (already set up — never ask the user for these):\n")
 	b.WriteString("- Brain workspace root (read_artifact sandbox and worktree parent): " + s.agentsRoot() + "\n")
+	now := time.Now()
+	b.WriteString("- Today: " + now.Format("2006-01-02 Monday") + " (console host local time, UTC" + now.Format("-07:00") +
+		"). Resolve today/今日/this week from this date, e.g. weekly_report start/end.\n")
 	if repo := strings.TrimSpace(orch.BrainRepo); repo != "" {
 		if isRepoURL(repo) {
 			b.WriteString("- Brain code source: GitHub repo " + repo + ", synced before every dispatch into " + filepath.Join(s.brainBaseDir(), "repo") + "\n")
