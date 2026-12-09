@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { AgentInfo, WorkerSettings, WorkerStatus } from "../api";
 import {
-  agoText, budgetChoices, draftFrom, elapsedText, emptyDraft, mergeRows, modelText, modelValue, nextName, parseModelValue, placeText, repoLabel, summaryText, toSettings, toolChoices, validate,
+  agoText, budgetChoices, draftFrom, elapsedText, emptyDraft, isSubscriptionTool, mergeRows, modelText, modelValue, nextName, parseModelValue, placeText, repoLabel, summaryText, toSettings, toolChoices, validate,
 } from "./workerModel.ts";
 
 const tool = (name: string, detected: boolean, extra: Partial<AgentInfo> = {}): AgentInfo =>
@@ -115,4 +115,11 @@ test("model text names the provider and model in plain words", () => {
   assert.equal(modelText({ provider_id: "gw-glm", model: "" }, providers), "GLM 网关 · 默认模型");
   assert.equal(modelText({ provider_id: "gw-glm", model: "glm-5" }, providers), "GLM 网关 · glm-5");
   assert.equal(modelText({ provider_id: "gone", model: "x" }, providers), "gone · x");
+});
+
+test("subscription tools show no dollar cost", () => {
+  assert.equal(isSubscriptionTool("agy"), true);
+  assert.equal(isSubscriptionTool("AGY"), true);
+  assert.equal(isSubscriptionTool("claude"), false);
+  assert.equal(isSubscriptionTool("codex"), false);
 });

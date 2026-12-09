@@ -6,7 +6,7 @@ import { WorkerForm } from "./WorkerForm";
 import { Sheet, Switch, Tag, copyText, selectCls, updateOrchestrator, useFlash } from "./parts";
 import {
   MEMORY_LABELS, agoText, budgetChoices, draftFrom, elapsedText, emptyDraft, mergeRows, modelText, modelValue, parseModelValue, placeText, summaryText,
-  toSettings, tokensText, toolLabel, validate, workerKey,
+  SUBSCRIPTION_COST_HINT, SUBSCRIPTION_COST_LABEL, isSubscriptionTool, toSettings, tokensText, toolLabel, validate, workerKey,
   type WorkerDraft, type WorkerRow,
 } from "./workerModel";
 
@@ -149,7 +149,7 @@ function WorkerCard({ row, detected, expanded, onToggle, children }: {
           <p className="mt-1 truncate text-xs text-zinc-500 dark:text-zinc-400">{toolLabel(row.cfg.agent)} · {placeText(row.cfg)}</p>
           {st?.busy && st.task && <p className="mt-2 line-clamp-2 text-sm text-zinc-700 dark:text-zinc-200">{st.task}</p>}
           <p className="mt-2 text-xs text-zinc-400">
-            {st && st.calls > 0 ? `跑过 ${st.calls} 次 · ${tokensText(tokens)} tokens · $${(st.cost_usd ?? 0).toFixed(2)}${st.last_run ? ` · ${agoText(st.last_run)}` : ""}` : "还没跑过"}
+            {st && st.calls > 0 ? `跑过 ${st.calls} 次 · ${tokensText(tokens)} tokens · ${isSubscriptionTool(row.cfg.agent) ? "不计费" : `$${(st.cost_usd ?? 0).toFixed(2)}`}${st.last_run ? ` · ${agoText(st.last_run)}` : ""}` : "还没跑过"}
           </p>
         </div>
         <ChevronDown size={18} className={`mt-0.5 shrink-0 transition-transform duration-200 ${expanded ? "rotate-180 text-indigo-500" : "text-zinc-300 group-hover:text-zinc-500 dark:text-zinc-600"}`} />
@@ -399,12 +399,14 @@ function WorkerSheet({ row, onClose, agents, providers, workers, detected, onGoT
         </div>
 
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {[
+          {([
             ["跑过", st?.calls ? `${st.calls} 次` : "0 次"],
             ["Token", tokensText(tokens)],
-            ["花费", `$${(st?.cost_usd ?? 0).toFixed(2)}`],
+            ["花费", isSubscriptionTool(row.cfg.agent)
+              ? <span className="text-[11px] font-normal tracking-tight text-zinc-500 dark:text-zinc-400" title={SUBSCRIPTION_COST_HINT}>{SUBSCRIPTION_COST_LABEL}</span>
+              : `$${(st?.cost_usd ?? 0).toFixed(2)}`],
             ["上次", st?.last_run ? agoText(st.last_run) : "—"],
-          ].map(([k, v]) => (
+          ] as [string, React.ReactNode][]).map(([k, v]) => (
             <div key={k} className="rounded-xl bg-white px-3 py-2 ring-1 ring-zinc-200/80 dark:bg-zinc-900 dark:ring-zinc-800">
               <dt className="text-[11px] text-zinc-500 dark:text-zinc-400">{k}</dt>
               <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums">{v}</dd>

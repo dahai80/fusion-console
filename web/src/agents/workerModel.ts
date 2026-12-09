@@ -36,6 +36,12 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 export const toolLabel = (agent: string) => TOOL_LABELS[agent.toLowerCase()] ?? agent;
+// Tools that run on the user's own subscription and never report a dollar
+// cost: showing their cost_usd would read as a misleading "$0.00".
+const SUBSCRIPTION_TOOLS = new Set(["agy"]);
+export const isSubscriptionTool = (agent: string) => SUBSCRIPTION_TOOLS.has(agent.toLowerCase());
+export const SUBSCRIPTION_COST_LABEL = "谷歌会员 · 不计费";
+export const SUBSCRIPTION_COST_HINT = "agy 走你自己的谷歌会员，不回传美元成本";
 
 export const workerKey = (w: Pick<WorkerSettings, "name" | "agent">) => (w.name || "").trim() || w.agent;
 
