@@ -1500,7 +1500,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
 
 
         <div className="relative flex min-h-0 flex-1 flex-col">
-        {!rail.open && <DispatchFloat runs={runs} stale={dispatchStale} onOpen={() => rail.setOpen(true)} />}
+        <DispatchFloat runs={runs} stale={dispatchStale} hidden={rail.open} onOpen={() => rail.setOpen(true)} />
         <div ref={messageListRef} className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
           {entries.length === 0 && (
             <div className="flex h-full items-center justify-center text-sm text-zinc-400">
