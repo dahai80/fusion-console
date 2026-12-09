@@ -15,23 +15,30 @@ export function usePipelineActions(refresh: () => void) {
     const [busy, setBusy] = useState<string | null>(null);
     const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
 
-    // M1: dispatch one agent run on the task's current stage (run.dispatch is
-    // async — the notice reports the queued run, completion shows up on refresh).
-    const dispatchRun = (task: PipelineTask) => {
+    // M1: dispatch one agent run on the task's current or an earlier stage for
+    // rework (run.dispatch is async — completion shows up on refresh).
+    const dispatchRun = (task: PipelineTask, stageId?: string, stageName?: string) => {
+        const target = stageId ?? task.stageId;
+        const isRework = target !== task.stageId;
+        const isRedo = isRework || Boolean(task.runs?.[target]);
+        const label = stageName ? `「${stageName}」阶段` : "这一阶段";
         setConfirmReq({
-            title: "让 AI 开始这一阶段？",
-            body: `「${task.title}」会派给这一阶段的角色，按 token 计费。`,
-            confirmLabel: "开始",
-            onConfirm: () => dispatchRunConfirmed(task),
+            title: isRedo ? `重新让 AI 做${label}？` : `让 AI 开始${label}？`,
+            body: isRework
+                ? `「${task.title}」的${label}会派给对应角色返工重做，按 token 计费；完成后再重跑当前阶段即可。`
+                : `「${task.title}」会派给这一阶段的角色，按 token 计费。`,
+            confirmLabel: isRedo ? "重做" : "开始",
+            onConfirm: () => dispatchRunConfirmed(task, target, stageName),
         });
     };
 
-    const dispatchRunConfirmed = (task: PipelineTask) => {
-        setBusy(`run:${task.id}`);
+    const dispatchRunConfirmed = (task: PipelineTask, stageId: string, stageName?: string) => {
+        setBusy(`run:${task.id}:${stageId}`);
         setNotice(null);
-        api.pipelineRun(task.id, task.stageId)
+        api.pipelineRun(task.id, stageId)
             .then((res) => {
-                setNotice(`「${task.title}」已派给 AI（${res.status === "running" ? "进行中" : res.status}）`);
+                const s = stageName ? `（${stageName}）` : "";
+                setNotice(`「${task.title}」${s}已派给 AI（${res.status === "running" ? "进行中" : res.status}）`);
                 refresh();
             })
             .catch((err: unknown) => {

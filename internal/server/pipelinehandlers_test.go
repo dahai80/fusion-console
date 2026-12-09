@@ -1547,3 +1547,29 @@ func TestPipelineDaemonStartAlreadyRunning(t *testing.T) {
 		t.Fatalf("body = %#v, want already=true running=true", body)
 	}
 }
+
+func TestOpenStageFromEventsClearsGateFailedAfterArtifactRecorded(t *testing.T) {
+	evs := []auditEvent{
+		{Seq: 1, Type: "stage.started", Payload: map[string]any{"stage_id": "S4", "to_state": "running"}},
+		{Seq: 2, Type: "gate.failed", Payload: map[string]any{"stage_id": "S4", "to_state": "blocked", "reason": "gate G2: review verdict fail"}},
+	}
+	stage, failed, reason := openStageFromEvents(evs)
+	if stage != "S4" || !failed || reason != "gate G2: review verdict fail" {
+		t.Fatalf("before redo = (%q, %v, %q), want (S4, true, gate G2 reason)", stage, failed, reason)
+	}
+	// An artifact recorded for an earlier stage must NOT clear S4's gate failure.
+	evsOther := append(append([]auditEvent{}, evs...), auditEvent{
+		Seq: 3, Type: "artifact.recorded", Payload: map[string]any{"stage": "S3", "artifact": "build-report.md"},
+	})
+	if _, failed, _ := openStageFromEvents(evsOther); !failed {
+		t.Fatal("artifact.recorded on another stage must not clear S4 gateFailed")
+	}
+	// Redo run completing on S4 records a fresh artifact -> unblocks back to review/approval.
+	evsRedo := append(evsOther, auditEvent{
+		Seq: 4, Type: "artifact.recorded", Payload: map[string]any{"stage": "S4", "artifact": "acceptance-report.md"},
+	})
+	stage, failed, reason = openStageFromEvents(evsRedo)
+	if stage != "S4" || failed || reason != "" {
+		t.Fatalf("after redo = (%q, %v, %q), want (S4, false, empty)", stage, failed, reason)
+	}
+}

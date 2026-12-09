@@ -555,26 +555,40 @@ func pickReviewer(workers []bpWorker, role string) (string, error) {
 
 // openStageFromEvents derives the open stage run from the project event
 // trail: the last stage.started whose stage has no matching stage.completed,
-// plus whether a gate.failed was recorded on it.
-func openStageFromEvents(events []auditEvent) (stage string, gateFailed bool) {
+// plus whether a gate.failed is still active on it and its reason. A later
+// artifact.recorded on the same stage clears the gate-failed overlay because
+// a redo run produced a fresh artifact ready for review/approval.
+func openStageFromEvents(events []auditEvent) (stage string, gateFailed bool, gateReason string) {
 	for _, ev := range events {
 		sid := bpStr(ev.Payload, "stage_id")
 		switch ev.Type {
 		case "stage.started":
 			stage = sid
 			gateFailed = false
+			gateReason = ""
 		case "stage.completed":
 			if sid == stage {
 				stage = ""
 				gateFailed = false
+				gateReason = ""
 			}
 		case "gate.failed":
 			if sid == stage || stage == "" {
 				gateFailed = true
+				gateReason = bpStr(ev.Payload, "reason")
+			}
+		case "artifact.recorded":
+			artStage := bpStr(ev.Payload, "stage")
+			if artStage == "" {
+				artStage = sid
+			}
+			if artStage != "" && artStage == stage {
+				gateFailed = false
+				gateReason = ""
 			}
 		}
 	}
-	return stage, gateFailed
+	return stage, gateFailed, gateReason
 }
 
 // stagePausedFromEvents reports whether the project's open stage overlay is
@@ -803,7 +817,7 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 			task.Detail = terminalDetail(evs, proj.Status)
 			task.FinishedAt = lastEventTs(evs)
 		default:
-			open, gateFailed := openStageFromEvents(evs)
+			open, gateFailed, gateReason := openStageFromEvents(evs)
 			task.StageID = open
 			// M3a: the budget pause overlay is the resume button's only
 			// trigger — an open stage whose newest pause/resume event is a
@@ -815,7 +829,11 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 			switch {
 			case gateFailed:
 				task.State = "gated"
-				task.Detail = "gate blocked"
+				if gateReason != "" {
+					task.Detail = gateReason
+				} else {
+					task.Detail = "gate blocked"
+				}
 			default:
 				task.State = "running"
 				// Ruling 10: an open stage with any gate binding is an
@@ -1114,7 +1132,7 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		pipelineMutationError(w, err)
 		return
 	}
-	openStage, _ := openStageFromEvents(eventsRes.Events)
+	openStage, _, _ := openStageFromEvents(eventsRes.Events)
 	stage, hasStage := bp.stageByID(openStage)
 
 	switch req.Action {
@@ -1297,6 +1315,13 @@ func (s *Server) submitGateReview(ctx context.Context, bp *bpConfig, stage bpSta
 	}
 	var rv *stageReview
 	if verdict == "" {
+		// factory-ai evaluates review gates fail-closed across every row for
+		// the current artifact hash: once a hash has a fail verdict, it can
+		// never pass without producing a new version. Return the recorded
+		// failure immediately instead of burning tokens or tripping gate.failed.
+		if prev, ok := failedReviewForCurrentArtifact(proj.Code, stage, name); ok {
+			return &prev, nil
+		}
 		got, err := s.runStageReview(ctx, bp, stage, proj, reviewer, name)
 		if err != nil {
 			return nil, err

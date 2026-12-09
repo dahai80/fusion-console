@@ -68,7 +68,7 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
     const roleOf = useCallback((t: PipelineTask) => roleName(stageMap.get(t.stageId)?.role ?? ""), [stageMap, roleName]);
     const views = useMemo(() => {
         const m = new Map<string, TaskView>();
-        for (const t of config?.tasks ?? []) m.set(t.id, taskView(t, stageMap.get(t.stageId), roleOf(t)));
+        for (const t of config?.tasks ?? []) m.set(t.id, taskView(t, stageMap.get(t.stageId), roleOf(t), config?.stages));
         return m;
     }, [config, stageMap, roleOf]);
     const live = useMemo(() => (offline ? [] : (config?.tasks ?? [])), [config, offline]);
@@ -120,7 +120,7 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
     };
 
     const run = (task: PipelineTask, v: TaskView, action: "approve" | "reject" | "dispatch" | "resume", confirmed = false) => {
-        if (action === "dispatch") { actions.dispatchRun(task); return; }
+        if (action === "dispatch") { actions.dispatchRun(task, task.stageId, stageMap.get(task.stageId)?.name); return; }
         if (action === "resume") { actions.resumeTask(task); return; }
         if (action === "approve" && task.stageId === "S5" && !confirmed) {
             actions.setConfirmReq({ title: "确认交付并归档？", body: `记录客户已收到「${task.title}」，项目随后归档。`, confirmLabel: "确认交付", onConfirm: () => { actions.setConfirmReq(null); run(task, v, action, true); } });
