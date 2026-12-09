@@ -137,6 +137,21 @@ export function toSettings(d: WorkerDraft, workers: Pick<WorkerSettings, "name" 
   };
 }
 
+// knownRepos collects repos to prefill and suggest in the worker form:
+// registered local repos first, then those other workers already use.
+// Remote URLs (github isolation) and local paths are kept apart.
+export function knownRepos(workers: Pick<WorkerSettings, "isolation" | "repo">[], registered: string[] = []): { local: string[]; remote: string[] } {
+  const local = new Set<string>();
+  const remote = new Set<string>();
+  for (const r of registered) if (r.trim().startsWith("/")) local.add(r.trim());
+  for (const w of workers) {
+    const repo = (w.repo ?? "").trim();
+    if (!repo) continue;
+    if (w.isolation === "github") { if (isRepoUrl(repo)) remote.add(repo); }
+    else if (w.isolation !== "standalone" && repo.startsWith("/")) local.add(repo);
+  }
+  return { local: [...local], remote: [...remote] };
+}
 // repoLabel shortens a repo reference for display: owner/name for remote
 // URLs, the folder name for local paths.
 export function repoLabel(repo: string): string {

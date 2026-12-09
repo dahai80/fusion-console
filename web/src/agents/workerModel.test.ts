@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { AgentInfo, WorkerSettings, WorkerStatus } from "../api";
 import {
-  agoText, budgetChoices, draftFrom, elapsedText, emptyDraft, isSubscriptionTool, mergeRows, modelText, modelValue, nextName, parseModelValue, placeText, repoLabel, summaryText, toSettings, toolChoices, validate,
+  agoText, budgetChoices, knownRepos, draftFrom, elapsedText, emptyDraft, isSubscriptionTool, mergeRows, modelText, modelValue, nextName, parseModelValue, placeText, repoLabel, summaryText, toSettings, toolChoices, validate,
 } from "./workerModel.ts";
 
 const tool = (name: string, detected: boolean, extra: Partial<AgentInfo> = {}): AgentInfo =>
@@ -122,4 +122,18 @@ test("subscription tools show no dollar cost", () => {
   assert.equal(isSubscriptionTool("AGY"), true);
   assert.equal(isSubscriptionTool("claude"), false);
   assert.equal(isSubscriptionTool("codex"), false);
+});
+
+test("knownRepos prefers registered local repos and splits remote URLs", () => {
+  const ws = [
+    worker("a", { isolation: "worktree", repo: "/Users/me/app" }),
+    worker("b", { isolation: "github", repo: "https://github.com/me/site.git" }),
+    worker("c", { isolation: "standalone", repo: "" }),
+    worker("d", { isolation: "worktree", repo: "/Users/me/lib" }),
+  ];
+  assert.deepEqual(knownRepos(ws, ["/Users/me/lib", " "]), {
+    local: ["/Users/me/lib", "/Users/me/app"],
+    remote: ["https://github.com/me/site.git"],
+  });
+  assert.deepEqual(knownRepos([]), { local: [], remote: [] });
 });
