@@ -35,6 +35,9 @@ gh auth status >/dev/null 2>&1 || die "gh not authenticated (run: gh auth login)
 
 if [ "$MODE" != "--verify-only" ]; then
     # Uncommitted changes would silently miss the release — refuse.
+    # Refresh the stat cache first: a frontend rebuild rewrites webdist with
+    # identical content but new mtimes, which diff-index alone misreports.
+    git update-index -q --refresh
     if ! git diff-index --quiet HEAD -- 2>/dev/null; then
         die "working tree has uncommitted changes — commit first (git status)"
     fi
