@@ -1,0 +1,44 @@
+/* Floating task-status bubble over the message list (phone + desktop).
+   No visible text: green circle = all finished, amber circle with a spinning
+   ring = running / queued, red rounded square = needs a look. Draggable. */
+.dispatch-float {
+  position: absolute; left: 0; top: 0; z-index: 20;
+  transition: transform 320ms cubic-bezier(.23,1,.32,1);
+}
+.dispatch-float[data-dragging] { transition: none; }
+.dispatch-float button {
+  --float-fill: #10b981; --float-ink: white;
+  position: relative; display: grid; place-items: center;
+  width: 2.75rem; height: 2.75rem; border-radius: 50%; cursor: grab;
+  color: var(--float-ink); background: var(--float-fill);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb,var(--float-fill) 75%,black), 0 0 0 3px color-mix(in srgb,var(--float-fill) 18%,transparent);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.dispatch-float[data-dragging] button { cursor: grabbing; transform: scale(1.08); box-shadow: 0 14px 28px -10px color-mix(in srgb,var(--float-fill) 80%,black), 0 0 0 4px color-mix(in srgb,var(--float-fill) 22%,transparent); }
+.dispatch-float button svg { width: 1.2rem; height: 1.2rem; stroke-width: 2.4; }
+.dispatch-float[data-tone=busy] button { --float-fill: #f5b301; --float-ink: #3a2600; }
+.dispatch-float[data-tone=alert] button { --float-fill: #C7000B; border-radius: 30%; }
+.dispatch-float[data-tone=wait] button { --float-fill: var(--color-zinc-400); }
+.dispatch-float[data-tone=busy] button::before {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
+  border: 2px solid color-mix(in srgb,var(--float-fill) 85%,transparent); border-right-color: transparent; border-bottom-color: transparent;
+}
+.dispatch-float-count {
+  position: absolute; top: -.3rem; right: -.3rem; min-width: 1.1rem; height: 1.1rem; padding-inline: .2rem;
+  display: grid; place-items: center; border-radius: 1rem; font-size: .66rem; font-weight: 700; line-height: 1;
+  font-variant-numeric: tabular-nums; color: var(--float-fill); background: white;
+  box-shadow: 0 0 0 1.5px var(--float-fill);
+}
+.dispatch-float[data-tone=busy] .dispatch-float-count { color: #8a5a00; }
+.dark .dispatch-float-count { background: var(--color-zinc-950); }
+.dispatch-float button:focus-visible { outline: 2px solid var(--float-fill); outline-offset: 3px; }
+@media (prefers-reduced-motion:no-preference) {
+  .dispatch-float button { animation: dispatch-float-in 240ms cubic-bezier(.23,1,.32,1); transition: transform 160ms cubic-bezier(.23,1,.32,1), border-radius 240ms ease, background-color 240ms ease, box-shadow 160ms ease; }
+  .dispatch-float[data-tone=busy] button::before { animation: spin 1.1s linear infinite; }
+  .dispatch-float:not([data-dragging]) button:active { transform: scale(.94); }
+  .dispatch-float-count { animation: dispatch-float-in 200ms cubic-bezier(.23,1,.32,1); }
+  @keyframes dispatch-float-in { from { opacity: 0; transform: scale(.6); } }
+}
+@media (hover:hover) {
+  .dispatch-float:not([data-dragging]) button:hover { transform: scale(1.06); }
+}
