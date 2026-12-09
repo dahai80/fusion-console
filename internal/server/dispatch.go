@@ -509,6 +509,9 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		run.CostUSD, run.TokensIn, run.TokensOut = used.CostUSD, used.TokensIn, used.TokensOut
 		if b, ok := err.(*dispatchBlocked); ok {
 			run.Status, run.Detail = b.Status, b.Reason
+			// Keep what the worker produced before blocking (research,
+			// findings): the receipt and the brain still get to see it.
+			run.Result = b.Partial
 		} else if err != nil {
 			run.Status, run.Err = "error", err.Error()
 		} else {
@@ -565,11 +568,17 @@ const autoContinueMax = 8
 // autoContinueMax per human turn; chat-brain mode is skipped because its
 // planner loop lives inside the SSE chat handler.
 func (s *Server) maybeAutoContinue(run *bgRun) {
-	if run.Status == "blocked" || run.ConversationID <= 0 || s.cfg.Orchestrator.Mode == "off" {
+	if run.ConversationID <= 0 || s.cfg.Orchestrator.Mode == "off" {
 		return
 	}
 	if s.cfg.Orchestrator.BrainMode != "agent" {
-		log.Printf("orchestrator: background run #%d: auto-continue skipped (chat brain mode)", run.ID)
+		// Chat brain: its planner loop lives in the SSE handler, which
+		// returned at dispatch time. Without this wake-up the chat ends on
+		// the worker receipt and the brain never reports back.
+		s.chatBrainContinue(run)
+		return
+	}
+	if run.Status == "blocked" {
 		return
 	}
 	s.autoMu.Lock()
@@ -853,6 +862,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		*args.usage = dispatchUsage{CostUSD: usage.CostUSD, TokensIn: usage.TokensIn, TokensOut: usage.TokensOut}
 	}
 	if b := blockedResult(final); b != nil {
+		b.Partial = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(full), strings.TrimSpace(final)))
 		return "", b
 	}
 	// Publish audit: a worker that only fixed things locally must not read as

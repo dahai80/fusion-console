@@ -15,7 +15,7 @@ func autoDepthOf(t *testing.T, s *Server, convID int64) int {
 }
 
 // TestAutoContinueGating covers the no-wake paths: dashboard-only runs, mode
-// off, and chat-brain mode must not touch the chain counter.
+// off, and a blocked run under the agent brain must not touch the counter.
 func TestAutoContinueGating(t *testing.T) {
 	s := &Server{cfg: &config.Config{Orchestrator: config.DefaultOrchestrator()}, autoDepth: map[int64]int{}}
 
@@ -32,12 +32,12 @@ func TestAutoContinueGating(t *testing.T) {
 		t.Fatalf("mode off: depth = %d, want 0", got)
 	}
 
-	// Chat brain: the planner loop lives in the SSE handler — skip.
+	// Agent brain: a blocked run waits for the human.
 	s.cfg.Orchestrator.Mode = "auto"
-	s.cfg.Orchestrator.BrainMode = "chat"
-	s.maybeAutoContinue(&bgRun{ID: 3, ConversationID: 7})
+	s.cfg.Orchestrator.BrainMode = "agent"
+	s.maybeAutoContinue(&bgRun{ID: 3, ConversationID: 7, Status: "blocked"})
 	if got := autoDepthOf(t, s, 7); got != 0 {
-		t.Fatalf("chat brain: depth = %d, want 0", got)
+		t.Fatalf("agent brain blocked: depth = %d, want 0", got)
 	}
 }
 
