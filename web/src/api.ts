@@ -245,8 +245,9 @@ export const api = {
       body: JSON.stringify({ provider_id: provider }),
     }),
   costs: () => req<{ report: Record<string, unknown>[] }>("/api/costs"),
+  // Today / 7 / 30 days are the viewer's calendar days, not UTC's.
   dashboard: (range: UsageRange) =>
-    req<DashboardData>(`/api/dashboard?range=${encodeURIComponent(range)}`),
+    req<DashboardData>(`/api/dashboard?range=${encodeURIComponent(range)}&tz=${-new Date().getTimezoneOffset()}`),
   // Year of per-day, per-participant tokens bucketed in the viewer's time zone.
   dashboardSeries: () =>
     req<UsageSeriesData>(`/api/dashboard/series?tz=${-new Date().getTimezoneOffset()}`),

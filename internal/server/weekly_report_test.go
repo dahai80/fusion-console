@@ -186,3 +186,17 @@ func TestBackgroundRunRecordsUsage(t *testing.T) {
 		t.Fatalf("weekly report after a real run: %+v err %v", reports, err)
 	}
 }
+
+// TestOrchestratorPromptCarriesLocalToday: the brain resolves "今日" from the
+// host's calendar day — without it the model guesses (or uses UTC) and a
+// 07:00 Taipei question about today's tokens asks for yesterday.
+func TestOrchestratorPromptCarriesLocalToday(t *testing.T) {
+	prev := time.Local
+	time.Local = time.FixedZone("UTC+8", 8*3600)
+	defer func() { time.Local = prev }()
+	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, Orchestrator: config.DefaultOrchestrator()}, t.TempDir(), nil)
+	want := "- Today: " + time.Now().In(time.Local).Format("2006-01-02 Monday") + " (console host local time, UTC+08:00)"
+	if p := s.orchestratorPrompt(); !strings.Contains(p, want) {
+		t.Errorf("brain prompt missing %q", want)
+	}
+}

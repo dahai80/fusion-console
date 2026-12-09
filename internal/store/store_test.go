@@ -76,7 +76,7 @@ func TestUsageDashboard(t *testing.T) {
 		t.Fatalf("LogCost worker: %v", err)
 	}
 	for _, r := range []string{"today", "week", "month", "all"} {
-		d, err := s.UsageDashboard("admin", r)
+		d, err := s.UsageDashboard("admin", r, 0)
 		if err != nil {
 			t.Fatalf("UsageDashboard(%s): %v", r, err)
 		}
@@ -90,11 +90,11 @@ func TestUsageDashboard(t *testing.T) {
 			t.Errorf("%s buckets empty: %s", r, rawB)
 		}
 	}
-	if _, err := s.UsageDashboard("admin", "bogus"); err == nil {
+	if _, err := s.UsageDashboard("admin", "bogus", 0); err == nil {
 		t.Error("bogus range should error")
 	}
 	// user isolation
-	other, _ := s.UsageDashboard("other", "all")
+	other, _ := s.UsageDashboard("other", "all", 0)
 	rawOther, _ := json.Marshal(other["buckets"])
 	if string(rawOther) != "[]" {
 		t.Errorf("user isolation broken: %s", rawOther)
@@ -300,6 +300,57 @@ func TestWorkerSpendIncludesLegacyMCPBrainRows(t *testing.T) {
 	}
 }
 
+// TestUsageDashboardViewerDay: "today" is the viewer's calendar day. At 10:00
+// Taipei, usage from 07:30 Taipei (23:30 UTC the day before) is today's, not
+// yesterday's, and the hour axis reads Taipei hours.
+func TestUsageDashboardViewerDay(t *testing.T) {
+	s := openTestStore(t)
+	for _, at := range []string{"2026-12-09T15:00:00Z", "2026-12-09T23:30:00Z", "2026-12-10T01:00:00Z"} {
+		if _, err := s.db.Exec("INSERT INTO cost_log (conv_id,user,source,created_at,tokens_in,tokens_out) VALUES (0,'admin','chat:gw',?,10,0)", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC) // 10:00 Taipei
+	buckets := func(d map[string]any) string {
+		raw, _ := json.Marshal(d["buckets"])
+		var bk []struct{ Bucket string }
+		_ = json.Unmarshal(raw, &bk)
+		out := ""
+		for _, b := range bk {
+			out += b.Bucket + " "
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		tz, rangeID   string
+		off           int
+		tokens        int64
+		start, bucket string
+	}{
+		{"taipei", "today", 480, 20, "2026-12-10", "07 09 "},
+		{"utc", "today", 0, 10, "2026-12-10", "01 "},
+		{"taipei", "week", 480, 30, "2026-12-04", "2026-12-09 2026-12-10 "},
+		{"utc", "week", 0, 30, "2026-12-04", "2026-12-09 2026-12-10 "},
+	} {
+		d, err := s.usageDashboardAt(now, "admin", tc.rangeID, tc.off)
+		if err != nil {
+			t.Fatalf("%s %s: %v", tc.tz, tc.rangeID, err)
+		}
+		tot := d["totals"].(map[string]any)
+		if tot["brain_tokens"] != tc.tokens || d["start"] != tc.start || d["end"] != "2026-12-10" || buckets(d) != tc.bucket {
+			t.Errorf("%s %s: tokens=%v start=%v end=%v buckets=%q", tc.tz, tc.rangeID, tot["brain_tokens"], d["start"], d["end"], buckets(d))
+		}
+	}
+	d, _ := s.usageDashboardAt(now, "admin", "week", 480)
+	raw, _ := json.Marshal(d["daily"])
+	if want := `[{"day":"2026-12-09","tokens":10,"measured":1},{"day":"2026-12-10","tokens":20,"measured":2}]`; string(raw) != want {
+		t.Errorf("taipei daily = %s, want %s", raw, want)
+	}
+	if _, err := s.usageDashboardAt(now, "admin", "today", 15*60); err == nil {
+		t.Error("out-of-range tz should error")
+	}
+}
+
 func TestUsageDashboardCountsLegacyMCPBrainWorkerRows(t *testing.T) {
 	s := openTestStore(t)
 	if err := s.LogCost(0, "mcp-brain", "agent:fusion-console", 4.7, 256614, 25457); err != nil {
@@ -308,7 +359,7 @@ func TestUsageDashboardCountsLegacyMCPBrainWorkerRows(t *testing.T) {
 	if err := s.LogCost(0, "admin", "chat:gw", 0.02, 1000, 500); err != nil {
 		t.Fatalf("LogCost brain: %v", err)
 	}
-	d, err := s.UsageDashboard("admin", "all")
+	d, err := s.UsageDashboard("admin", "all", 0)
 	if err != nil {
 		t.Fatalf("UsageDashboard: %v", err)
 	}
@@ -347,7 +398,7 @@ func TestUsagePeriodsAndParticipants(t *testing.T) {
 		{"week", 20, 101, 4, 3}, {"month", 20, 309, 6, 5}, {"all", 20, 612, 7, 6},
 	} {
 		t.Run(tc.period, func(t *testing.T) {
-			report, err := s.UsageDashboard("admin", tc.period, "one", "two", "empty")
+			report, err := s.UsageDashboard("admin", tc.period, 0, "one", "two", "empty")
 			if err != nil {
 				t.Fatal(err)
 			}
