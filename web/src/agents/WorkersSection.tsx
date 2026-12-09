@@ -113,9 +113,9 @@ export default function WorkersSection({ onGoTools, onChanged }: { onGoTools?: (
         ))}
       </div>}
 
-      <NewWorkerSheet open={creating} onClose={() => setCreating(false)} agents={agents} providers={providers} workers={workers} onGoTools={onGoTools}
+      <NewWorkerSheet open={creating} onClose={() => setCreating(false)} agents={agents} providers={providers} repos={orch?.repos ?? []} workers={workers} onGoTools={onGoTools}
         onCreated={(next, name) => { setCreating(false); saved(next, `已添加 ${name}`); }} />
-      <WorkerSheet row={current} onClose={() => setOpened(null)} agents={agents} providers={providers} workers={workers}
+      <WorkerSheet row={current} onClose={() => setOpened(null)} agents={agents} providers={providers} repos={orch?.repos ?? []} workers={workers}
         detected={current ? detected(current.cfg.agent) : true} onGoTools={onGoTools}
         onSaved={(next, key, msg) => { saved(next, msg); setOpened(key); setExpanded((k) => (k === current?.key ? key : k)); }}
         onRemoved={(next, name) => { setOpened(null); saved(next, `已删除 ${name}`); }} />
@@ -266,8 +266,8 @@ function QuickPanel({ row, providers, models, onSaved, onDetail }: {
   );
 }
 
-function NewWorkerSheet({ open, onClose, agents, providers, workers, onGoTools, onCreated }: {
-  open: boolean; onClose: () => void; agents: AgentInfo[]; providers: Provider[]; workers: WorkerSettings[];
+function NewWorkerSheet({ open, onClose, agents, providers, repos, workers, onGoTools, onCreated }: {
+  open: boolean; onClose: () => void; agents: AgentInfo[]; providers: Provider[]; repos: string[]; workers: WorkerSettings[];
   onGoTools?: () => void; onCreated: (next: Orchestrator, name: string) => void;
 }) {
   const [draft, setDraft] = useState<WorkerDraft>(() => emptyDraft(agents));
@@ -310,14 +310,14 @@ function NewWorkerSheet({ open, onClose, agents, providers, workers, onGoTools, 
           </div>
         </div>
       }>
-      <WorkerForm draft={draft} onChange={(p) => { setDraft((d) => ({ ...d, ...p })); setErr(""); }} agents={agents} providers={providers} workers={workers}
+      <WorkerForm draft={draft} onChange={(p) => { setDraft((d) => ({ ...d, ...p })); setErr(""); }} repos={repos} agents={agents} providers={providers} workers={workers}
         onGoTools={onGoTools && (() => { onClose(); onGoTools(); })} />
     </Sheet>
   );
 }
 
-function WorkerSheet({ row, onClose, agents, providers, workers, detected, onGoTools, onSaved, onRemoved }: {
-  row: WorkerRow | null; onClose: () => void; agents: AgentInfo[]; providers: Provider[]; workers: WorkerSettings[]; detected: boolean;
+function WorkerSheet({ row, onClose, agents, providers, repos, workers, detected, onGoTools, onSaved, onRemoved }: {
+  row: WorkerRow | null; onClose: () => void; agents: AgentInfo[]; providers: Provider[]; repos: string[]; workers: WorkerSettings[]; detected: boolean;
   onGoTools?: () => void; onSaved: (next: Orchestrator, key: string, msg: string) => void; onRemoved: (next: Orchestrator, name: string) => void;
 }) {
   const [draft, setDraft] = useState<WorkerDraft | null>(null);
@@ -429,7 +429,7 @@ function WorkerSheet({ row, onClose, agents, providers, workers, detected, onGoT
 
         <div className="rounded-xl bg-white p-3 ring-1 ring-zinc-200/80 dark:bg-zinc-900 dark:ring-zinc-800 sm:p-4">
           <p className="mb-4 text-sm font-semibold">设置</p>
-          <WorkerForm draft={draft} onChange={(p) => { setDraft((d) => (d ? { ...d, ...p } : d)); setErr(""); }} agents={agents} providers={providers}
+          <WorkerForm draft={draft} onChange={(p) => { setDraft((d) => (d ? { ...d, ...p } : d)); setErr(""); }} repos={repos} agents={agents} providers={providers}
             workers={workers} editing={row.key} onGoTools={onGoTools && (() => { onClose(); onGoTools(); })} />
         </div>
 

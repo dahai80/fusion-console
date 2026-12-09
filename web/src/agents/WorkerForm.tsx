@@ -3,17 +3,18 @@ import { CircleAlert } from "lucide-react";
 import { api, type AgentInfo, type Provider, type WorkerSettings } from "../api";
 import { Input, Select } from "../components/ui";
 import { Advanced, Choice, Field, selectCls } from "./parts";
-import { nextName, toolChoices, toolLabel, type Place, type WorkerDraft } from "./workerModel";
+import { knownRepos, nextName, toolChoices, toolLabel, type Place, type WorkerDraft } from "./workerModel";
 
 // WorkerForm is shared by "new worker" and the settings part of an opened
 // worker. The first screen asks only three things (tool, where it works,
 // name); everything else sits under 高级选项 with working defaults.
-export function WorkerForm({ draft, onChange, agents, providers, workers, editing, onGoTools }: {
+export function WorkerForm({ draft, onChange, agents, providers, workers, repos = [], editing, onGoTools }: {
   draft: WorkerDraft;
   onChange: (patch: Partial<WorkerDraft>) => void;
   agents: AgentInfo[];
   providers: Provider[];
   workers: WorkerSettings[];
+  repos?: string[]; // registered local repos (orchestrator allow-list)
   editing?: string; // key of the worker being edited
   onGoTools?: () => void;
 }) {
@@ -22,7 +23,17 @@ export function WorkerForm({ draft, onChange, agents, providers, workers, editin
   const others = workers.filter((w) => (w.name || w.agent) !== editing);
   const autoName = editing || nextName(draft.agent || "worker", others);
   const [more, setMore] = useState(() => !!editing && !!(draft.workDir || draft.provider || draft.model || draft.branch || draft.memory !== "notes" || draft.budget !== 5));
-  const place = (id: Place) => ({ name: "fc-worker-place", checked: draft.place === id, onSelect: () => onChange({ place: id }) });
+  const known = knownRepos(others, repos);
+  // Picking a repo place prefills the most likely repo (registered repos and
+  // the ones other workers use); the field stays editable with suggestions.
+  const place = (id: Place) => ({
+    name: "fc-worker-place", checked: draft.place === id,
+    onSelect: () => onChange({
+      place: id,
+      ...(id === "github" && !draft.repoUrl.trim() && known.remote[0] ? { repoUrl: known.remote[0] } : {}),
+      ...(id === "worktree" && !draft.repoPath.trim() && known.local[0] ? { repoPath: known.local[0] } : {}),
+    }),
+  });
 
   return (
     <div className="space-y-6">
@@ -63,11 +74,13 @@ export function WorkerForm({ draft, onChange, agents, providers, workers, editin
           <Choice {...place("standalone")} title="独立文件夹" desc="不关联代码仓库，适合整理资料、写文档、跑脚本。" />
           <Choice {...place("github")} title="GitHub 仓库" desc="每次派活前先拉到最新；仓库里有没提交的改动时不会覆盖。">
             <Input value={draft.repoUrl} onChange={(e) => onChange({ repoUrl: e.target.value })} inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-              placeholder="https://github.com/用户名/仓库.git" aria-label="GitHub 仓库地址" />
+              placeholder="https://github.com/用户名/仓库.git" aria-label="GitHub 仓库地址" list="fc-worker-remote-repos" />
+            <datalist id="fc-worker-remote-repos">{known.remote.map((r) => <option key={r} value={r} />)}</datalist>
           </Choice>
           <Choice {...place("worktree")} title="本机仓库" desc="每个任务在仓库里单独开一个工作区，几件事同时做也不打架。">
             <Input value={draft.repoPath} onChange={(e) => onChange({ repoPath: e.target.value })} autoCapitalize="off" autoCorrect="off" spellCheck={false}
-              placeholder="/Users/你的用户名/代码/项目" aria-label="本机仓库路径" />
+              placeholder="/Users/你的用户名/代码/项目" aria-label="本机仓库路径" list="fc-worker-local-repos" />
+            <datalist id="fc-worker-local-repos">{known.local.map((r) => <option key={r} value={r} />)}</datalist>
           </Choice>
         </div>
       </div>

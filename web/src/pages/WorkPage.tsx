@@ -35,6 +35,7 @@ import TurnProgress, { Elapsed, turnState } from "../components/TurnProgress";
 import TurnRail, { type RailTurn } from "../components/TurnRail";
 import FoldBody from "../components/FoldBody";
 import { DispatchFloat, useDispatchRail } from "../components/DispatchStatus";
+import { toolLabel } from "../agents/workerModel";
 
 // Plain file paths cited by workers (~/fusion/…/report.pptx, /Users/…) become
 // artifact download links. Lookbehind skips paths already inside markdown
@@ -1115,7 +1116,9 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     }
   };
 
-  const detectedAgents = agents.filter((a) => a.detected);
+  // Only the workers the user created are @-mention targets; the bare CLI
+  // adapters (claude, codex, agy…) are tools those workers run on.
+  const detectedAgents = agents.filter((a) => a.detected && a.is_worker);
 
   // @mention: while typing an "@name" token at the end of the input, offer
   // completing agents; sending a message that @mentions one hands it off.
@@ -1614,7 +1617,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                 <button key={a.name} onClick={() => insertMention(a.name)}
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">
                   <Bot size={14} className="text-indigo-500" /> @{a.name}
-                  {a.is_worker && <span className="text-xs text-zinc-400">worker · {a.agent_type}</span>}
+                  {a.agent_type && <span className="text-xs text-zinc-400">{toolLabel(a.agent_type)}</span>}
                 </button>
               ))}
             </div>

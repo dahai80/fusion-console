@@ -61,8 +61,16 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		}
 		req.Workdir = config.ConfiguredWorkDir(req.Workdir)
 		if req.Workdir == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "agent session requires workdir"})
-			return
+			// Nothing configured: use the same dedicated workspace the run
+			// path falls back to (~/.fusion/fusion-console/agents/<name>,
+			// created on demand) so a worker set up without a folder does
+			// not fail its first @-mention. Configured paths above are not
+			// auto-created; a missing one is still reported below.
+			if wk != nil {
+				req.Workdir = s.cfg.ResolveWorkerDir(*wk)
+			} else {
+				req.Workdir = s.cfg.ResolveWorkDir(cli)
+			}
 		}
 		// Looking up "." inside the directory also checks permission to enter it.
 		if fi, err := os.Stat(req.Workdir + string(os.PathSeparator) + "."); err != nil || !fi.IsDir() {
