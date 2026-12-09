@@ -4,6 +4,7 @@ import { api, type PipelineAccess, type PipelineSetup, type PipelineSetupStep } 
 import { Button, Card } from "../components/ui";
 import TeamEditor from "./TeamEditor";
 
+import { tl } from "../i18n";
 // ---------- invite gate ----------
 
 export function AccessGate({ access, onUnlocked }: { access: PipelineAccess; onUnlocked: (a: PipelineAccess) => void }) {
@@ -25,11 +26,11 @@ export function AccessGate({ access, onUnlocked }: { access: PipelineAccess; onU
                 <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">
                     <KeyRound size={20} />
                 </div>
-                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline开发中</h1>
+                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{tl("Pipeline开发中")}</h1>
                 <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); redeem(); }}>
-                    <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus placeholder="粘贴邀请链接或邀请码"
+                    <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus placeholder={tl("粘贴邀请链接或邀请码")}
                         className="min-w-0 flex-1 rounded-xl border border-zinc-200/80 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/50 dark:border-zinc-700/80 dark:bg-zinc-900" />
-                    <Button type="submit" disabled={busy || !code.trim()}>{busy ? <Loader2 size={15} className="animate-spin" /> : "开通"}</Button>
+                    <Button type="submit" disabled={busy || !code.trim()}>{busy ? <Loader2 size={15} className="animate-spin" /> : tl("开通")}</Button>
                 </form>
                 {err && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"><AlertTriangle size={12} />{err}</div>}
             </Card>
@@ -111,7 +112,7 @@ export function SetupWizard({ setup, startAt, onSetup, onDone }: WizardProps) {
     return (
         <div className="flex min-h-full items-start justify-center p-4 sm:items-center">
             <Card className="w-full max-w-3xl p-5 sm:p-7 [animation:pl-rise_.35s_ease-out]">
-                <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-100">开通 Pipeline</h1>
+                <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-100">{tl("开通 Pipeline")}</h1>
                 <div className="mt-4 flex items-center gap-2 sm:gap-3">
                     {WIZ_STEPS.map((label, i) => (
                         <div key={label} className="flex min-w-0 flex-1 items-center gap-2 last:flex-none">
@@ -119,7 +120,7 @@ export function SetupWizard({ setup, startAt, onSetup, onDone }: WizardProps) {
                                 i < step ? "bg-indigo-600 text-white" : i === step ? "border-2 border-indigo-600 text-indigo-600 dark:text-indigo-300" : "border border-zinc-300 text-zinc-400 dark:border-zinc-700"}`}>
                                 {i < step ? <Check size={13} /> : i + 1}
                             </span>
-                            <span className={`hidden whitespace-nowrap text-sm sm:inline ${i === step ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-400"}`}>{label}</span>
+                            <span className={`hidden whitespace-nowrap text-sm sm:inline ${i === step ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-400"}`}>{tl(label)}</span>
                             {i < WIZ_STEPS.length - 1 && (
                                 <span className="relative h-0.5 min-w-4 flex-1 overflow-hidden rounded bg-zinc-200 dark:bg-zinc-800">
                                     <span className={`absolute inset-y-0 left-0 bg-indigo-600 transition-[width] duration-500 ease-out ${i < step ? "w-full" : "w-0"}`} />
@@ -136,8 +137,8 @@ export function SetupWizard({ setup, startAt, onSetup, onDone }: WizardProps) {
                                 <SetupSteps steps={setup.steps} />
                                 <SetupError setup={setup} />
                                 <div className="flex items-center justify-end gap-2 pt-1">
-                                    {setup.error && <Button onClick={retry}><RotateCw size={15} />重试</Button>}
-                                    {setup.ready && <Button onClick={() => setStep(1)}>下一步</Button>}
+                                    {setup.error && <Button onClick={retry}><RotateCw size={15} />{tl("重试")}</Button>}
+                                    {setup.ready && <Button onClick={() => setStep(1)}>{tl("下一步")}</Button>}
                                 </div>
                             </div>
                         )}
@@ -152,10 +153,10 @@ export function SetupWizard({ setup, startAt, onSetup, onDone }: WizardProps) {
 
 function ChannelsStep({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
     const rows = [
-        { icon: FileText, title: "手动录入", sub: "在工作台粘贴需求文字或客户邮件", on: true },
-        { icon: Upload, title: "文件上传", sub: "把需求文档拖进输入框", on: true },
-        { icon: Mail, title: "邮箱接单", sub: "以后在 设置 › 渠道 接入", on: false },
-        { icon: Send, title: "外发给客户", sub: "默认只生成草稿，在 设置 › 外发 配好 SMTP 后才真发", on: false },
+        { icon: FileText, title: tl("手动录入"), sub: tl("在工作台粘贴需求文字或客户邮件"), on: true },
+        { icon: Upload, title: tl("文件上传"), sub: tl("把需求文档拖进输入框"), on: true },
+        { icon: Mail, title: tl("邮箱接单"), sub: tl("以后在 设置 › 渠道 接入"), on: false },
+        { icon: Send, title: tl("外发给客户"), sub: tl("默认只生成草稿，在 设置 › 外发 配好 SMTP 后才真发"), on: false },
     ];
     return (
         <div className="space-y-3">
@@ -167,13 +168,13 @@ function ChannelsStep({ onBack, onDone }: { onBack: () => void; onDone: () => vo
                             <div className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{title}</div>
                             <div className="truncate text-xs text-zinc-500" title={sub}>{sub}</div>
                         </div>
-                        {on ? <Check size={15} className="text-emerald-500" /> : <span className="text-xs text-zinc-400">稍后</span>}
+                        {on ? <Check size={15} className="text-emerald-500" /> : <span className="text-xs text-zinc-400">{tl("稍后")}</span>}
                     </div>
                 ))}
             </div>
             <div className="flex items-center pt-1">
-                <Button variant="ghost" onClick={onBack}>上一步</Button>
-                <Button className="ml-auto" onClick={onDone}>开始使用</Button>
+                <Button variant="ghost" onClick={onBack}>{tl("上一步")}</Button>
+                <Button className="ml-auto" onClick={onDone}>{tl("开始使用")}</Button>
             </div>
         </div>
     );

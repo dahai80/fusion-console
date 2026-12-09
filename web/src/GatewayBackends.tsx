@@ -3,6 +3,7 @@ import { Cloud, ExternalLink } from "lucide-react";
 import { api } from "./api";
 import { Badge, Button, Input, Select } from "./components/ui";
 
+import { tl } from "./i18n";
 // Cloud backends live in the gateway (one place, one token ledger). This
 // panel adds them right where it is rendered — the console relays them into
 // the gateway config via its admin API. Used by the wizard's model step and
@@ -63,7 +64,7 @@ export function GatewayBackendsPanel({ compact = false, onAdded }: { compact?: b
     setErr(""); setMsg("");
     try {
       await api.deleteGatewayBackend(b.name, b.models ?? []);
-      setMsg(`已从网关删除「${b.name}」`);
+      setMsg(tl("已从网关删除「{0}」", b.name));
       load();
       onAdded?.();
     } catch (ex) {
@@ -82,7 +83,7 @@ export function GatewayBackendsPanel({ compact = false, onAdded }: { compact?: b
         api_key: bKey.trim(),
         models: bModels.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
       });
-      setMsg(r.note || `「${name}」已加入网关`);
+      setMsg(r.note || tl("「{0}」已加入网关", name));
       setBName(""); setBKey(""); setBModels("");
       load();
       onAdded?.();
@@ -98,51 +99,51 @@ export function GatewayBackendsPanel({ compact = false, onAdded }: { compact?: b
       {!compact && (
         <div className="flex items-center gap-2">
           <Cloud size={16} className="text-indigo-500" />
-          <p className="text-sm font-medium">网关里的云端模型</p>
+          <p className="text-sm font-medium">{tl("网关里的云端模型")}</p>
         </div>
       )}
       <div className="grid gap-2 sm:grid-cols-2">
-        <label className="block text-xs text-zinc-500">厂商
+        <label className="block text-xs text-zinc-500">{tl("厂商")}
           <Select className="mt-1" value={bType} onChange={(e) => pickType(e.target.value)}>
-            {BACKEND_TYPES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            {BACKEND_TYPES.map(([v, label]) => <option key={v} value={v}>{tl(label)}</option>)}
           </Select>
         </label>
-        <label className="block text-xs text-zinc-500">名称（可不填）
+        <label className="block text-xs text-zinc-500">{tl("名称（可不填）")}
           <Input className="mt-1" placeholder={bType} value={bName} onChange={(e) => setBName(e.target.value)} />
         </label>
         <label className="block text-xs text-zinc-500 sm:col-span-2">
-          <span className="flex items-center gap-2">API key
+          <span className="flex items-center gap-2">{tl("API key")}
             {preset && (
               <a href={preset.keyPage} target="_blank" rel="noreferrer"
                 className="inline-flex items-center gap-0.5 text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400">
-                去哪里申请 <ExternalLink size={11} />
+                {tl("去哪里申请")} <ExternalLink size={11} />
               </a>
             )}
           </span>
           <Input className="mt-1" type="password" autoComplete="off" placeholder="sk-..." value={bKey} onChange={(e) => setBKey(e.target.value)} />
         </label>
-        <label className="block text-xs text-zinc-500 sm:col-span-2">Base URL（填到 /v1 之前，网关会自己补）
+        <label className="block text-xs text-zinc-500 sm:col-span-2">{tl("Base URL（填到 /v1 之前，网关会自己补）")}
           <Input className="mt-1 font-mono" placeholder="https://api.example.com" value={bURL} onChange={(e) => setBURL(e.target.value)} />
         </label>
-        <label className="block text-xs text-zinc-500 sm:col-span-2">模型名（逗号分隔，必须和厂商文档完全一致）
-          <Input className="mt-1 font-mono" placeholder={preset ? `例如 ${preset.models}` : "model-a, model-b"} value={bModels} onChange={(e) => setBModels(e.target.value)} />
+        <label className="block text-xs text-zinc-500 sm:col-span-2">{tl("模型名（逗号分隔，必须和厂商文档完全一致）")}
+          <Input className="mt-1 font-mono" placeholder={preset ? tl("例如 {0}", preset.models) : tl("model-a, model-b")} value={bModels} onChange={(e) => setBModels(e.target.value)} />
         </label>
       </div>
       <Button onClick={addBackend} disabled={busy || (!bURL.trim() && !bKey.trim()) || !bModels.trim()}>
-        {busy ? "添加中…" : "加入网关"}
+        {busy ? tl("添加中…") : tl("加入网关")}
       </Button>
       {backends.length > 0 && (
         <div className="space-y-1.5 border-t border-zinc-100 pt-3 dark:border-zinc-800">
-          <p className="text-xs font-medium text-zinc-500">网关里已有的后端</p>
+          <p className="text-xs font-medium text-zinc-500">{tl("网关里已有的后端")}</p>
           {backends.map((b) => (
             <div key={b.name} className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-medium">{b.name}</span>
               <Badge tone={b.enabled ? "ok" : "warn"}>{b.type}</Badge>
               <span className="min-w-0 truncate text-zinc-400">{b.base_url}</span>
               {b.models?.length > 0 && <span className="text-zinc-400">{b.models.join(", ")}</span>}
-              <button onClick={() => deleteBackend(b)} title={`删除后端 ${b.name}`}
+              <button onClick={() => deleteBackend(b)} title={tl("删除后端 {0}", b.name)}
                 className="ml-auto rounded-lg px-2 py-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-500 dark:hover:bg-zinc-800">
-                删除
+                {tl("删除")}
               </button>
             </div>
           ))}

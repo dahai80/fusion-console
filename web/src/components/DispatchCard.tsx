@@ -7,6 +7,7 @@ import DispatchBill from "./DispatchBill";
 import type { BrainActivity } from "./brainActivity";
 import TurnProgress from "./TurnProgress";
 import { mixTitle, runActivity, runMix, totalCalls } from "./dispatchTrace";
+import { tl } from "../i18n";
 import "./dispatch-card.css";
 
 const states = {
@@ -81,9 +82,9 @@ export function BrainCard({ activity, runningCount }: { activity: BrainActivity 
   const phase = live ? activity!.phase
     : runningCount && runningCount > 0 ? `${runningCount} task${runningCount === 1 ? "" : "s"} running`
     : "No live turn";
-  return <section className="dispatch-brain" data-live={live || (runningCount ?? 0) > 0} aria-label="Brain activity in this chat">
-    <div className="brain-line"><Brain size={15} aria-hidden="true" /><strong>Brain</strong>
-      <span className="brain-scope">This chat</span>
+  return <section className="dispatch-brain" data-live={live || (runningCount ?? 0) > 0} aria-label={tl("Brain activity in this chat")}>
+    <div className="brain-line"><Brain size={15} aria-hidden="true" /><strong>{tl("Brain")}</strong>
+      <span className="brain-scope">{tl("This chat")}</span>
       <span className="brain-phase" role="status">{phase}</span>
     </div>
     {activity && <>
@@ -103,7 +104,7 @@ export function BrainCard({ activity, runningCount }: { activity: BrainActivity 
         </li>)}
       </ul>}
       {activity.lastHandoff && <p className="brain-handoff" title={activity.lastHandoff}>
-        <span>Last handoff</span> {activity.lastHandoff}
+        <span>{tl("Last handoff")}</span> {activity.lastHandoff}
       </p>}
     </>}
   </section>;
@@ -122,12 +123,12 @@ export function DispatchCard({ run, liveDetail, actions, onExpand }: {
         {run.status === "running" && <Loader2 size={13} className="dispatch-spin" aria-hidden="true" />}
         <Bot size={13} /><span>{run.worker}</span>
         {run.status !== "queued" && <><i>·</i>{duration(run.elapsed_s)}</>}
-        {(run.attempt ?? 0) > 1 && <span className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] font-medium text-amber-700 dark:text-amber-300" title="此任务存在返工重试">第 {run.attempt} 次</span>}
+        {(run.attempt ?? 0) > 1 && <span className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] font-medium text-amber-700 dark:text-amber-300" title={tl("此任务存在返工重试")}>{tl("第")} {run.attempt} {tl("次")}</span>}
       </span>
       <div className="dispatch-actions">{actions}</div>
     </div>
     <button type="button" className="dispatch-expand" onClick={onExpand}
-      aria-haspopup="dialog" aria-label={`Expand run #${run.id}: ${run.task}`} title="Maximize — full details">
+      aria-haspopup="dialog" aria-label={`Expand run #${run.id}: ${run.task}`} title={tl("Maximize — full details")}>
       <span className="dispatch-title">{run.task}</span><Maximize2 size={12} aria-hidden="true" />
     </button>
     <RunProgress run={run} liveDetail={liveDetail} />
@@ -158,7 +159,7 @@ function DispatchGuardReport({ convId }: { convId: number }) {
   const runs = Object.entries(report.attribution.runs ?? {});
   if (!stats.length && !runs.length) return null;
   return <section className="dispatch-report">
-    <h3>Guard report</h3>
+    <h3>{tl("Guard report")}</h3>
     {stats.length > 0 && <dl className="dispatch-report-stats">
       {stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>}
@@ -169,9 +170,9 @@ function DispatchGuardReport({ convId }: { convId: number }) {
         {(run.verdicts ?? []).map((v, i) => v.mode && <span key={i} className="dispatch-report-mode">{v.mode}</span>)}
       </div>
       {run.decisive_moment != null && Object.keys(run.decisive_moment).length > 0 &&
-        <p className="dispatch-report-decisive">Decisive: {JSON.stringify(run.decisive_moment)}</p>}
+        <p className="dispatch-report-decisive">{tl("Decisive:")} {JSON.stringify(run.decisive_moment)}</p>}
       {(run.handoff_candidates?.length ?? 0) > 0 &&
-        <p className="dispatch-report-handoff">Handoff candidates: {run.handoff_candidates!.length}</p>}
+        <p className="dispatch-report-handoff">{tl("Handoff candidates:")} {run.handoff_candidates!.length}</p>}
     </div>)}
   </section>;
 }
@@ -198,21 +199,21 @@ export function DispatchDetails({ run, liveDetail, initialShowBill = false, onCl
     onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="dispatch-sheet">
       <header className="dispatch-dialog-head">
-        <div><Status run={run} /><h2 id="dispatch-detail-title">Run #{run.id} · {run.worker}</h2></div>
-        <button type="button" autoFocus onClick={onClose} className="dispatch-tool" aria-label="Close details"><X size={18} /></button>
+        <div><Status run={run} /><h2 id="dispatch-detail-title">{tl("Run #")}{run.id} · {run.worker}</h2></div>
+        <button type="button" autoFocus onClick={onClose} className="dispatch-tool" aria-label={tl("Close details")}><X size={18} /></button>
       </header>
       <div className="dispatch-content">
         <DispatchStages run={run} />
         <RunProgress run={run} liveDetail={liveDetail} maxSteps={40} defaultOpen />
         <dl className="dispatch-facts">
-          {started && <div><dt>Started</dt><dd>{started}</dd></div>}
-          {ended && <div><dt>Finished</dt><dd>{ended}</dd></div>}
-          {run.status !== "queued" && <div><dt>Elapsed</dt><dd>{duration(run.elapsed_s)}</dd></div>}
-          {reportedTokens > 0 && <div><dt>Reported tokens</dt><dd>{reportedTokens.toLocaleString()}</dd></div>}
+          {started && <div><dt>{tl("Started")}</dt><dd>{started}</dd></div>}
+          {ended && <div><dt>{tl("Finished")}</dt><dd>{ended}</dd></div>}
+          {run.status !== "queued" && <div><dt>{tl("Elapsed")}</dt><dd>{duration(run.elapsed_s)}</dd></div>}
+          {reportedTokens > 0 && <div><dt>{tl("Reported tokens")}</dt><dd>{reportedTokens.toLocaleString()}</dd></div>}
           {(!active || run.cost_usd > 0) && (
             <div>
-              <dt>Reported cost</dt>
-              <dd>{run.agent === "agy" && run.cost_usd === 0 ? "不计费" : `$${run.cost_usd.toFixed(4)}`}</dd>
+              <dt>{tl("Reported cost")}</dt>
+              <dd>{run.agent === "agy" && run.cost_usd === 0 ? tl("不计费") : `$${run.cost_usd.toFixed(4)}`}</dd>
             </div>
           )}
         </dl>
@@ -224,10 +225,10 @@ export function DispatchDetails({ run, liveDetail, initialShowBill = false, onCl
           if (files.length === 0) return null;
           return (
             <section>
-              <h3>附件</h3>
+              <h3>{tl("附件")}</h3>
               <div className="flex flex-wrap gap-1.5">
                 {files.map((f) => (
-                  <a key={f.path} href={artifactUrl(f.path, true)} download={f.name} title={`下载 ${f.path}`}
+                  <a key={f.path} href={artifactUrl(f.path, true)} download={f.name} title={tl("下载 {0}", f.path)}
                     className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200">
                     <Download size={12} className="shrink-0 text-indigo-500" />
                     <span className="truncate">{f.name}</span>
@@ -246,9 +247,9 @@ export function DispatchDetails({ run, liveDetail, initialShowBill = false, onCl
             work item. RFC-012 1b review: no second stacked window. */}
         {run.work_item_id &&
           <button type="button" onClick={() => setShowBill(v => !v)}>
-            <Receipt size={13} />{showBill ? "收起账单" : "任务账单"}
+            <Receipt size={13} />{showBill ? tl("收起账单") : tl("任务账单")}
           </button>}
-        {onConversation && <button type="button" onClick={onConversation}><ExternalLink size={13} />Open conversation</button>}
+        {onConversation && <button type="button" onClick={onConversation}><ExternalLink size={13} />{tl("Open conversation")}</button>}
       </footer>
     </div>
   </dialog>;

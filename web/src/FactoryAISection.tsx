@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Workflow } from "lucide-react";
 import { api, type FactoryAIInstallStatus } from "./api";
 import { Badge, Button, Card } from "./components/ui";
+import { tl } from "./i18n";
 
 // FactoryAISection: the factory-ai delivery-pipeline daemon (UDS JSON-RPC)
 // that backs the Pipeline page. Mirrors the Knowledge Base card: probe
@@ -57,31 +58,31 @@ export function FactoryAISection() {
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-6">
       {err && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-500">{err}</p>}
-      {!st && <p className="text-sm text-zinc-400">loading…</p>}
+      {!st && <p className="text-sm text-zinc-400">{tl("loading…")}</p>}
       {st && (
         <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-0 flex-1">
               <p className="font-medium flex items-center gap-2">
-                <Workflow size={16} /> factory-ai daemon
+                <Workflow size={16} /> {tl("factory-ai daemon")}
                 {st.daemon_running
-                  ? <Badge tone="ok">running</Badge>
-                  : st.installed ? <Badge tone="warn">stopped</Badge> : <Badge tone="warn">not installed</Badge>}
+                  ? <Badge tone="ok">{tl("running")}</Badge>
+                  : st.installed ? <Badge tone="warn">{tl("stopped")}</Badge> : <Badge tone="warn">{tl("not installed")}</Badge>}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
                 {st.installed
                   ? `source: ${st.source} (${st.detail}) · socket: ${st.socket}`
-                  : "not installed — needed for the Pipeline page"}
+                  : tl("not installed — needed for the Pipeline page")}
               </p>
             </div>
             {st.installed && !st.daemon_running && !installing && (
               <Button onClick={() => action(() => api.pipelineDaemonStart(), "start")} disabled={busy !== ""}>
-                Start
+                {tl("Start")}
               </Button>
             )}
             {st.installed && st.daemon_running && (
               <Button variant="outline" onClick={() => action(() => api.pipelineDaemonStop(), "stop")} disabled={busy !== ""}>
-                Stop
+                {tl("Stop")}
               </Button>
             )}
           </div>
@@ -89,27 +90,27 @@ export function FactoryAISection() {
           {!st.installed && !installing && st.phase !== "error" && (
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => action(() => api.factoryAIInstall("auto"), "auto")} disabled={busy !== ""}>
-                <Download size={14} /> Install (auto)
+                <Download size={14} /> {tl("Install (auto)")}
               </Button>
               {st.dir && (
                 <Button variant="outline" onClick={() => action(() => api.factoryAIInstall("workspace"), "workspace")} disabled={busy !== ""}>
-                  workspace build
+                  {tl("workspace build")}
                 </Button>
               )}
               <Button variant="outline" onClick={() => action(() => api.factoryAIInstall("pypi"), "pypi")} disabled={busy !== ""}>
-                PyPI (pip install fusion-factory-ai)
+                {tl("PyPI (pip install fusion-factory-ai)")}
               </Button>
               <Button variant="outline" onClick={() => action(() => api.factoryAIInstall("brew"), "brew")} disabled={busy !== ""}>
-                Homebrew
+                {tl("Homebrew")}
               </Button>
             </div>
           )}
 
           {st.phase === "error" && !installing && (
             <div className="flex items-center gap-2">
-              <p className="font-mono text-[10px] text-red-500">install failed: {st.error}</p>
+              <p className="font-mono text-[10px] text-red-500">{tl("install failed:")} {st.error}</p>
               <Button variant="outline" onClick={() => action(() => api.factoryAIInstall("auto"), "retry")} disabled={busy !== ""}>
-                Retry
+                {tl("Retry")}
               </Button>
             </div>
           )}
@@ -121,9 +122,7 @@ export function FactoryAISection() {
           )}
 
           <p className="text-xs text-zinc-500">
-            Data dir <code>~/.fusion/factory-ai</code> · the Pipeline page (sidebar) proxies this daemon.
-            Sources: workspace checkout (<code>go build</code>), <a className="underline" href="https://pypi.org/project/fusion-factory-ai/" target="_blank" rel="noreferrer">PyPI</a>, or
-            the <a className="underline" href="https://github.com/dahai80/factory-ai" target="_blank" rel="noreferrer">Homebrew tap</a>.
+            {tl("Data dir")} <code>~/.fusion/factory-ai</code> {tl("· the Pipeline page (sidebar) proxies this daemon. Sources: workspace checkout (")}<code>{tl("go build")}</code>), <a className="underline" href="https://pypi.org/project/fusion-factory-ai/" target="_blank" rel="noreferrer">{tl("PyPI")}</a>{tl(", or the")} <a className="underline" href="https://github.com/dahai80/factory-ai" target="_blank" rel="noreferrer">{tl("Homebrew tap")}</a>.
           </p>
         </Card>
       )}

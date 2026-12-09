@@ -3,21 +3,22 @@ import { AlertTriangle, ChevronDown, Clock, Loader2, Plus, SlidersHorizontal, Tr
 import { api, type PipelineAvailableModel, type PipelineTeamRes, type PipelineUserWorker, type PipelineWorker } from "../api";
 import { Button } from "../components/ui";
 
+import { getLang, tl } from "../i18n";
 // Role editor shared by the setup wizard (step 2) and Settings > 团队. The
 // daemon's team.yaml is the source of truth; the console only pre-fills what
 // it can see on this machine (installed executors, local model endpoint).
 
 export const roleLabels: Record<string, string> = {
-    req: "需求分析", prd: "方案与报价", rnd: "研发", valid: "质检", launch: "部署交付",
+    get req() { return tl("需求分析"); }, get prd() { return tl("方案与报价"); }, get rnd() { return tl("研发"); }, get valid() { return tl("质检"); }, get launch() { return tl("部署交付"); },
 };
 export const roleLabelOf = (w: Pick<PipelineWorker, "name" | "label">) => w.label?.trim() || roleLabels[w.name] || w.name;
 
 const FAMILIES = ["glm", "qwen", "kimi", "deepseek", "claude", "gpt", "gemini"];
 const NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
-const policyLabel: Record<string, string> = { "local-only": "仅本地", "cloud-allowed-with-approval": "可用云模型" };
-const tierLabel: Record<string, string> = { "": "自动", cheap: "省钱", strong: "最强" };
+const policyLabel: Record<string, string> = { get "local-only"() { return tl("仅本地"); }, get "cloud-allowed-with-approval"() { return tl("可用云模型"); } };
+const tierLabel: Record<string, string> = { get ""() { return tl("自动"); }, get cheap() { return tl("省钱"); }, get strong() { return tl("最强"); } };
 // The engine (v0.1.5+) maps acceptEdits/bypassPermissions to agent-studio's approved/bypass.
-const permLabel: Record<string, string> = { "": "默认", default: "逐项确认", acceptEdits: "自动改文件", plan: "只出方案", bypassPermissions: "全部放行" };
+const permLabel: Record<string, string> = { get ""() { return tl("默认"); }, get default() { return tl("逐项确认"); }, get acceptEdits() { return tl("自动改文件"); }, get plan() { return tl("只出方案"); }, get bypassPermissions() { return tl("全部放行"); } };
 const permOK = (m: string | undefined) => m !== undefined && Object.prototype.hasOwnProperty.call(permLabel, m);
 
 const blankWorker = (name: string, cli: string, policy: string): PipelineWorker => ({
@@ -91,8 +92,8 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                         if (fallback && !installed.includes(w.cli)) { w.cli = fallback; swapped++; }
                         if (!res.local_endpoint_up && w.provider_policy === "local-only") { w.provider_policy = "cloud-allowed-with-approval"; clouded++; }
                     }
-                    if (swapped) notes.push(`${swapped} 个角色的执行端本机没装，已换成 ${fallback}`);
-                    if (clouded) notes.push(`本机没有本地模型服务，${clouded} 个“仅本地”角色已改为可用云模型`);
+                    if (swapped) notes.push(tl("{0} 个角色的执行端本机没装，已换成 {1}", swapped, fallback));
+                    if (clouded) notes.push(tl("本机没有本地模型服务，{0} 个“仅本地”角色已改为可用云模型", clouded));
                     setAdjusted(notes);
                 }
                 setWorkers(ws);
@@ -189,7 +190,7 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
         const name = `role${i}`;
         const cli = installed.has("claude") ? "claude" : [...installed][0] ?? "claude";
         const w = blankWorker(name, cli, data?.local_endpoint_up ? "local-only" : "cloud-allowed-with-approval");
-        w.label = "新角色";
+        w.label = tl("新角色");
         setWorkers((ws) => [...ws, w]);
         setNewNames((s) => new Set(s).add(name));
         setOpen(name);
@@ -209,20 +210,20 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
         if (!build || !review || build === review) return "";
         const fb = workers.find((w) => w.name === build)?.model_family.trim().toLowerCase();
         const fr = workers.find((w) => w.name === review)?.model_family.trim().toLowerCase();
-        return fb && fb === fr ? `开发和验收都用 ${fb} 家族模型，容易互相放过错误` : "";
-    }, [workers, stageRoles]);
+        return fb && fb === fr ? tl("开发和验收都用 {0} 家族模型，容易互相放过错误", fb) : "";
+    }, [workers, stageRoles, getLang()]);
 
     const problems = useMemo(() => {
         const out: string[] = [];
         const seen = new Set<string>();
         for (const w of workers) {
-            if (!NAME_RE.test(w.name)) out.push(`角色标识 “${w.name}” 只能用小写字母开头的字母、数字、- 或 _`);
-            if (seen.has(w.name)) out.push(`角色标识 “${w.name}” 重复`);
+            if (!NAME_RE.test(w.name)) out.push(tl("角色标识 “{0}” 只能用小写字母开头的字母、数字、- 或 _", w.name));
+            if (seen.has(w.name)) out.push(tl("角色标识 “{0}” 重复", w.name));
             seen.add(w.name);
-            if (!w.cli.trim()) out.push(`${roleLabelOf(w)} 没选执行端`);
+            if (!w.cli.trim()) out.push(tl("{0} 没选执行端", roleLabelOf(w)));
         }
         return out;
-    }, [workers]);
+    }, [workers, getLang()]);
 
     const save = () => {
         if (problems.length) return;
@@ -241,10 +242,10 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                 setMsg({
                     tone: "ok",
                     text: pending
-                        ? "已保存，有任务在跑，空闲后自动生效"
+                        ? tl("已保存，有任务在跑，空闲后自动生效")
                         : pinned && !studioSupportsModel
-                            ? "已保存并下发，所选模型将在执行服务升级后生效"
-                            : "已保存并同步到执行团队",
+                            ? tl("已保存并下发，所选模型将在执行服务升级后生效")
+                            : tl("已保存并同步到执行团队"),
                 });
                 onSaved?.();
             })
@@ -256,12 +257,12 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
         return (
             <div className="flex items-center gap-3 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
                 <AlertTriangle size={15} className="shrink-0" /><span className="min-w-0 flex-1">{loadErr}</span>
-                <Button variant="outline" className="py-1" onClick={load}>重试</Button>
+                <Button variant="outline" className="py-1" onClick={load}>{tl("重试")}</Button>
             </div>
         );
     }
     if (!data) {
-        return <div className="flex items-center gap-2 py-10 text-sm text-zinc-500"><Loader2 size={15} className="animate-spin" />读取团队…</div>;
+        return <div className="flex items-center gap-2 py-10 text-sm text-zinc-500"><Loader2 size={15} className="animate-spin" />{tl("读取团队…")}</div>;
     }
 
     const num = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
@@ -282,29 +283,29 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                     const selVal = selectionValueOf(w);
                     const isCustomModel = Boolean(w.model) && !availableModels.some((m) => m.id === w.model) && !selVal.startsWith("worker:");
                     const assigneeTitle = selVal.startsWith("worker:")
-                        ? `我的 Worker：${selVal.slice(7)}${w.model ? `（${w.model}）` : ""}${!studioSupportsModel ? " · 执行服务升级后生效" : ""}`
+                        ? tl("我的 Worker：{0}{1}{2}", selVal.slice(7), w.model ? `（${w.model}）` : "", !studioSupportsModel ? tl(" · 执行服务升级后生效") : "")
                         : w.model
-                            ? `指定模型：${w.model}${!studioSupportsModel ? " · 执行服务升级后生效" : ""}`
+                            ? tl("指定模型：{0}{1}", w.model, !studioSupportsModel ? tl(" · 执行服务升级后生效") : "")
                             : defaultModelId
-                                ? `网关默认（${defaultModelId}）`
-                                : "网关默认模型";
+                                ? tl("网关默认（{0}）", defaultModelId)
+                                : tl("网关默认模型");
                     const renderAssigneeOptions = () => (
                         <>
-                            <option value="">{defaultModelId ? `网关默认 · ${defaultModelId}` : "网关默认"}</option>
+                            <option value="">{defaultModelId ? tl("网关默认 · {0}", defaultModelId) : tl("网关默认")}</option>
                             {myWorkers.length > 0 && (
-                                <optgroup label="我的 Worker">
+                                <optgroup label={tl("我的 Worker")}>
                                     {myWorkers.map((wk) => (
                                         <option key={wk.name} value={`worker:${wk.name}`}>
-                                            {wk.name}{wk.model ? ` · ${wk.model}` : ""}{wk.installed ? "" : "（未安装）"}
+                                            {wk.name}{wk.model ? ` · ${wk.model}` : ""}{wk.installed ? "" : tl("（未安装）")}
                                         </option>
                                     ))}
                                 </optgroup>
                             )}
                             {(availableModels.length > 0 || isCustomModel) && (
-                                <optgroup label="可用模型">
+                                <optgroup label={tl("可用模型")}>
                                     {availableModels.map((m: PipelineAvailableModel) => (
                                         <option key={m.id} value={`model:${m.id}`}>
-                                            {m.id}{m.is_default ? " · 默认" : ""}
+                                            {m.id}{m.is_default ? tl(" · 默认") : ""}
                                         </option>
                                     ))}
                                     {isCustomModel && <option value={`model:${w.model}`}>{w.model}</option>}
@@ -316,34 +317,34 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                         <div key={w.name} className={`rounded-xl border transition-colors ${isOpen ? "border-indigo-300 bg-white dark:border-indigo-800 dark:bg-zinc-900" : "border-transparent bg-zinc-50 dark:bg-zinc-800/40"}`}>
                             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 sm:grid-cols-[140px_minmax(0,1fr)_224px_112px_auto]">
                                 <div className="min-w-0">
-                                    <input ref={(el) => { labelRefs.current[w.name] = el; }} value={roleLabelOf(w)} aria-label="角色名"
+                                    <input ref={(el) => { labelRefs.current[w.name] = el; }} value={roleLabelOf(w)} aria-label={tl("角色名")}
                                         onChange={(e) => patch(w.name, { label: e.target.value })}
                                         className="w-full truncate rounded-md bg-transparent text-sm font-semibold text-zinc-900 outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/40 dark:text-zinc-100 dark:focus:bg-zinc-900" />
                                     <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
                                         <span>{w.name}</span>
                                         <span className="truncate font-sans text-zinc-500 sm:hidden dark:text-zinc-400">
-                                            · {selVal.startsWith("worker:") ? selVal.slice(7) : w.model || "默认"}
+                                            · {selVal.startsWith("worker:") ? selVal.slice(7) : w.model || tl("默认")}
                                         </span>
                                     </div>
                                 </div>
                                 <div className="hidden min-w-0 flex-wrap gap-1 sm:flex">
                                     {stages.length === 0
-                                        ? <span className="text-xs text-zinc-400">未负责阶段</span>
+                                        ? <span className="text-xs text-zinc-400">{tl("未负责阶段")}</span>
                                         : stages.map((s) => <span key={s.id} className="rounded-md bg-white px-1.5 py-0.5 text-xs text-zinc-600 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-zinc-700">{stageName(s.id)}</span>)}
                                 </div>
-                                <select value={selVal} onChange={(e) => applyAssignee(w.name, e.target.value)} aria-label="由谁来做"
+                                <select value={selVal} onChange={(e) => applyAssignee(w.name, e.target.value)} aria-label={tl("由谁来做")}
                                     title={assigneeTitle}
                                     className={`hidden min-w-0 truncate rounded-lg border bg-white px-2 py-1 text-sm dark:bg-zinc-900 sm:block ${missing ? "border-amber-400 text-amber-700 dark:text-amber-300" : "border-zinc-200 dark:border-zinc-700"}`}>
                                     {renderAssigneeOptions()}
                                 </select>
-                                <select value={w.provider_policy} onChange={(e) => patch(w.name, { provider_policy: e.target.value })} aria-label="隐私"
-                                    title={w.provider_policy === "local-only" && !data.local_endpoint_up ? "本机没有检测到本地模型服务（127.0.0.1:11432），这个角色派工会失败" : "数据能否发给云端模型"}
+                                <select value={w.provider_policy} onChange={(e) => patch(w.name, { provider_policy: e.target.value })} aria-label={tl("隐私")}
+                                    title={w.provider_policy === "local-only" && !data.local_endpoint_up ? tl("本机没有检测到本地模型服务（127.0.0.1:11432），这个角色派工会失败") : tl("数据能否发给云端模型")}
                                     className={`hidden rounded-lg border bg-white px-2 py-1 text-sm dark:bg-zinc-900 sm:block ${w.provider_policy === "local-only" && !data.local_endpoint_up ? "border-amber-400 text-amber-700 dark:text-amber-300" : "border-zinc-200 dark:border-zinc-700"}`}>
                                     {Object.entries(policyLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                 </select>
-                                <button type="button" onClick={() => setOpen(isOpen ? null : w.name)} aria-expanded={isOpen} title="高级设置"
+                                <button type="button" onClick={() => setOpen(isOpen ? null : w.name)} aria-expanded={isOpen} title={tl("高级设置")}
                                     className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition ${isOpen ? "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300" : "text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-700/50"}`}>
-                                    <SlidersHorizontal size={13} /><span className="hidden lg:inline">高级</span>
+                                    <SlidersHorizontal size={13} /><span className="hidden lg:inline">{tl("高级")}</span>
                                     <ChevronDown size={12} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
                                 </button>
                             </div>
@@ -352,73 +353,73 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
                                 <div className="overflow-hidden">
                                     <div className="grid gap-3 border-t border-zinc-100 px-3 pb-3 pt-3 text-sm dark:border-zinc-800 sm:grid-cols-2 lg:grid-cols-4">
                                         {/* the compact row hides these on phones */}
-                                        <Field label="由谁来做" className="sm:hidden">
+                                        <Field label={tl("由谁来做")} className="sm:hidden">
                                             <select value={selVal} onChange={(e) => applyAssignee(w.name, e.target.value)} className={inputCls}>
                                                 {renderAssigneeOptions()}
                                             </select>
                                         </Field>
-                                        <Field label="隐私" className="sm:hidden">
+                                        <Field label={tl("隐私")} className="sm:hidden">
                                             <select value={w.provider_policy} onChange={(e) => patch(w.name, { provider_policy: e.target.value })} className={inputCls}>
                                                 {Object.entries(policyLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                             </select>
                                         </Field>
-                                        <Field label="执行端">
+                                        <Field label={tl("执行端")}>
                                             <select value={w.cli} onChange={(e) => patch(w.name, { cli: e.target.value })}
-                                                title={missing ? "本机没有找到这个执行端" : "执行端"}
+                                                title={missing ? tl("本机没有找到这个执行端") : tl("执行端")}
                                                 className={`${inputCls} ${missing ? "border-amber-400 text-amber-700 dark:text-amber-300" : ""}`}>
-                                                {executorNames.map((n) => <option key={n} value={n}>{n}{installed.has(n) ? "" : "（未安装）"}</option>)}
+                                                {executorNames.map((n) => <option key={n} value={n}>{n}{installed.has(n) ? "" : tl("（未安装）")}</option>)}
                                             </select>
                                         </Field>
-                                        <Field label="模型家族">
-                                            <input value={w.model_family} list="pipeline-families" placeholder="自动识别"
+                                        <Field label={tl("模型家族")}>
+                                            <input value={w.model_family} list="pipeline-families" placeholder={tl("自动识别")}
                                                 onChange={(e) => patch(w.name, { model_family: e.target.value })} className={inputCls} />
                                         </Field>
-                                        <Field label="模型档位">
+                                        <Field label={tl("模型档位")}>
                                             <Seg value={w.model_tier} options={tierLabel} onChange={(v) => patch(w.name, { model_tier: v })} />
                                         </Field>
-                                        <Field label="权限">
+                                        <Field label={tl("权限")}>
                                             <select value={permOK(w.permission_mode) ? w.permission_mode : ""} onChange={(e) => patch(w.name, { permission_mode: e.target.value })} className={inputCls}>
                                                 {Object.entries(permLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                             </select>
                                         </Field>
-                                        <Field label="单次预算" hint="tokens">
+                                        <Field label={tl("单次预算")} hint="tokens">
                                             <input type="number" min={0} max={limits?.max_budget_tokens} step={10000} value={w.budget_tokens || ""}
                                                 placeholder={String(limits?.default_budget_tokens ?? "")}
                                                 onChange={(e) => patch(w.name, { budget_tokens: Math.min(num(e.target.value), limits?.max_budget_tokens ?? Infinity) })} className={inputCls} />
                                         </Field>
-                                        <Field label="并行任务数">
+                                        <Field label={tl("并行任务数")}>
                                             <Stepper value={w.max_concurrency || 1} min={1} max={limits?.max_concurrency ?? 8} onChange={(v) => patch(w.name, { max_concurrency: v })} />
                                         </Field>
-                                        <Field label="单次超时" hint="分钟">
+                                        <Field label={tl("单次超时")} hint={tl("分钟")}>
                                             <input type="number" min={0} max={limits?.max_run_timeout_minutes} value={w.run_timeout_minutes || ""}
                                                 placeholder={String(limits?.default_run_timeout_minutes ?? "")}
                                                 onChange={(e) => patch(w.name, { run_timeout_minutes: Math.min(num(e.target.value), limits?.max_run_timeout_minutes ?? Infinity) })} className={inputCls} />
                                         </Field>
-                                        <Field label="可用工具">
-                                            <input value={w.tool_allowlist.join(", ")} placeholder="不限" title="逗号分隔，例如 Read, Edit, Bash"
+                                        <Field label={tl("可用工具")}>
+                                            <input value={w.tool_allowlist.join(", ")} placeholder={tl("不限")} title={tl("逗号分隔，例如 Read, Edit, Bash")}
                                                 onChange={(e) => patch(w.name, { tool_allowlist: e.target.value.split(/[,，\s]+/).filter(Boolean) })} className={inputCls} />
                                         </Field>
-                                        <Field label="工作目录" className="lg:col-span-2">
-                                            <input value={w.work_dir} placeholder="默认目录" onChange={(e) => patch(w.name, { work_dir: e.target.value })} className={inputCls} />
+                                        <Field label={tl("工作目录")} className="lg:col-span-2">
+                                            <input value={w.work_dir} placeholder={tl("默认目录")} onChange={(e) => patch(w.name, { work_dir: e.target.value })} className={inputCls} />
                                         </Field>
-                                        <Field label="职责" className="lg:col-span-2">
-                                            <input value={w.description} placeholder="一句话说清它负责什么" onChange={(e) => patch(w.name, { description: e.target.value })} className={inputCls} />
+                                        <Field label={tl("职责")} className="lg:col-span-2">
+                                            <input value={w.description} placeholder={tl("一句话说清它负责什么")} onChange={(e) => patch(w.name, { description: e.target.value })} className={inputCls} />
                                         </Field>
-                                        <Field label="补充要求" className="sm:col-span-2 lg:col-span-4">
-                                            <textarea value={w.context} maxLength={8192} rows={2} placeholder="每次派工都会带上的固定要求，例如代码规范、交付格式"
+                                        <Field label={tl("补充要求")} className="sm:col-span-2 lg:col-span-4">
+                                            <textarea value={w.context} maxLength={8192} rows={2} placeholder={tl("每次派工都会带上的固定要求，例如代码规范、交付格式")}
                                                 onChange={(e) => patch(w.name, { context: e.target.value })} className={`${inputCls} resize-y`} />
                                         </Field>
                                         <div className="flex items-end justify-between gap-2 sm:col-span-2 lg:col-span-4">
                                             {newNames.has(w.name) ? (
-                                                <Field label="标识">
+                                                <Field label={tl("标识")}>
                                                     <input value={w.name} onChange={(e) => rename(w.name, e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ""))}
-                                                        title="小写字母开头，保存后不能改" className={`${inputCls} font-mono ${NAME_RE.test(w.name) ? "" : "border-red-400"}`} />
+                                                        title={tl("小写字母开头，保存后不能改")} className={`${inputCls} font-mono ${NAME_RE.test(w.name) ? "" : "border-red-400"}`} />
                                                 </Field>
                                             ) : <span />}
                                             <button type="button" onClick={() => removeRole(w.name)} disabled={stages.length > 0}
-                                                title={stages.length > 0 ? "先把它负责的阶段改派给其他角色" : "删除这个角色"}
+                                                title={stages.length > 0 ? tl("先把它负责的阶段改派给其他角色") : tl("删除这个角色")}
                                                 className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent dark:hover:bg-red-950/30 dark:disabled:text-zinc-600">
-                                                <Trash2 size={13} />删除角色
+                                                <Trash2 size={13} />{tl("删除角色")}
                                             </button>
                                         </div>
                                     </div>
@@ -432,11 +433,11 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
 
             <button type="button" onClick={addRole}
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 py-2 text-sm text-zinc-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-zinc-700 dark:hover:border-indigo-700 dark:hover:text-indigo-300">
-                <Plus size={14} />新增角色
+                <Plus size={14} />{tl("新增角色")}
             </button>
 
             <div className="rounded-xl bg-zinc-50 px-3 py-2.5 dark:bg-zinc-800/40">
-                <div className="mb-2 text-xs font-medium text-zinc-500">阶段分工</div>
+                <div className="mb-2 text-xs font-medium text-zinc-500">{tl("阶段分工")}</div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                     {data.team.stages.map((s) => (
                         <label key={s.id} className="min-w-0">
@@ -453,7 +454,7 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
             {(familyWarn || problems.length > 0 || (hasPinnedModel && !engineSupportsModel)) && (
                 <div className="space-y-1">
                     {[
-                        hasPinnedModel && !engineSupportsModel ? "引擎版本过旧，请先在 设置 › 系统 点「检查并修复」升级后再保存所选模型" : "",
+                        hasPinnedModel && !engineSupportsModel ? tl("引擎版本过旧，请先在 设置 › 系统 点「检查并修复」升级后再保存所选模型") : "",
                         familyWarn,
                         ...problems,
                     ].filter(Boolean).map((p) => (
@@ -463,17 +464,17 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
             )}
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
-                {onBack && <Button variant="ghost" onClick={onBack}>上一步</Button>}
+                {onBack && <Button variant="ghost" onClick={onBack}>{tl("上一步")}</Button>}
                 {hasPinnedModel && engineSupportsModel && !studioSupportsModel && !msg && (
-                    <span title="所选 worker 与模型会立即保存并下发；当前 agent-studio 仍按网关默认模型运行，待执行服务升级后自动按所选模型执行"
+                    <span title={tl("所选 worker 与模型会立即保存并下发；当前 agent-studio 仍按网关默认模型运行，待执行服务升级后自动按所选模型执行")}
                         className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-700 ring-1 ring-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800/60">
-                        <Clock size={12} />执行服务升级后生效
+                        <Clock size={12} />{tl("执行服务升级后生效")}
                     </span>
                 )}
                 {msg && <span className={`min-w-0 flex-1 truncate text-xs ${msg.tone === "ok" ? "text-emerald-600" : "text-red-600"}`} title={msg.text}>{msg.text}</span>}
                 <Button className="ml-auto" onClick={mode === "wizard" && !dirty ? onSaved : save} disabled={saving || problems.length > 0 || (mode === "settings" && !dirty)}>
                     {saving ? <Loader2 size={15} className="animate-spin" /> : <Users size={15} />}
-                    {mode === "wizard" ? "按这个组建" : "保存"}
+                    {mode === "wizard" ? tl("按这个组建") : tl("保存")}
                 </Button>
             </div>
         </div>

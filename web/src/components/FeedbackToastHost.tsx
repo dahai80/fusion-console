@@ -3,6 +3,7 @@ import { Megaphone, X } from "lucide-react";
 import type { FeedbackEntry } from "../FeedbackPage";
 import type { FeedbackDraft } from "../api";
 
+import { tl } from "../i18n";
 // Stream errors offer to generate a draft. Brain suggestions already have one.
 export default function FeedbackToastHost({ openFeedback }: { openFeedback: (entry: FeedbackEntry) => void }) {
   const [errText, setErrText] = useState("");
@@ -28,16 +29,16 @@ export default function FeedbackToastHost({ openFeedback }: { openFeedback: (ent
   if (!errText && !suggest) return null;
   const card = errText
     ? {
-        title: "任务出错了",
+        title: tl("任务出错了"),
         body: errText,
-        action: "总结此问题",
+        action: tl("总结此问题"),
         onAction: () => openPage({ kind: "error", text: errText }),
         dismiss: () => setErrText(""),
       }
     : {
-        title: "大脑起草了一个 issue",
+        title: tl("大脑起草了一个 issue"),
         body: suggest!.title,
-        action: "查看并提交",
+        action: tl("查看并提交"),
         onAction: () => openPage({ kind: "suggestion", draft: suggest! }),
         dismiss: () => setSuggest(null),
       };
@@ -55,7 +56,7 @@ export default function FeedbackToastHost({ openFeedback }: { openFeedback: (ent
             </button>
             <button type="button" onClick={card.dismiss}
               className="rounded-lg border border-zinc-200/80 px-3 py-1.5 text-xs text-zinc-500 hover:border-zinc-400 dark:border-zinc-800">
-              忽略
+              {tl("忽略")}
             </button>
           </div>
         </div>

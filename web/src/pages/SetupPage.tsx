@@ -7,6 +7,8 @@ import { GatewayBackendsPanel } from "../GatewayBackends";
 import { ModelsPage } from "../ModelsPage";
 import { RagPage } from "../RagPage";
 import { Badge, Button, Card, SegmentedTabs } from "../components/ui";
+import { LanguageSelect } from "../components/LanguageSelect";
+import { tl } from "../i18n";
 
 // Setup page: five inner tabs — Gateway status/keys, Models (providers),
 // Knowledge Base (fusion-rag), Coding Agent (fusion-code + CLIs) and the
@@ -37,8 +39,9 @@ export default function SetupPage() {
   };
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-4xl px-6 pt-6">
-        <SegmentedTabs label="Setup sections" tabs={TABS} value={tab} onChange={setTab} />
+      <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2 px-6 pt-6">
+        <SegmentedTabs label={tl("Setup sections")} tabs={TABS.map((x) => ({ ...x, label: tl(x.label) }))} value={tab} onChange={setTab} />
+        <LanguageSelect className="sm:ml-auto" />
       </div>
       {tab === "gateway" && <GatewaySection />}
       {tab === "models" && <ModelsPage />}
@@ -198,23 +201,23 @@ function GatewaySection() {
           <div className="min-w-0">
             <p className="font-medium flex items-center gap-2">
               <Network size={16} className="shrink-0" /> <span className="truncate font-mono text-[13px]">{status?.base_url || "…"}</span>
-              {status?.reachable ? <Badge tone="ok">running</Badge> : <Badge tone="warn">not reachable</Badge>}
+              {status?.reachable ? <Badge tone="ok">{tl("running")}</Badge> : <Badge tone="warn">{tl("not reachable")}</Badge>}
             </p>
             <p className="text-xs text-zinc-500 mt-1 truncate" title={status?.installed ? status.binary : undefined}>
-              {status?.installed ? `installed: ${status.binary}` : "binary not installed by console"}
+              {status?.installed ? tl("installed: {0}", status.binary) : tl("binary not installed by console")}
             </p>
           </div>
           <span className="ml-auto flex shrink-0 gap-1.5 whitespace-nowrap">
             {status?.reachable ? (
               <>
                 <Button onClick={openAdmin}>
-                  <ExternalLink size={14} /> Open Admin GUI
+                  <ExternalLink size={14} /> {tl("Open Admin GUI")}
                 </Button>
-                <Button variant="outline" onClick={gwStop} disabled={busy}>Stop</Button>
+                <Button variant="outline" onClick={gwStop} disabled={busy}>{tl("Stop")}</Button>
               </>
             ) : (
               status?.installed && (
-                <Button onClick={gwStart} disabled={busy}>Start</Button>
+                <Button onClick={gwStart} disabled={busy}>{tl("Start")}</Button>
               )
             )}
           </span>
@@ -223,60 +226,54 @@ function GatewaySection() {
 
       {status?.reachable && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-medium">Gateway models</h3>
+          <h3 className="font-medium">{tl("Gateway models")}</h3>
           <GatewayBackendsPanel compact />
         </Card>
       )}
 
       {status?.reachable && gwModels.length > 0 && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-medium flex items-center gap-2"><Cpu size={16} /> Brain model</h3>
+          <h3 className="font-medium flex items-center gap-2"><Cpu size={16} /> {tl("Brain model")}</h3>
           <p className="text-sm text-zinc-500">
-            The gateway provider's default model: <span className="font-medium text-zinc-700 dark:text-zinc-200">{brainModel || "not set"}</span>.
-            Chat reads it per conversation — change the default in the Gateway tab {'>'} Models (single owner
-            of provider.Model), or set the brain provider/model under Agents {'>'} Workers {'>'} Brain.
-            Cloud models are pinned to their backend via the qualified <code>backend/model</code> id.
+            {tl("The gateway provider's default model:")} <span className="font-medium text-zinc-700 dark:text-zinc-200">{brainModel || tl("not set")}</span>{tl(". Chat reads it per conversation — change the default in the Gateway tab")} {'>'} {tl("Models (single owner of provider.Model), or set the brain provider/model under Agents")} {'>'} {tl("Workers")} {'>'} {tl("Brain. Cloud models are pinned to their backend via the qualified")} <code>backend/model</code> id.
           </p>
         </Card>
       )}
 
       {!status?.reachable && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-medium flex items-center gap-2"><Download size={16} /> Install gateway</h3>
+          <h3 className="font-medium flex items-center gap-2"><Download size={16} /> {tl("Install gateway")}</h3>
           <p className="text-sm text-zinc-500">
-            Downloads the latest <a className="underline" href="https://github.com/dahai80/fusion-gateway/releases" target="_blank" rel="noreferrer">fusion-gateway release</a> for this
-            host (detected automatically) into <code>~/.fusion/fusion-console/bin/</code>. Then start it with your
-            gateway <code>config.yaml</code> and refresh this page.
+            {tl("Downloads the latest")} <a className="underline" href="https://github.com/dahai80/fusion-gateway/releases" target="_blank" rel="noreferrer">{tl("fusion-gateway release")}</a> {tl("for this host (detected automatically) into")} <code>~/.fusion/fusion-console/bin/</code>{tl(". Then start it with your gateway")} <code>config.yaml</code> {tl("and refresh this page.")}
           </p>
           <Button onClick={install} disabled={busy}>
-            {busy ? "Downloading…" : "Download & install"}
+            {busy ? tl("Downloading…") : tl("Download & install")}
           </Button>
         </Card>
       )}
 
       {status?.reachable && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-medium flex items-center gap-2"><KeyRound size={16} /> Gateway admin login</h3>
+          <h3 className="font-medium flex items-center gap-2"><KeyRound size={16} /> {tl("Gateway admin login")}</h3>
           <p className="text-sm text-zinc-500">
-            Save the gateway admin account here once — "Open Admin GUI" then signs in automatically,
-            no second login. Credentials live in the OS keychain.
+            {tl("Save the gateway admin account here once — \"Open Admin GUI\" then signs in automatically, no second login. Credentials live in the OS keychain.")}
           </p>
           <div className="flex flex-wrap gap-2">
             <input
               className="w-40 rounded-lg border border-zinc-200/80 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-              placeholder="admin username"
+              placeholder={tl("admin username")}
               value={adminUser}
               onChange={(e) => setAdminUser(e.target.value)}
             />
             <input
               className="w-40 rounded-lg border border-zinc-200/80 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
               type="password"
-              placeholder="admin password"
+              placeholder={tl("admin password")}
               value={adminPass}
               onChange={(e) => setAdminPass(e.target.value)}
             />
             <Button onClick={saveAdminCreds} disabled={!adminUser || !adminPass}>
-              Save credentials
+              {tl("Save credentials")}
             </Button>
           </div>
         </Card>
@@ -284,38 +281,36 @@ function GatewaySection() {
 
       {status?.reachable && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-medium flex items-center gap-2"><KeyRound size={16} /> API key</h3>
+          <h3 className="font-medium flex items-center gap-2"><KeyRound size={16} /> {tl("API key")}</h3>
           <p className="text-sm text-zinc-500">
-            One click — the console logs into the gateway admin and issues an API key, stored in the
-            OS keychain (<code>gateway-key</code>). Chat, brain and workers all use this key against
-            the gateway.
+            {tl("One click — the console logs into the gateway admin and issues an API key, stored in the OS keychain (")}<code>gateway-key</code>{tl("). Chat, brain and workers all use this key against the gateway.")}
           </p>
           <Button onClick={provisionKey} disabled={busy}>
-            {busy ? "Creating..." : "Create API key"}
+            {busy ? tl("Creating...") : tl("Create API key")}
           </Button>
           {rawKey && (
             <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-500/30 dark:bg-amber-500/5">
               <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                Copy and save this key now — it is shown only once (the console keeps its copy in the OS keychain).
+                {tl("Copy and save this key now — it is shown only once (the console keeps its copy in the OS keychain).")}
               </p>
               <div className="flex items-center gap-2">
                 <code className="min-w-0 flex-1 truncate rounded-lg bg-white px-2 py-1.5 font-mono text-xs dark:bg-zinc-900">{rawKey}</code>
                 <Button variant="outline" onClick={copyKey} disabled={keyCopied}>
-                  {keyCopied ? "copied" : "Copy"}
+                  {keyCopied ? tl("copied") : tl("Copy")}
                 </Button>
               </div>
             </div>
           )}
           {keys.length > 0 && (
             <div className="space-y-1">
-              <p className="text-xs font-medium text-zinc-500">API keys in the gateway</p>
+              <p className="text-xs font-medium text-zinc-500">{tl("API keys in the gateway")}</p>
               {keys.map((k) => (
                 <div key={k.name} className="flex items-center gap-2 text-xs">
                   <span className="font-medium">{k.name}</span>
                   {k.key_prefix && <span className="text-zinc-400">{k.key_prefix}…</span>}
                   {k.in_use ? (
-                    <span className="ml-auto rounded-lg px-2 py-0.5 text-zinc-300 dark:text-zinc-600" title="This key is used by the console itself (chat, brain, workers). Deleting it would break the console.">
-                      in use
+                    <span className="ml-auto rounded-lg px-2 py-0.5 text-zinc-300 dark:text-zinc-600" title={tl("This key is used by the console itself (chat, brain, workers). Deleting it would break the console.")}>
+                      {tl("in use")}
                     </span>
                   ) : (
                     <button onClick={() => deleteKey(k.name)} title={`Delete API key ${k.name}`}
@@ -332,22 +327,20 @@ function GatewaySection() {
 
       {providers.length > 0 && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-medium flex items-center gap-2"><Cpu size={16} /> Console providers</h3>
+          <h3 className="font-medium flex items-center gap-2"><Cpu size={16} /> {tl("Console providers")}</h3>
           <p className="text-sm text-zinc-500">
-            Provider entries in the console <code>config.json</code>. The <code>gateway</code> entry
-            is managed automatically. Old direct entries (openai/anthropic) whose API key is not in
-            this machine's keychain can be deleted here.
+            {tl("Provider entries in the console")} <code>config.json</code>{tl(". The")} <code>gateway</code> {tl("entry is managed automatically. Old direct entries (openai/anthropic) whose API key is not in this machine's keychain can be deleted here.")}
           </p>
           <div className="space-y-1">
             {providers.map((p) => (
               <div key={p.id} className="flex items-center gap-2 text-xs">
                 <span className="font-medium">{p.id}</span>
                 <Badge>{p.type}</Badge>
-                {!p.enabled && <Badge>disabled</Badge>}
+                {!p.enabled && <Badge>{tl("disabled")}</Badge>}
                 <span className="min-w-0 truncate text-zinc-400">{p.model || p.base_url}</span>
                 {p.type === "gateway" ? (
-                  <span className="ml-auto rounded-lg px-2 py-0.5 text-zinc-300 dark:text-zinc-600" title="Managed by the console — chat, brain and workers all use it.">
-                    managed
+                  <span className="ml-auto rounded-lg px-2 py-0.5 text-zinc-300 dark:text-zinc-600" title={tl("Managed by the console — chat, brain and workers all use it.")}>
+                    {tl("managed")}
                   </span>
                 ) : (
                   <button onClick={() => deleteProvider(p)} title={`Delete provider ${p.id}`}

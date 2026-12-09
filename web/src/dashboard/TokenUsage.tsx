@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type DashboardData, type UsageRange } from "../api";
+import { tl } from "../i18n";
 import "./token-usage.css";
 
 export const usageRanges = [["today", "今日"], ["week", "近 7 天"], ["month", "近 30 天"], ["all", "全部历史"]] as const;
@@ -8,8 +9,8 @@ export const tokenNumber = (value: number) => integer.format(value);
 export type PeriodProps = { range: UsageRange; onRange: (r: UsageRange) => void };
 
 export function PeriodPicker({ range, onRange }: PeriodProps) {
-  return <div className="token-period" role="group" aria-label="Token 统计周期">{usageRanges.map(([id,label]) =>
-    <button type="button" key={id} aria-pressed={id === range} onClick={() => onRange(id)}>{label}</button>)}</div>;
+  return <div className="token-period" role="group" aria-label={tl("Token 统计周期")}>{usageRanges.map(([id,label]) =>
+    <button type="button" key={id} aria-pressed={id === range} onClick={() => onRange(id)}>{tl(label)}</button>)}</div>;
 }
 
 export function useTokenUsage(range: UsageRange, enabled = true) {

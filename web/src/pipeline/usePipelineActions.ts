@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { ConfirmRequest } from "../components/ui";
 import type { PipelineTask } from "./config";
 
+import { tl } from "../i18n";
 const failMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 // usePipelineActions: the run-mode mutations of the pipeline page — gate
@@ -21,13 +22,13 @@ export function usePipelineActions(refresh: () => void) {
         const target = stageId ?? task.stageId;
         const isRework = target !== task.stageId;
         const isRedo = isRework || Boolean(task.runs?.[target]);
-        const label = stageName ? `「${stageName}」阶段` : "这一阶段";
+        const label = stageName ? tl("「{0}」阶段", stageName) : tl("这一阶段");
         setConfirmReq({
-            title: isRedo ? `重新让 AI 做${label}？` : `让 AI 开始${label}？`,
+            title: isRedo ? tl("重新让 AI 做{0}？", label) : tl("让 AI 开始{0}？", label),
             body: isRework
-                ? `「${task.title}」的${label}会派给对应角色返工重做，按 token 计费；完成后再重跑当前阶段即可。`
-                : `「${task.title}」会派给这一阶段的角色，按 token 计费。`,
-            confirmLabel: isRedo ? "重做" : "开始",
+                ? tl("「{0}」的{1}会派给对应角色返工重做，按 token 计费；完成后再重跑当前阶段即可。", task.title, label)
+                : tl("「{0}」会派给这一阶段的角色，按 token 计费。", task.title),
+            confirmLabel: isRedo ? tl("重做") : tl("开始"),
             onConfirm: () => dispatchRunConfirmed(task, target, stageName),
         });
     };
@@ -38,11 +39,11 @@ export function usePipelineActions(refresh: () => void) {
         api.pipelineRun(task.id, stageId)
             .then((res) => {
                 const s = stageName ? `（${stageName}）` : "";
-                setNotice(`「${task.title}」${s}已派给 AI（${res.status === "running" ? "进行中" : res.status}）`);
+                setNotice(tl("「{0}」{1}已派给 AI（{2}）", task.title, s, res.status === "running" ? tl("进行中") : res.status));
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`「${task.title}」派工失败：${failMsg(err)}`);
+                setNotice(tl("「{0}」派工失败：{1}", task.title, failMsg(err)));
             })
             .finally(() => setBusy(null));
     };
@@ -54,11 +55,11 @@ export function usePipelineActions(refresh: () => void) {
         setNotice(null);
         api.pipelineOutbound(task.project_id ?? task.id, "delivery-package.md")
             .then((res) => {
-                setNotice(`「${task.title}」交付邮件草稿已生成，还没发出`);
+                setNotice(tl("「{0}」交付邮件草稿已生成，还没发出", task.title));
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`「${task.title}」生成草稿失败：${failMsg(err)}`);
+                setNotice(tl("「{0}」生成草稿失败：{1}", task.title, failMsg(err)));
             })
             .finally(() => setBusy(null));
     };
@@ -68,9 +69,9 @@ export function usePipelineActions(refresh: () => void) {
     // (nothing sent, no receipt): the notice must say so instead of failing.
     const transmitDelivery = (task: PipelineTask) => {
         setConfirmReq({
-            title: "发给客户？",
-            body: `「${task.title}」的交付邮件会真实发出；没配好 SMTP 时只保存草稿。`,
-            confirmLabel: "发送",
+            title: tl("发给客户？"),
+            body: tl("「{0}」的交付邮件会真实发出；没配好 SMTP 时只保存草稿。", task.title),
+            confirmLabel: tl("发送"),
             danger: true,
             onConfirm: () => transmitDeliveryConfirmed(task),
         });
@@ -82,21 +83,21 @@ export function usePipelineActions(refresh: () => void) {
         api.pipelineTransmit(task.project_id ?? task.id)
             .then((res) => {
                 setNotice(res.sent
-                    ? `「${task.title}」已发给客户`
-                    : `「${task.title}」还没配好外发邮箱，只保存了草稿`);
+                    ? tl("「{0}」已发给客户", task.title)
+                    : tl("「{0}」还没配好外发邮箱，只保存了草稿", task.title));
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`「${task.title}」发送失败：${failMsg(err)}`);
+                setNotice(tl("「{0}」发送失败：{1}", task.title, failMsg(err)));
             })
             .finally(() => setBusy(null));
     };
 
     const acceptDelivery = (task: PipelineTask) => {
         setConfirmReq({
-            title: "客户已确认收货？",
-            body: `记录「${task.title}」客户已确认，项目随后归档，不能撤销。`,
-            confirmLabel: "确认",
+            title: tl("客户已确认收货？"),
+            body: tl("记录「{0}」客户已确认，项目随后归档，不能撤销。", task.title),
+            confirmLabel: tl("确认"),
             danger: true,
             onConfirm: () => acceptDeliveryConfirmed(task),
         });
@@ -109,11 +110,11 @@ export function usePipelineActions(refresh: () => void) {
         setNotice(null);
         api.pipelineProjectResume(task.project_id ?? task.id)
             .then((res) => {
-                setNotice(`「${task.title}」已恢复，可以重新让 AI 开始`);
+                setNotice(tl("「{0}」已恢复，可以重新让 AI 开始", task.title));
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`「${task.title}」恢复失败：${failMsg(err)}`);
+                setNotice(tl("「{0}」恢复失败：{1}", task.title, failMsg(err)));
             })
             .finally(() => setBusy(null));
     };
@@ -123,11 +124,11 @@ export function usePipelineActions(refresh: () => void) {
         setNotice(null);
         api.pipelineAccept(task.project_id ?? task.id)
             .then((res) => {
-                setNotice(`「${task.title}」客户确认已记录`);
+                setNotice(tl("「{0}」客户确认已记录", task.title));
                 refresh();
             })
             .catch((err: unknown) => {
-                setNotice(`「${task.title}」记录确认失败：${failMsg(err)}`);
+                setNotice(tl("「{0}」记录确认失败：{1}", task.title, failMsg(err)));
             })
             .finally(() => setBusy(null));
     };

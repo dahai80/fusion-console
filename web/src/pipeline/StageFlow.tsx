@@ -6,6 +6,7 @@ import { docFile, fmtSize } from "./ProjectFiles";
 import { roleLabels } from "./TeamEditor";
 import { fmtTokens, humanRunError } from "./taskView";
 
+import { tl } from "../i18n";
 // Each stage the AI ran, as what actually flowed through it: the inputs it
 // was given, the files it really opened, what it wrote, and the independent
 // reviewer's verdict. A green check means the reviewer passed the artifact —
@@ -33,7 +34,7 @@ export default function StageFlow({ task, stages, trace, files, onOpen, onRedo, 
     if (ran.length === 0) return null;
     return (
         <section>
-            <h3 className="mb-2 text-xs font-medium text-zinc-500">AI 执行</h3>
+            <h3 className="mb-2 text-xs font-medium text-zinc-500">{tl("AI 执行")}</h3>
             <ol className="space-y-2">
                 {ran.map((s, i) => (
                     <StageCard key={s.id} stage={s} index={i} run={task.runs![s.id]} tr={trace?.stages[s.id]} files={files} onOpen={onOpen} onRedo={onRedo} redoDisabled={redoDisabled} />
@@ -81,11 +82,11 @@ function StageCard({ stage, index, run, tr, files, onOpen, onRedo, redoDisabled 
                         type="button"
                         disabled={redoDisabled}
                         onClick={() => onRedo(stage)}
-                        title={`重新让 AI 做「${stage.name}」`}
-                        aria-label={`重做${stage.name}`}
+                        title={tl("重新让 AI 做「{0}」", stage.name)}
+                        aria-label={tl("重做{0}", stage.name)}
                         className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
                     >
-                        <RotateCw size={11} />重做
+                        <RotateCw size={11} />{tl("重做")}
                     </button>
                 )}
             </div>
@@ -103,7 +104,7 @@ function StageCard({ stage, index, run, tr, files, onOpen, onRedo, redoDisabled 
             {reads.length > 0 && (
                 <div className="mt-1.5">
                     <button type="button" onClick={() => setReadsOpen((v) => !v)} className="text-[11px] text-zinc-500 underline-offset-2 hover:underline">
-                        打开了 {reads.length} 个文件{failedReads > 0 && <span className="text-red-500"> · {failedReads} 次失败</span>}
+                        {tl("打开了")} {reads.length} {tl("个文件")}{failedReads > 0 && <span className="text-red-500"> · {failedReads} {tl("次失败")}</span>}
                     </button>
                     {readsOpen && (
                         <ul className="mt-1 space-y-0.5 [animation:pl-fade_.2s_ease-out]">
@@ -118,13 +119,13 @@ function StageCard({ stage, index, run, tr, files, onOpen, onRedo, redoDisabled 
                 </div>
             )}
             {tr && tr.reads !== null && reads.length === 0 && !active && !bad && tr.inputs.length > 0 && (
-                <div className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">没有打开任何输入文件</div>
+                <div className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">{tl("没有打开任何输入文件")}</div>
             )}
 
             {rv && (
                 <div className={`mt-2 rounded-lg px-2.5 py-1.5 text-xs ${!tr?.current ? "bg-zinc-100 text-zinc-500 dark:bg-zinc-800" : rv.verdict === "pass" ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300"}`}
                     title={`${rv.reviewer} · ${rv.model}`}>
-                    <span className="font-medium">{!tr?.current ? "评审针对旧版本" : rv.verdict === "pass" ? "评审通过" : "评审没通过"}</span>
+                    <span className="font-medium">{!tr?.current ? tl("评审针对旧版本") : rv.verdict === "pass" ? tl("评审通过") : tl("评审没通过")}</span>
                     <span className="opacity-70"> · {rv.reviewer}</span>
                     {rv.summary && <span>：{rv.summary}</span>}
                     {tr?.current && rv.verdict === "fail" && rv.issues && rv.issues.length > 0 && (
@@ -134,7 +135,7 @@ function StageCard({ stage, index, run, tr, files, onOpen, onRedo, redoDisabled 
             )}
 
             {text && (
-                <div role="button" tabIndex={0} onClick={() => setTextOpen((v) => !v)} onKeyDown={(e) => e.key === "Enter" && setTextOpen((v) => !v)} title={textOpen ? "收起" : "展开全文"}
+                <div role="button" tabIndex={0} onClick={() => setTextOpen((v) => !v)} onKeyDown={(e) => e.key === "Enter" && setTextOpen((v) => !v)} title={textOpen ? tl("收起") : tl("展开全文")}
                     className={`mt-1.5 cursor-pointer whitespace-pre-wrap break-words text-xs ${textOpen ? "" : "line-clamp-3"} ${bad ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`}>
                     {text}
                 </div>
@@ -146,7 +147,7 @@ function StageCard({ stage, index, run, tr, files, onOpen, onRedo, redoDisabled 
 function DocChip({ name, files, onOpen, muted }: { name: string; files: PipelineFilesRes | null; onOpen: (f: PipelineFile) => void; muted?: boolean }) {
     const f = docFile(files, name.replace(/\.md$/, ""));
     return (
-        <button type="button" disabled={!f} onClick={() => f && onOpen(f)} title={f ? f.path : "还没写出"}
+        <button type="button" disabled={!f} onClick={() => f && onOpen(f)} title={f ? f.path : tl("还没写出")}
             className={`flex max-w-[11rem] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-shadow enabled:hover:shadow-[0_0_0_1px_rgba(99,102,241,.45)] disabled:cursor-default ${muted ? "bg-white text-zinc-500 dark:bg-zinc-900" : f ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300" : "bg-zinc-100 text-zinc-400 dark:bg-zinc-800"}`}>
             <FileText size={11} className="shrink-0" />
             <span className="truncate">{name.replace(/\.md$/, "")}</span>

@@ -11,6 +11,7 @@ import { api } from "../api";
 import { clock, duration, estimateEnd, formatTokens, matchesFilter, runtimeHistory, timestamp, workerState } from "./overview";
 import type { Run, Snapshot, TaskFilter, Worker } from "./overview";
 import { sampleSeries, sampleSnapshot } from "./sample";
+import { tl } from "../i18n";
 import "./overview.css";
 
 const filters: TaskFilter[] = ["All", "Running", "Queued", "Attention", "Done"];
@@ -74,22 +75,22 @@ export default function TaskOverview(props: UsageControls) {
   return (
     <div className="ops">
       <header className="ops-heading">
-        <h1>Overview</h1>
+        <h1>{tl("Overview")}</h1>
         <div className="ops-controls">
-          <div className="ops-switch" aria-label="Data source" role="group">
-            <button aria-pressed={sample} onClick={() => setSample(true)}><FlaskConical />Sample</button>
-            <button aria-pressed={!sample} onClick={() => setSample(false)}><Radio />Live data</button>
+          <div className="ops-switch" aria-label={tl("Data source")} role="group">
+            <button aria-pressed={sample} onClick={() => setSample(true)}><FlaskConical />{tl("Sample")}</button>
+            <button aria-pressed={!sample} onClick={() => setSample(false)}><Radio />{tl("Live data")}</button>
           </div>
           {sample && <button className="ops-action" onClick={() => setAdvanced(v => !v)}>
-            {advanced ? <RotateCcw /> : <ArrowRight />}{advanced ? "Replay sample" : "Next event"}
+            {advanced ? <RotateCcw /> : <ArrowRight />}{advanced ? tl("Replay sample") : tl("Next event")}
           </button>}
         </div>
       </header>
-      {!sample && error && <p className="ops-notice" role="status"><CircleAlert size={15} />Refresh failed · {error}{live && " · Showing the last snapshot."}</p>}
+      {!sample && error && <p className="ops-notice" role="status"><CircleAlert size={15} />{tl("Refresh failed ·")} {error}{live && tl(" · Showing the last snapshot.")}</p>}
       <UsageCharts data={series} error={sample ? "" : liveSeries.error} />
       {series && <ExecutorUsage {...props} data={series} workers={data?.workers ?? []} sample={sample} />}
       {data ? <OverviewBody key={sample ? "sample" : "live"} data={data} sample={sample} {...props} /> :
-        <p className="ops-empty" role="status">{error ? "Waiting for a successful refresh." : "Loading dispatches, workers and usage…"}</p>}
+        <p className="ops-empty" role="status">{error ? tl("Waiting for a successful refresh.") : tl("Loading dispatches, workers and usage…")}</p>}
     </div>
   );
 }
@@ -108,10 +109,10 @@ function OverviewBody({ data, sample, ...controls }: { data: Snapshot; sample: b
   const overdue = running.some(r => (estimateEnd(r, history) ?? Infinity) <= now);
   return <>
     <div className="ops-metrics">
-      <Metric icon={<Layers3 />} title="Queued" value={queued.length} tone="amber" note="Waiting to start" />
-      <Metric icon={<Activity />} title="In progress" value={running.length} tone="indigo" note={`${assigned} assigned worker${assigned === 1 ? "" : "s"}`} />
-      <Metric icon={<UsersRound />} title="Available workers" value={<>{ready}<small> / {workers.length}</small></>} tone="green" note="Enabled and ready for work" />
-      <Metric icon={<Timer />} title="Next estimated finish" value={next ? <>{clock(next.end)}<small> UTC</small></> : "—"} tone="zinc"
+      <Metric icon={<Layers3 />} title={tl("Queued")} value={queued.length} tone="amber" note="Waiting to start" />
+      <Metric icon={<Activity />} title={tl("In progress")} value={running.length} tone="indigo" note={`${assigned} assigned worker${assigned === 1 ? "" : "s"}`} />
+      <Metric icon={<UsersRound />} title={tl("Available workers")} value={<>{ready}<small> / {workers.length}</small></>} tone="green" note="Enabled and ready for work" />
+      <Metric icon={<Timer />} title={tl("Next estimated finish")} value={next ? <>{clock(next.end)}<small> UTC</small></> : "—"} tone="zinc"
         note={next ? `${next.name} · in ~${duration((next.end - now) / 1000)}` : overdue ? "Past historical estimate" : running.length ? "More run history needed" : "No running dispatches"} />
     </div>
     <div className="ops-grid">
@@ -120,8 +121,8 @@ function OverviewBody({ data, sample, ...controls }: { data: Snapshot; sample: b
       <TaskList runs={runs} history={history} now={now} attention={attention} />
       <WorkerPool workers={workers} />
     </div>
-    <footer className="ops-footer"><span><Clock3 />{sample ? "Sample snapshot" : "Last updated"} · {new Date(now).toISOString().slice(0, 10)} {clock(now)} UTC</span>
-      {sample ? "Illustrative data" : "Refreshes every 10s while visible"}</footer>
+    <footer className="ops-footer"><span><Clock3 />{sample ? tl("Sample snapshot") : tl("Last updated")} · {new Date(now).toISOString().slice(0, 10)} {clock(now)} UTC</span>
+      {sample ? tl("Illustrative data") : tl("Refreshes every 10s while visible")}</footer>
   </>;
 }
 
@@ -147,13 +148,13 @@ function Timeline({ runs, now, history }: { runs: Run[]; now: number; history: H
   }).sort((a, b) => Number(b.run.status === "running") - Number(a.run.status === "running") || b.from - a.from);
   const visible = rows.slice(0, 5);
   return <section className="ops-panel">
-    <PanelTitle icon={<ChartGantt />} title="Execution timeline" aside={<span className="ops-meta">1 hour · UTC</span>} />
+    <PanelTitle icon={<ChartGantt />} title={tl("Execution timeline")} aside={<span className="ops-meta">{tl("1 hour · UTC")}</span>} />
     {visible.length ? <div className="ops-chart" role="img" aria-label={`Execution timeline at ${clock(now)} UTC. ` + visible.map(({ run, from, to }) =>
       `${workerName(run)}, dispatch ${run.id}, ${run.status}, ${clock(from)} to ${clock(to)}`).join(". ")}>
       <div className="ops-ylabels" aria-hidden="true">{visible.map(({ run }) => <div key={run.id}><b>{workerName(run)}</b><small>#{run.id}</small></div>)}</div>
       <div className="ops-plot">
         <div className="ops-axis">{[0, 1, 2, 3, 4].map(i => <span key={i} style={{ left: i * 25 + "%" }}>{clock(start + i * quarter)}</span>)}</div>
-        <div className="ops-now" style={{ transform: `translateX(${pct(now)}%)` }}><span>Now</span></div>
+        <div className="ops-now" style={{ transform: `translateX(${pct(now)}%)` }}><span>{tl("Now")}</span></div>
         {visible.map(({ run, from, to }) => {
           const estimate = estimateEnd(run, history);
           return <div className="ops-lane" key={run.id} title={`#${run.id} · ${run.task} · ${clock(from)}–${clock(to)} UTC`}>
@@ -163,10 +164,10 @@ function Timeline({ runs, now, history }: { runs: Run[]; now: number; history: H
           </div>;
         })}
       </div>
-    </div> : <p className="ops-empty">No dispatch activity in this time window.</p>}
-    <div className="ops-legend"><span><i className="actual" />Running</span><span><i className="forecast" />Estimated</span>
-      <span><i className="finished" />Done</span><span><i className="issue" />Attention</span>
-      {rows.length > 5 && <small>5 of {rows.length} runs</small>}</div>
+    </div> : <p className="ops-empty">{tl("No dispatch activity in this time window.")}</p>}
+    <div className="ops-legend"><span><i className="actual" />{tl("Running")}</span><span><i className="forecast" />{tl("Estimated")}</span>
+      <span><i className="finished" />{tl("Done")}</span><span><i className="issue" />{tl("Attention")}</span>
+      {rows.length > 5 && <small>{tl("5 of")} {rows.length} runs</small>}</div>
   </section>;
 }
 
@@ -178,20 +179,20 @@ function TokenPanel({ data, range, onRange }: {data: Snapshot} & UsageControls) 
   const total = brain + workers;
   const measured = !!sample || !!usage?.totals.measured;
   const workersReported = sample ? true : (usage?.participants ?? []).some(r => r.role === "worker" && r.measured > 0);
-  return <section className="ops-panel ops-token" aria-label="Token usage">
-    <PanelTitle icon={<Coins />} title="Token usage" aside={<span className="ops-meta">{sample ? "Sample · UTC" : "UTC"}</span>} />
+  return <section className="ops-panel ops-token" aria-label={tl("Token usage")}>
+    <PanelTitle icon={<Coins />} title={tl("Token usage")} aside={<span className="ops-meta">{sample ? tl("Sample · UTC") : "UTC"}</span>} />
     <div className="ops-token-body"><PeriodPicker range={range} onRange={onRange} />
       {error && <p role="status" className="ops-muted">{error}</p>}
       <div className="ops-ring" style={{background: total ? `conic-gradient(var(--brain) ${100*brain/total}%, var(--worker) 0)` : "var(--line)"}}>
-        <div><strong title={measured ? tokenNumber(total) : undefined}>{measured ? formatTokens(total) : "—"}</strong><small>Total tokens</small></div>
+        <div><strong title={measured ? tokenNumber(total) : undefined}>{measured ? formatTokens(total) : "—"}</strong><small>{tl("Total tokens")}</small></div>
       </div>
       <div className="ops-token-key">{[
-        {label:"Brain · 大脑", value:brain, reported:!!sample || !!usage?.participants[0]?.measured, tone:"brain"},
-        {label:"Workers 合计", value:workers, reported:workersReported, tone:"worker"}
+        {label:tl("Brain · 大脑"), value:brain, reported:!!sample || !!usage?.participants[0]?.measured, tone:"brain"},
+        {label:tl("Workers 合计"), value:workers, reported:workersReported, tone:"worker"}
       ].map(r => <div key={r.tone}><span><i className={`ops-key ${r.tone}`}/>{r.label}</span><b>{r.reported ? tokenNumber(r.value) : "—"}</b>
         <small>{r.reported && total ? (100*r.value/total).toFixed(1)+"%" : "—"}</small></div>)}</div>
-      <div className="token-overview-foot"><span>{sample ? "示例数据仅覆盖一天" : usage?.start ? usage.start+" — "+usage.end : usage ? "无用量记录" : "读取中…"}</span>
-        <button onClick={() => document.getElementById("usage-executors")?.scrollIntoView({ behavior: "smooth", block: "start" })}>各执行者明细 ↑</button></div>
+      <div className="token-overview-foot"><span>{sample ? tl("示例数据仅覆盖一天") : usage?.start ? usage.start+" — "+usage.end : usage ? tl("无用量记录") : tl("读取中…")}</span>
+        <button onClick={() => document.getElementById("usage-executors")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{tl("各执行者明细 ↑")}</button></div>
     </div>
   </section>;
 }
@@ -210,10 +211,10 @@ function TaskList({ runs, history, now, attention }: { runs: Run[]; history: His
     setLimit(5);
   }
   return <section className="ops-panel ops-tasks">
-    <PanelTitle title="Task queue" icon={<ClipboardList />} aside={attention > 0 && <button className="ops-attention" onClick={() => choose("Attention")}><CircleAlert />{attention} {attention === 1 ? "needs" : "need"} attention</button>} />
-    <div className="ops-tabs" role="group" aria-label="Filter tasks">{filters.map(f =>
+    <PanelTitle title={tl("Task queue")} icon={<ClipboardList />} aside={attention > 0 && <button className="ops-attention" onClick={() => choose("Attention")}><CircleAlert />{attention} {attention === 1 ? "needs" : "need"} attention</button>} />
+    <div className="ops-tabs" role="group" aria-label={tl("Filter tasks")}>{filters.map(f =>
       <button key={f} aria-pressed={filter === f} onClick={() => choose(f)}>{f}</button>)}</div>
-    <div className="ops-col-head ops-task-grid"><span>Task / Worker</span><span>Status</span><span>Time</span><span /></div>
+    <div className="ops-col-head ops-task-grid"><span>{tl("Task / Worker")}</span><span>{tl("Status")}</span><span>{tl("Time")}</span><span /></div>
     {ordered.slice(0, limit).map(r => {
       const start = timestamp(r.started_at);
       const estimate = estimateEnd(r, history);
@@ -232,14 +233,14 @@ function TaskList({ runs, history, now, attention }: { runs: Run[]; history: His
         </button>
         {expanded === r.id && <div className="ops-detail"><p>{r.task}</p>
           {(r.error || r.detail) && <p>{r.error || r.detail}</p>}
-          <dl><div><dt>Started (UTC)</dt><dd>{start === undefined ? "—" : new Date(start).toISOString().slice(0, 16).replace("T", " ")}</dd></div>
-            <div><dt>Reported tokens</dt><dd>{(r.tokens_in + r.tokens_out).toLocaleString()}</dd></div>
-            <div><dt>Typical runtime</dt><dd>{typical ? `${duration(typical.seconds)} · median of ${typical.count} runs` : "Needs 3 completed runs"}</dd></div></dl>
+          <dl><div><dt>{tl("Started (UTC)")}</dt><dd>{start === undefined ? "—" : new Date(start).toISOString().slice(0, 16).replace("T", " ")}</dd></div>
+            <div><dt>{tl("Reported tokens")}</dt><dd>{(r.tokens_in + r.tokens_out).toLocaleString()}</dd></div>
+            <div><dt>{tl("Typical runtime")}</dt><dd>{typical ? `${duration(typical.seconds)} · median of ${typical.count} runs` : tl("Needs 3 completed runs")}</dd></div></dl>
         </div>}
       </div>;
     })}
-    {ordered.length === 0 && <p className="ops-empty">{filter === "All" ? "No background dispatches yet." : `No tasks in this view.`}</p>}
-    {ordered.length > limit && <button className="ops-more" onClick={() => setLimit(l => l + 10)}>Show more · {ordered.length - limit} remaining <ChevronDown size={13} /></button>}
+    {ordered.length === 0 && <p className="ops-empty">{filter === "All" ? tl("No background dispatches yet.") : tl("No tasks in this view.")}</p>}
+    {ordered.length > limit && <button className="ops-more" onClick={() => setLimit(l => l + 10)}>{tl("Show more ·")} {ordered.length - limit} remaining <ChevronDown size={13} /></button>}
   </section>;
 }
 
@@ -247,12 +248,12 @@ function WorkerPool({ workers }: { workers: Worker[] }) {
   const busy = workers.filter(w => w.busy).length;
   const list = [...workers].sort((a, b) => Number(!!b.busy) - Number(!!a.busy) || a.name.localeCompare(b.name));
   return <section className="ops-panel ops-pool">
-    <PanelTitle icon={<Bot />} title="Worker pool" aside={<span className="ops-meta">{busy} busy / {workers.length}</span>} />
+    <PanelTitle icon={<Bot />} title={tl("Worker pool")} aside={<span className="ops-meta">{busy} {tl("busy /")} {workers.length}</span>} />
     {list.length ? <div className="ops-workers">{list.map(w => {
       const state = workerState(w);
       return <div className="ops-worker" key={w.name}><span className="ops-avatar"><Bot size={17} /></span>
-        <div><b>{w.name}</b><small title={w.task || w.agent}>{w.busy ? (w.task || "Task in progress") : w.agent}</small></div>
+        <div><b>{w.name}</b><small title={w.task || w.agent}>{w.busy ? (w.task || tl("Task in progress")) : w.agent}</small></div>
         <span className={`ops-state ${state === "Busy" ? "indigo" : state === "Available" ? "green" : "zinc"}`}><i />{state}</span></div>;
-    })}</div> : <p className="ops-empty">No workers configured.</p>}
+    })}</div> : <p className="ops-empty">{tl("No workers configured.")}</p>}
   </section>;
 }

@@ -14,6 +14,7 @@ import { roleLabelOf, roleLabels } from "./TeamEditor";
 import { fmtTokens, kindTone, taskView, totalTokens, type TaskView } from "./taskView";
 import { usePipelineActions } from "./usePipelineActions";
 
+import { tl } from "../i18n";
 type Toast = { id: number; text: string; tone: "ok" | "err" | "info" };
 
 export default function Workbench({ setup, onSetup, onRewizard }: { setup: PipelineSetup; onSetup: (s: PipelineSetup) => void; onRewizard: () => void }) {
@@ -103,19 +104,19 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
         api.pipelineIntake(body)
             .then((res) => {
                 setText("");
-                if (res.duplicate) toast(`和「${res.title}」是同一需求，已合并`, "info");
-                else if (res.dispatch && res.dispatch !== "dispatched") toast(`「${res.title}」已立项，但 ${res.dispatch}`, "err");
-                else toast(`「${res.title}」已立项，AI 开始${res.stage_name ?? "处理"}`);
+                if (res.duplicate) toast(tl("和「{0}」是同一需求，已合并", res.title), "info");
+                else if (res.dispatch && res.dispatch !== "dispatched") toast(tl("「{0}」已立项，但 {1}", res.title, res.dispatch), "err");
+                else toast(tl("「{0}」已立项，AI 开始{1}", res.title, res.stage_name ?? tl("处理")));
                 if (res.code) setSelectedId(null);
                 refresh();
             })
-            .catch((e: unknown) => toast(`提交失败：${e instanceof Error ? e.message : String(e)}`, "err"))
+            .catch((e: unknown) => toast(tl("提交失败：{0}", e instanceof Error ? e.message : String(e)), "err"))
             .finally(() => setSending(false));
     };
 
     const readFiles = (files: FileList | null) => {
         if (!files?.length) return;
-        void Promise.all([...files].slice(0, 5).map((f) => f.size > 512 * 1024 ? Promise.resolve(`[${f.name} 超过 512KB，未读入]`) : f.text().then((s) => `# ${f.name}\n${s}`)))
+        void Promise.all([...files].slice(0, 5).map((f) => f.size > 512 * 1024 ? Promise.resolve(tl("[{0} 超过 512KB，未读入]", f.name)) : f.text().then((s) => `# ${f.name}\n${s}`)))
             .then((parts) => setText((cur) => [cur.trim(), ...parts].filter(Boolean).join("\n\n")));
     };
 
@@ -123,7 +124,7 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
         if (action === "dispatch") { actions.dispatchRun(task, task.stageId, stageMap.get(task.stageId)?.name); return; }
         if (action === "resume") { actions.resumeTask(task); return; }
         if (action === "approve" && task.stageId === "S5" && !confirmed) {
-            actions.setConfirmReq({ title: "确认交付并归档？", body: `记录客户已收到「${task.title}」，项目随后归档。`, confirmLabel: "确认交付", onConfirm: () => { actions.setConfirmReq(null); run(task, v, action, true); } });
+            actions.setConfirmReq({ title: tl("确认交付并归档？"), body: tl("记录客户已收到「{0}」，项目随后归档。", task.title), confirmLabel: tl("确认交付"), onConfirm: () => { actions.setConfirmReq(null); run(task, v, action, true); } });
             return;
         }
         setActing(task.id);
@@ -131,15 +132,15 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
         api.pipelineGate(task.id, { action, auto_run: action === "approve", ...(price ? { price } : {}) })
             .then((res) => {
                 const r = res as typeof res & { stage?: string; dispatch?: string };
-                if (action === "reject") toast(`「${task.title}」已终止`, "info");
+                if (action === "reject") toast(tl("「{0}」已终止", task.title), "info");
                 else if (r.stage && stageMap.get(r.stage)) {
                     const failed = r.dispatch && r.dispatch !== "dispatched";
-                    toast(failed ? `已进入${stageMap.get(r.stage)!.name}，但派工失败：${r.dispatch}` : `已进入${stageMap.get(r.stage)!.name}，AI 接着做`, failed ? "err" : "ok");
-                } else toast(task.stageId === "S5" ? `「${task.title}」已交付归档` : `「${task.title}」已通过`);
+                    toast(failed ? tl("已进入{0}，但派工失败：{1}", stageMap.get(r.stage)!.name, r.dispatch) : tl("已进入{0}，AI 接着做", stageMap.get(r.stage)!.name), failed ? "err" : "ok");
+                } else toast(task.stageId === "S5" ? tl("「{0}」已交付归档", task.title) : tl("「{0}」已通过", task.title));
                 setPrices((p) => { const n = { ...p }; delete n[task.id]; return n; });
                 refresh();
             })
-            .catch((e: unknown) => toast(`操作失败：${e instanceof Error ? e.message : String(e)}`, "err"))
+            .catch((e: unknown) => toast(tl("操作失败：{0}", e instanceof Error ? e.message : String(e)), "err"))
             .finally(() => setActing(null));
     };
 
@@ -169,29 +170,29 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
     const fixing = setup.running;
 
     if (!config) {
-        return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />加载 Pipeline…</div>;
+        return <div className="flex h-full items-center justify-center text-sm text-zinc-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{tl("加载 Pipeline…")}</div>;
     }
 
     return (
         <div className="mx-auto flex min-h-full max-w-[1600px] flex-col gap-3 p-3 sm:gap-4 sm:p-4">
             {/* header */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Pipeline</h1>
+                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{tl("Pipeline")}</h1>
                 <div className="relative">
                     <button type="button" onClick={() => setStatusOpen((v) => !v)}
                         className="flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 transition hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800">
                         <span className={`h-2 w-2 rounded-full ${fixing ? "animate-pulse bg-indigo-500" : healthy && !offline ? "bg-emerald-500" : "bg-red-500"}`} />
-                        {fixing ? "正在修复" : offline ? "控制面没连上" : healthy ? "运行正常" : !setup.daemon_running ? "控制面已停止" : "执行团队服务未运行"}
+                        {fixing ? tl("正在修复") : offline ? tl("控制面没连上") : healthy ? tl("运行正常") : !setup.daemon_running ? tl("控制面已停止") : tl("执行团队服务未运行")}
                     </button>
                     {statusOpen && <StatusPopover setup={setup} onSetup={onSetup} onClose={() => setStatusOpen(false)} toast={toast} refresh={refresh} />}
                 </div>
                 <div className="flex items-center gap-3 text-xs text-zinc-500">
-                    <span>进行中 <b className="text-zinc-800 dark:text-zinc-200">{counts.active}</b></span>
-                    <span>AI 在做 <b className="text-indigo-600 dark:text-indigo-300">{counts.ai}</b></span>
-                    {counts.tokens > 0 && <span className="hidden sm:inline">累计 <b className="text-zinc-800 dark:text-zinc-200">{fmtTokens(counts.tokens)}</b> tok</span>}
+                    <span>{tl("进行中")} <b className="text-zinc-800 dark:text-zinc-200">{counts.active}</b></span>
+                    <span>{tl("AI 在做")} <b className="text-indigo-600 dark:text-indigo-300">{counts.ai}</b></span>
+                    {counts.tokens > 0 && <span className="hidden sm:inline">{tl("累计")} <b className="text-zinc-800 dark:text-zinc-200">{fmtTokens(counts.tokens)}</b> tok</span>}
                 </div>
                 <div className="ml-auto flex items-center gap-1">
-                    <Button variant="outline" className="px-3 py-1.5" onClick={() => setSettingsOpen(true)}><Settings size={15} />设置</Button>
+                    <Button variant="outline" className="px-3 py-1.5" onClick={() => setSettingsOpen(true)}><Settings size={15} />{tl("设置")}</Button>
                     <MoreMenu onRewizard={onRewizard} />
                 </div>
             </div>
@@ -203,29 +204,29 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
                     onDrop={(e) => { e.preventDefault(); setDragOver(false); readFiles(e.dataTransfer.files); }}>
                     <textarea value={text} onChange={(e) => setText(e.target.value)} disabled={offline}
                         onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
-                        placeholder={offline ? "控制面没连上，点上方状态修复" : "新需求：粘贴需求描述或客户邮件，也可以把文件拖进来"}
+                        placeholder={offline ? tl("控制面没连上，点上方状态修复") : tl("新需求：粘贴需求描述或客户邮件，也可以把文件拖进来")}
                         className="min-h-[112px] w-full flex-1 resize-none bg-transparent text-sm text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-100" />
                     <div className="flex items-center gap-2 pt-2">
-                        <button type="button" onClick={() => fileRef.current?.click()} title="读入文件" className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800">
+                        <button type="button" onClick={() => fileRef.current?.click()} title={tl("读入文件")} className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800">
                             <Paperclip size={16} />
                         </button>
                         <input ref={fileRef} type="file" multiple accept=".txt,.md,.eml,.csv,.json,text/*" className="hidden" onChange={(e) => { readFiles(e.target.files); e.target.value = ""; }} />
-                        <span className="hidden text-[11px] text-zinc-400 sm:inline">⌘↵ 提交</span>
+                        <span className="hidden text-[11px] text-zinc-400 sm:inline">{tl("⌘↵ 提交")}</span>
                         <Button className="ml-auto px-3 py-1.5" onClick={submit} disabled={!text.trim() || sending || offline}>
-                            {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}提交
+                            {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}{tl("提交")}
                         </Button>
                     </div>
                 </Card>
 
                 <Card className="flex min-h-[168px] flex-col p-3">
                     <div className="mb-2 flex items-center gap-2">
-                        <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">待你处理</span>
+                        <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{tl("待你处理")}</span>
                         {inbox.length > 0 && <span key={inbox.length} className="rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white [animation:pl-pop_.3s_ease-out]">{inbox.length}</span>}
-                        <span className="ml-auto hidden text-[11px] text-zinc-400 lg:inline" title="j / k 选择 · a 通过 · r 拒绝">j k a r</span>
+                        <span className="ml-auto hidden text-[11px] text-zinc-400 lg:inline" title={tl("j / k 选择 · a 通过 · r 拒绝")}>j k a r</span>
                     </div>
                     {inbox.length === 0 ? (
                         <div className="flex flex-1 items-center justify-center gap-2 text-sm text-zinc-400">
-                            <Inbox size={16} />{counts.ai > 0 ? `AI 正在处理 ${counts.ai} 个需求` : "没有要你处理的事"}
+                            <Inbox size={16} />{counts.ai > 0 ? tl("AI 正在处理 {0} 个需求", counts.ai) : tl("没有要你处理的事")}
                         </div>
                     ) : (
                         <ul className="-mx-1 max-h-[260px] space-y-1.5 overflow-y-auto px-1">
@@ -272,8 +273,8 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
 
             {offline && (
                 <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                    <AlertTriangle size={14} />控制面没连上，看板暂时为空。
-                    <button type="button" className="ml-auto font-medium underline-offset-2 hover:underline" onClick={() => api.pipelineSetupStart().then(onSetup)}>修复</button>
+                    <AlertTriangle size={14} />{tl("控制面没连上，看板暂时为空。")}
+                    <button type="button" className="ml-auto font-medium underline-offset-2 hover:underline" onClick={() => api.pipelineSetupStart().then(onSetup)}>{tl("修复")}</button>
                 </div>
             )}
 
@@ -287,9 +288,9 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
 
             <ConfirmDialog
                 request={rejectAsk ? {
-                    title: `${rejectAsk.view.rejectText ?? "终止"}「${rejectAsk.task.title}」？`,
-                    body: "这个需求会结束，不能再继续推进。",
-                    confirmLabel: rejectAsk.view.rejectText ?? "终止",
+                    title: `${rejectAsk.view.rejectText ?? tl("终止")}「${rejectAsk.task.title}」？`,
+                    body: tl("这个需求会结束，不能再继续推进。"),
+                    confirmLabel: rejectAsk.view.rejectText ?? tl("终止"),
                     danger: true,
                     onConfirm: () => { const r = rejectAsk; setRejectAsk(null); run(r.task, r.view, "reject"); },
                 } : actions.confirmReq}
@@ -313,7 +314,7 @@ function InboxRow({ task, view, stageName, focused, fresh, busy, price, setPrice
 }) {
     const tone = kindTone[view.kind];
     const Icon = view.kind === "stuck" ? AlertTriangle : view.price ? Coins : view.kind === "idle" ? Play : Flag;
-    const primaryText = view.primary === "dispatch" ? (view.kind === "idle" ? "让 AI 开始" : "重试") : view.primary === "resume" ? "恢复" : view.approveText ?? "通过";
+    const primaryText = view.primary === "dispatch" ? (view.kind === "idle" ? tl("让 AI 开始") : tl("重试")) : view.primary === "resume" ? tl("恢复") : view.approveText ?? tl("通过");
     return (
         <li className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-3 py-2 transition-colors duration-700 ${
             fresh ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30" : focused ? "border-indigo-200 bg-indigo-50/40 dark:border-indigo-900 dark:bg-indigo-950/20" : "border-zinc-200/70 dark:border-zinc-800"}`}>
@@ -326,10 +327,10 @@ function InboxRow({ task, view, stageName, focused, fresh, busy, price, setPrice
             </button>
             <div className="ml-auto flex items-center gap-1.5">
                 {view.price && (
-                    <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder={task.quote?.amount ? `改价 ${task.quote.amount}` : "改价（可空）"}
+                    <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder={task.quote?.amount ? tl("改价 {0}", task.quote.amount) : tl("改价（可空）")}
                         className="w-28 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-zinc-700 dark:bg-zinc-900" />
                 )}
-                {view.kind === "wait" && <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={onReject} disabled={busy}>{view.rejectText ?? "终止"}</Button>}
+                {view.kind === "wait" && <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={onReject} disabled={busy}>{view.rejectText ?? tl("终止")}</Button>}
                 <Button className="px-2.5 py-1 text-xs" onClick={onApprove} disabled={busy}>
                     {busy ? <Loader2 size={13} className="animate-spin" /> : view.primary === "dispatch" && view.kind === "stuck" ? <RotateCw size={13} /> : null}{primaryText}
                 </Button>
@@ -371,15 +372,15 @@ function DoneBar({ tasks, onOpen }: { tasks: PipelineTask[]; onOpen: (id: string
     const rest = sorted.filter((t) => !recent.includes(t));
     const label = (
         <>
-            <Check size={13} className="text-emerald-500" />已完成 <b className="text-zinc-700 dark:text-zinc-300">{done}</b>
-            {tasks.length - done > 0 && <> · 已终止 {tasks.length - done}</>}
+            <Check size={13} className="text-emerald-500" />{tl("已完成")} <b className="text-zinc-700 dark:text-zinc-300">{done}</b>
+            {tasks.length - done > 0 && <> {tl("· 已终止")} {tasks.length - done}</>}
         </>
     );
     return (
         <div className="text-xs text-zinc-500">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 {rest.length > 0 ? (
-                    <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "收起" : `展开其余 ${rest.length} 个`}
+                    <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? tl("收起") : tl("展开其余 {0} 个", rest.length)}
                         className="flex items-center gap-1.5 hover:text-zinc-700 dark:hover:text-zinc-300">
                         {label}
                         <ChevronRight size={12} className={`transition-transform ${open ? "rotate-90" : ""}`} />
@@ -387,7 +388,7 @@ function DoneBar({ tasks, onOpen }: { tasks: PipelineTask[]; onOpen: (id: string
                 ) : <span className="flex items-center gap-1.5">{label}</span>}
                 {recent.map((t) => (
                     <button key={t.id} type="button" onClick={() => onOpen(t.id)}
-                        title={t.finished_at ? `${new Date(t.finished_at).toLocaleString("zh-CN", { hour12: false })} 交付` : undefined}
+                        title={t.finished_at ? tl("{0} 交付", new Date(t.finished_at).toLocaleString("zh-CN", { hour12: false })) : undefined}
                         className="flex max-w-[260px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-zinc-700 transition-colors [animation:pl-rise_.25s_ease-out] hover:border-emerald-400 hover:bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-zinc-300 dark:hover:border-emerald-700">
                         <span className="truncate">{t.title}</span>
                         {t.finished_at && <span className="shrink-0 text-zinc-400">{agoText(t.finished_at)}</span>}
@@ -413,15 +414,15 @@ function StatusPopover({ setup, onSetup, onClose, toast, refresh }: {
 }) {
     const [busy, setBusy] = useState(false);
     const items = [
-        { label: "Pipeline 引擎", ok: !!setup.engine_version, detail: setup.engine_version ? `v${setup.engine_version}` : "未安装" },
-        { label: "控制面", ok: setup.daemon_running, detail: setup.daemon_running ? "运行中" : "已停止" },
-        { label: "执行团队服务", ok: setup.studio_running, detail: setup.studio_running ? "运行中" : "未运行" },
+        { label: tl("Pipeline 引擎"), ok: !!setup.engine_version, detail: setup.engine_version ? `v${setup.engine_version}` : tl("未安装") },
+        { label: tl("控制面"), ok: setup.daemon_running, detail: setup.daemon_running ? tl("运行中") : tl("已停止") },
+        { label: tl("执行团队服务"), ok: setup.studio_running, detail: setup.studio_running ? tl("运行中") : tl("未运行") },
     ];
     const fix = () => { setBusy(true); api.pipelineSetupStart().then(onSetup).finally(() => setBusy(false)); };
     const toggle = () => {
         setBusy(true);
         (setup.daemon_running ? api.pipelineDaemonStop() : api.pipelineDaemonStart())
-            .then(() => { toast(setup.daemon_running ? "控制面已停止" : "控制面已启动"); return api.pipelineSetup().then(onSetup); })
+            .then(() => { toast(setup.daemon_running ? tl("控制面已停止") : tl("控制面已启动")); return api.pipelineSetup().then(onSetup); })
             .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), "err"))
             .finally(() => { setBusy(false); refresh(); });
     };
@@ -443,12 +444,12 @@ function StatusPopover({ setup, onSetup, onClose, toast, refresh }: {
                 <div className="px-1"><SetupError setup={setup} /></div>
                 <div className="mt-1 flex gap-1.5 border-t border-zinc-100 px-1 pt-2 dark:border-zinc-800">
                     {(!setup.daemon_running || !setup.studio_running || setup.error) && !setup.running && (
-                        <Button className="flex-1 py-1.5 text-xs" onClick={fix} disabled={busy}><RotateCw size={13} />修复</Button>
+                        <Button className="flex-1 py-1.5 text-xs" onClick={fix} disabled={busy}><RotateCw size={13} />{tl("修复")}</Button>
                     )}
                     {!setup.running && (
                         <Button variant="outline" className="flex-1 py-1.5 text-xs" onClick={toggle} disabled={busy}>
                             {busy ? <Loader2 size={13} className="animate-spin" /> : setup.daemon_running ? <Square size={12} /> : <Play size={12} />}
-                            {setup.daemon_running ? "停止控制面" : "启动控制面"}
+                            {setup.daemon_running ? tl("停止控制面") : tl("启动控制面")}
                         </Button>
                     )}
                 </div>
@@ -461,7 +462,7 @@ function MoreMenu({ onRewizard }: { onRewizard: () => void }) {
     const [open, setOpen] = useState(false);
     return (
         <div className="relative">
-            <button type="button" onClick={() => setOpen(!open)} className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-800" aria-label="更多">
+            <button type="button" onClick={() => setOpen(!open)} className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-800" aria-label={tl("更多")}>
                 <MoreHorizontal size={16} />
             </button>
             {open && (
@@ -470,7 +471,7 @@ function MoreMenu({ onRewizard }: { onRewizard: () => void }) {
                     <Card className="absolute right-0 top-10 z-40 w-40 p-1 [animation:pl-fade_.15s_ease-out]">
                         <button type="button" onClick={() => { setOpen(false); onRewizard(); }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
-                            <Sparkles size={14} />重走开通向导
+                            <Sparkles size={14} />{tl("重走开通向导")}
                         </button>
                     </Card>
                 </>

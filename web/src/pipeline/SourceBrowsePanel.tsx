@@ -5,6 +5,7 @@ import {
 import { api, isBrowseEmailItem, type PipelineBrowseEmailItem, type PipelineBrowseItem, type PipelineBrowseQueueItem, type PipelineRulesProposeRes } from "../api";
 import { browseKindLabel, sourceKindMeta, type SourceConfig } from "./config";
 
+import { tl } from "../i18n";
 const failMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 type SourceBrowsePanelProps = {
@@ -98,10 +99,10 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
         if (!browseTab) return;
         setBusy(`ing:${item.uid}`);
         setIngestErrs((cur) => ({ ...cur, [item.uid]: "" }));
-        onNotice(`录取处理中 · uid ${item.uid}…`);
+        onNotice(tl("录取处理中 · uid {0}…", item.uid));
         api.pipelineSourceIngest(browseTab, item.uid)
             .then((res) => {
-                onNotice(`${res.lead_id} 已入队 — 邮件已录取为需求线索`);
+                onNotice(tl("{0} 已入队 — 邮件已录取为需求线索", res.lead_id));
                 setLocalTick((n) => n + 1);
                 onRefresh();
             })
@@ -121,13 +122,13 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
         if (!browseTab) return;
         setBusy(`fb:${item.uid}`);
         setIngestErrs((cur) => ({ ...cur, [item.uid]: "" }));
-        onNotice(`忽略处理中 · uid ${item.uid}…`);
+        onNotice(tl("忽略处理中 · uid {0}…", item.uid));
         api.pipelineSourceFeedback(browseTab, {
             external_ref: item.message_id, decision: "reject", ingest: false,
             snapshot: { subject: item.subject, from_addr: item.from_addr, excerpt: item.excerpt },
         })
             .then(() => {
-                onNotice(`uid ${item.uid} 已忽略 — 标记已记录，规则归纳随后更新`);
+                onNotice(tl("uid {0} 已忽略 — 标记已记录，规则归纳随后更新", item.uid));
                 setFbIgnored((cur) => ({ ...cur, [item.uid]: item.message_id }));
                 setLocalTick((n) => n + 1);
             })
@@ -145,10 +146,10 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
         if (!browseTab || !proposal?.rules?.length) return;
         setBusy("apply-rules");
         setApplyErr("");
-        onNotice("应用规则处理中…");
+        onNotice(tl("应用规则处理中…"));
         api.pipelineSourceRulesApply(browseTab, proposal.rules.map(({ field, matches }) => ({ field, matches })))
             .then((res) => {
-                onNotice(`已应用 ${res.applied} 条规则到源配置 — 后续录取按新规则自动预筛`);
+                onNotice(tl("已应用 {0} 条规则到源配置 — 后续录取按新规则自动预筛", res.applied));
                 setProposal(null);
                 onRefresh();
             })
@@ -165,7 +166,7 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
                 if (sources.length === 0) {
                     return (
                         <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
-                            无需求源 — 在准备工作 P1 配置需求源后，这里按源浏览待筛选需求。
+                            {tl("无需求源 — 在准备工作 P1 配置需求源后，这里按源浏览待筛选需求。")}
                         </div>
                     );
                 }
@@ -184,48 +185,48 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
                         </div>
                         {browseState === "loading" && (
                             <div className="flex items-center gap-2 rounded-xl border border-zinc-200/80 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
-                                <Loader2 size={13} className="animate-spin" />加载源数据…
+                                <Loader2 size={13} className="animate-spin" />{tl("加载源数据…")}
                             </div>
                         )}
                         {browseState === "offline" && (
                             <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                                 <WifiOff size={13} className="mt-0.5 shrink-0" />
-                                <span>源浏览离线 — factory-ai 集成未启用或守护进程不可达（offline envelope），无真实源数据。</span>
+                                <span>{tl("源浏览离线 — factory-ai 集成未启用或守护进程不可达（offline envelope），无真实源数据。")}</span>
                             </div>
                         )}
                         {browseState === "error" && (
                             <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
                                 <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                                <span>源浏览失败 — factory-ai 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。</span>
+                                <span>{tl("源浏览失败 — factory-ai 守护进程返回错误（fail-visible，请检查守护进程与 console 日志后重试）。")}</span>
                             </div>
                         )}
                         {browseState === "ok" && browseKind === "email" && proposal?.rules && proposal.rules.length > 0 && (
                             <div className="rounded-xl border border-indigo-200/60 bg-indigo-50 px-3 py-2.5 text-xs dark:border-indigo-900 dark:bg-indigo-950/40">
                                 <div className="flex items-center gap-1.5 font-medium text-indigo-600 dark:text-indigo-300">
                                     <Sparkles size={13} />
-                                    <span>规则建议 — 基于已标记样本自动归纳（接受 {proposal.based_on?.accept ?? 0} / 忽略 {proposal.based_on?.reject ?? 0}）</span>
+                                    <span>{tl("规则建议 — 基于已标记样本自动归纳（接受")} {proposal.based_on?.accept ?? 0} {tl("/ 忽略")} {proposal.based_on?.reject ?? 0}）</span>
                                 </div>
                                 <ul className="mt-1.5 space-y-1">
                                     {proposal.rules.map((r) => (
                                         <li key={`${r.field}:${r.matches}`} className="flex items-center gap-2 text-indigo-700 dark:text-indigo-200">
                                             <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] dark:bg-zinc-900">
-                                                {r.field === "subject" ? "主题含" : r.field === "from" ? "发件人含" : "正文含"}
+                                                {r.field === "subject" ? tl("主题含") : r.field === "from" ? tl("发件人含") : tl("正文含")}
                                             </span>
                                             <span className="truncate font-medium">{r.matches}</span>
-                                            <span className="shrink-0 text-indigo-400">接受 {r.matched_accept} · 忽略 {r.matched_reject}</span>
+                                            <span className="shrink-0 text-indigo-400">{tl("接受")} {r.matched_accept} {tl("· 忽略")} {r.matched_reject}</span>
                                         </li>
                                     ))}
                                 </ul>
-                                {applyErr && <div className="mt-1.5 font-medium text-red-600 dark:text-red-400">应用失败：{applyErr}</div>}
+                                {applyErr && <div className="mt-1.5 font-medium text-red-600 dark:text-red-400">{tl("应用失败：")}{applyErr}</div>}
                                 <button type="button" onClick={applyRules} disabled={busy !== null}
                                     className="mt-2 rounded-lg bg-indigo-600 px-2.5 py-1 font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
-                                    应用规则到源配置
+                                    {tl("应用规则到源配置")}
                                 </button>
                             </div>
                         )}
                         {browseState === "ok" && browseItems && browseItems.length === 0 && (
                             <div className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-400 dark:border-zinc-700">
-                                该源暂无待浏览数据{browseNote ? `（${browseNote}）` : ""}。
+                                {tl("该源暂无待浏览数据")}{browseNote ? `（${browseNote}）` : ""}。
                             </div>
                         )}
                         {browseState === "ok" && browseItems && browseItems.length > 0 && browseKind === "email" && (
@@ -235,7 +236,7 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
                                         <div className="flex items-center gap-2">
                                             <Mail size={15} className="shrink-0 text-zinc-400" />
                                             {it.ingested && it.lead_id ? (
-                                                <button type="button" onClick={() => onOpenLead(it.lead_id!)} title="打开需求详情"
+                                                <button type="button" onClick={() => onOpenLead(it.lead_id!)} title={tl("打开需求详情")}
                                                     className="min-w-0 flex-1 truncate text-left text-sm font-medium text-zinc-900 hover:text-indigo-600 dark:text-zinc-100 dark:hover:text-indigo-300">
                                                     {it.subject}
                                                 </button>
@@ -243,28 +244,28 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
                                                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{it.subject}</span>
                                             )}
                                             {it.ingested ? (
-                                                <button type="button" onClick={() => it.lead_id && onOpenLead(it.lead_id)} title={it.lead_id ? "打开需求详情" : undefined} disabled={!it.lead_id}
+                                                <button type="button" onClick={() => it.lead_id && onOpenLead(it.lead_id)} title={it.lead_id ? tl("打开需求详情") : undefined} disabled={!it.lead_id}
                                                     className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs ${it.lead_id ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"}`}>
-                                                    <MailCheck size={11} />已入队
+                                                    <MailCheck size={11} />{tl("已入队")}
                                                 </button>
                                             ) : fbIgnored[it.uid] ? (
                                                 <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500">
-                                                    <EyeOff size={11} />已忽略
+                                                    <EyeOff size={11} />{tl("已忽略")}
                                                 </span>
                                             ) : (
                                                 <>
                                                     <button type="button" onClick={() => ingestEmail(it)} disabled={busy !== null}
                                                         className="shrink-0 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
-                                                        录取
+                                                        {tl("录取")}
                                                     </button>
-                                                    <button type="button" onClick={() => ignoreEmail(it)} disabled={busy !== null} title="忽略并标记为不要（用于规则归纳）"
+                                                    <button type="button" onClick={() => ignoreEmail(it)} disabled={busy !== null} title={tl("忽略并标记为不要（用于规则归纳）")}
                                                         className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200/80 px-1.5 py-0.5 text-xs text-zinc-500 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800">
-                                                        <EyeOff size={11} />忽略
+                                                        <EyeOff size={11} />{tl("忽略")}
                                                     </button>
                                                 </>
                                             )}
                                             <button type="button" onClick={() => setExpandedUid(expandedUid === it.uid ? null : it.uid)}
-                                                title={expandedUid === it.uid ? "收起摘录" : "展开摘录"}
+                                                title={expandedUid === it.uid ? tl("收起摘录") : tl("展开摘录")}
                                                 className="shrink-0 text-zinc-300 hover:text-zinc-500 dark:text-zinc-600">
                                                 {expandedUid === it.uid ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                                             </button>
@@ -276,11 +277,11 @@ export default function SourceBrowsePanel({ sources, browseTab, selectTick, onSe
                                         {ingestErrs[it.uid] && (
                                             <div className="mt-1 flex items-start gap-1.5 pl-6 text-xs font-medium text-red-600 dark:text-red-400">
                                                 <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                                                <span>录取失败：{ingestErrs[it.uid]}</span>
+                                                <span>{tl("录取失败：")}{ingestErrs[it.uid]}</span>
                                             </div>
                                         )}
                                         {expandedUid === it.uid && (
-                                            <pre className="ml-6 mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-zinc-200/80 px-2 py-1.5 font-sans text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">{it.excerpt || "（无摘录）"}</pre>
+                                            <pre className="ml-6 mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-zinc-200/80 px-2 py-1.5 font-sans text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">{it.excerpt || tl("（无摘录）")}</pre>
                                         )}
                                     </li>
                                 ))}

@@ -3,6 +3,7 @@ import { Activity, RefreshCw, ShieldAlert, Download } from "lucide-react";
 import { api, type FailureRow, type UsageRange } from "./api";
 import TaskOverview from "./dashboard/TaskOverview";
 import { Button, Card } from "./components/ui";
+import { tl } from "./i18n";
 
 export default function Dashboard() {
   const [tab, setTab] = useState<"overview" | "failures">("overview");
@@ -67,37 +68,37 @@ function FailuresTab() {
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Failure log</h2>
+        <h2 className="text-lg font-semibold">{tl("Failure log")}</h2>
         <div className="flex items-center gap-2">
           <a href="/api/failures/export" download>
-            <Button variant="ghost"><Download size={14} /> Export JSONL</Button>
+            <Button variant="ghost"><Download size={14} /> {tl("Export JSONL")}</Button>
           </a>
-          <Button variant="ghost" onClick={load}><RefreshCw size={14} /> Refresh</Button>
+          <Button variant="ghost" onClick={load}><RefreshCw size={14} /> {tl("Refresh")}</Button>
         </div>
       </div>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        Auto-tagged per the MAST taxonomy: fc1_brief on weak dispatch briefs, fc3_tool on agent errors. Add manual notes below.
+        {tl("Auto-tagged per the MAST taxonomy: fc1_brief on weak dispatch briefs, fc3_tool on agent errors. Add manual notes below.")}
       </p>
 
       <Card className="p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <input value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="agent (optional)"
+          <input value={agent} onChange={(e) => setAgent(e.target.value)} placeholder={tl("agent (optional)")}
             className="w-40 rounded-xl border border-zinc-200/80 bg-transparent px-3 py-1.5 text-sm dark:border-zinc-700" />
           <select value={category} onChange={(e) => setCategory(e.target.value)}
             className="rounded-xl border border-zinc-200/80 bg-transparent px-2 py-1.5 text-sm dark:border-zinc-700">
             {FAILURE_CATEGORIES.map((c) => <option key={c} value={c}>{c} — {CATEGORY_HINT[c]}</option>)}
           </select>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="what failed and why"
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={tl("what failed and why")}
             className="min-w-48 flex-1 rounded-xl border border-zinc-200/80 bg-transparent px-3 py-1.5 text-sm dark:border-zinc-700" />
-          <Button onClick={submit}>Add</Button>
+          <Button onClick={submit}>{tl("Add")}</Button>
         </div>
       </Card>
 
       {err && <p className="text-sm text-red-500">{err}</p>}
       {rows === null ? (
-        <p className="text-sm text-zinc-400">loading…</p>
+        <p className="text-sm text-zinc-400">{tl("loading…")}</p>
       ) : rows.length === 0 ? (
-        <Card className="p-6 text-center text-sm text-zinc-400">No failure tags recorded yet.</Card>
+        <Card className="p-6 text-center text-sm text-zinc-400">{tl("No failure tags recorded yet.")}</Card>
       ) : (
         <div className="space-y-2">
           {rows.map((f) => (

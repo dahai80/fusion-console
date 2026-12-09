@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronRight, X } from "lucide-react";
 import { api, type Orchestrator } from "../api";
 import { emptyOrchestrator } from "./workerModel";
+import { tl } from "../i18n";
 import "./agents.css";
 
 // Small building blocks shared by the Workers, Brain and Tools sections.
@@ -77,7 +78,7 @@ export function Field({ label, hint, children }: { label: ReactNode; hint?: Reac
   );
 }
 
-export function Advanced({ open, onToggle, children, label = "高级选项" }: { open: boolean; onToggle: () => void; children: ReactNode; label?: string }) {
+export function Advanced({ open, onToggle, children, label = tl("高级选项") }: { open: boolean; onToggle: () => void; children: ReactNode; label?: string }) {
   return (
     <div>
       <button type="button" onClick={onToggle} aria-expanded={open}
@@ -132,7 +133,7 @@ export function Sheet({ open, title, subtitle, onClose, footer, children }: {
             <h2 id="fc-sheet-title" className="truncate text-base font-semibold">{title}</h2>
             {subtitle && <div className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</div>}
           </div>
-          <button type="button" onClick={onClose} aria-label="关闭"
+          <button type="button" onClick={onClose} aria-label={tl("关闭")}
             className="-mr-1 rounded-lg p-2 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-white">
             <X size={18} />
           </button>

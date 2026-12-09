@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { Button } from "./ui";
 
+import { tl } from "../i18n";
 // Shared page-level state primitives (DESIGN.md tokens: zinc neutrals +
 // indigo accent, rounded-xl, dark mode variants mandatory).
 
@@ -43,7 +44,7 @@ export function ErrorState({
       <div className="text-sm font-medium text-red-600 dark:text-red-400">{title}</div>
       {detail && <div className="max-w-md break-all text-xs text-zinc-500 dark:text-zinc-400">{detail}</div>}
       {retry && (
-        <Button variant="outline" className="mt-2" onClick={retry}>重试</Button>
+        <Button variant="outline" className="mt-2" onClick={retry}>{tl("重试")}</Button>
       )}
     </div>
   );

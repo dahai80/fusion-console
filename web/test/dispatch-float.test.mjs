@@ -44,7 +44,8 @@ after(async () => {
 });
 
 async function openChat(t, { viewport, hasTouch = false, initialDispatches = [] }) {
-  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch });
+  // The assertions use the Chinese UI copy, so pin the browser language.
+  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch, locale: "zh-CN" });
   const page = await context.newPage();
   t.after(() => context.close());
   page.setDefaultTimeout(8000);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { TurnState } from "./TurnProgress";
+import { tl } from "../i18n";
 import "./chat-progress.css";
 
 export type RailTurn = {
@@ -106,7 +107,7 @@ export default function TurnRail({ turns, listRef }: { turns: RailTurn[]; listRe
       className="turn-rail"
       data-scrub={scrub || undefined}
       role="navigation"
-      aria-label="Questions in this conversation"
+      aria-label={tl("Questions in this conversation")}
       onPointerMove={(e) => {
         if (e.pointerType === "touch" && !scrub) return;
         setHover(indexAt(e.clientY));

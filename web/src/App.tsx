@@ -14,6 +14,7 @@ import FeedbackToastHost from "./components/FeedbackToastHost";
 import CommandPalette from "./components/CommandPalette";
 import { buildPaletteItems } from "./lib/palette";
 import { useHotkeys } from "./hooks/useHotkeys";
+import { useLang, tl } from "./i18n";
 
 export type Page = "work" | "agents" | "dashboard" | "pipeline" | "setup" | "onboard";
 type Navigation = { page: Page; feedbackOpen: boolean; feedbackEntry?: FeedbackEntry & { id: number } };
@@ -58,6 +59,8 @@ export default function App() {
 }
 
 function Shell() {
+  // Re-render the whole console when the UI language changes.
+  useLang();
   // undefined = session check in flight, null = logged out, string = logged in
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [{ page, feedbackOpen, feedbackEntry }, setNavigation] = useState<Navigation>(initialNavigation);
@@ -257,7 +260,7 @@ function Shell() {
 }
 
 function Splash() {
-  return <div className="flex h-screen items-center justify-center text-zinc-400">loading…</div>;
+  return <div className="flex h-screen items-center justify-center text-zinc-400">{tl("loading…")}</div>;
 }
 
 // Minimal pipeline task shape shared by the idle-hide predicate and the

@@ -21,6 +21,7 @@ import { Button, THEME_LABELS, nextThemeMode, useTheme } from "./ui";
 import { progress as setupProgress, useSetupStatus } from "../setupStatus";
 import type { Page } from "../App";
 
+import { tl } from "../i18n";
 function TopBar({
   user, page, setPage, onLogout, onWizard, onFeedback,
 }: {
@@ -28,7 +29,7 @@ function TopBar({
 }) {
   const { mode, setMode } = useTheme();
   const nextMode = nextThemeMode(mode);
-  const themeHint = `外观：${THEME_LABELS[mode]}，点击切换为${THEME_LABELS[nextMode]}`;
+  const themeHint = tl("外观：{0}，点击切换为{1}", THEME_LABELS[mode], THEME_LABELS[nextMode]);
   // Phones have no hover tooltip: name the new mode briefly after each tap.
   const [themeToast, setThemeToast] = useState(false);
   useEffect(() => {
@@ -133,7 +134,7 @@ function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLo
     <div ref={rootRef} className="relative">
       <button
         onClick={() => { setOpen(!open); if (!open) { setRawKey(""); setErr(""); } }}
-        aria-label={`账户菜单 · ${user}`}
+        aria-label={tl("账户菜单 · {0}", user)}
         aria-expanded={open}
         className="flex items-center gap-1.5 rounded-xl py-1 pl-1 pr-1.5 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60"
       >
@@ -153,7 +154,7 @@ function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLo
             className="w-full rounded-xl border border-indigo-200 bg-indigo-500/5 p-3 text-left transition-colors hover:bg-indigo-500/10 dark:border-indigo-500/30"
           >
             <span className="flex items-center gap-2 text-sm font-medium text-indigo-700 dark:text-indigo-300">
-              <Sparkles size={14} /> {setupDone ? "新手引导" : "继续新手引导"}
+              <Sparkles size={14} /> {setupDone ? tl("新手引导") : tl("继续新手引导")}
               <span className="ml-auto text-xs font-normal text-zinc-500">{status.loaded ? `${p.done}/${p.total}` : "…"}</span>
             </span>
             <span className="mt-2 block h-1 overflow-hidden rounded-full bg-indigo-500/15">
@@ -161,28 +162,28 @@ function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLo
                 style={{ width: `${(p.done / p.total) * 100}%` }} />
             </span>
             <span className="mt-1.5 block text-xs text-zinc-500">
-              {!status.loaded ? "检查中…" : setupDone ? "网关、模型、测试调用都已就绪，可以重新检查或配置 Worker" : "网关 → 模型 → 试一次，几分钟就能开始对话"}
+              {!status.loaded ? tl("检查中…") : setupDone ? tl("网关、模型、测试调用都已就绪，可以重新检查或配置 Worker") : tl("网关 → 模型 → 试一次，几分钟就能开始对话")}
             </span>
           </button>
           <div className="mt-3 space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
             {rawKey ? (
               <div className="space-y-2">
                 <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                  这把 key 只显示这一次（console 已在系统钥匙串里存了一份）。
+                  {tl("这把 key 只显示这一次（console 已在系统钥匙串里存了一份）。")}
                 </p>
                 <div className="flex items-center gap-2">
                   <code className="min-w-0 flex-1 truncate rounded-lg bg-zinc-100 px-2 py-1.5 font-mono text-xs dark:bg-zinc-800">{rawKey}</code>
                   <Button variant="outline" onClick={copy} disabled={copied}>
-                    {copied ? "已复制" : "复制"}
+                    {copied ? tl("已复制") : tl("复制")}
                   </Button>
                 </div>
               </div>
             ) : (
               <button onClick={provision} disabled={busy}
-                title="给网关发一把新的 API key（存进系统钥匙串），给 Claude Code、Codex 等外部工具用"
+                title={tl("给网关发一把新的 API key（存进系统钥匙串），给 Claude Code、Codex 等外部工具用")}
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 dark:text-zinc-300 dark:hover:bg-zinc-800">
                 {busy ? <Loader2 size={14} className="animate-spin" /> : <KeyRound size={14} />}
-                {busy ? "创建中…" : "创建网关 API key"}
+                {busy ? tl("创建中…") : tl("创建网关 API key")}
               </button>
             )}
             {err && <p className="text-xs text-red-500">{err}</p>}
@@ -190,13 +191,13 @@ function UserMenu({ user, onLogout, onWizard, onFeedback }: { user: string; onLo
               onClick={() => { setOpen(false); onFeedback(); }}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
-              <Megaphone size={14} /> 反馈 Feedback
+              <Megaphone size={14} /> {tl("反馈 Feedback")}
             </button>
             <button
               onClick={onLogout}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
-              <LogOut size={14} /> 退出登录
+              <LogOut size={14} /> {tl("退出登录")}
             </button>
           </div>
         </div>

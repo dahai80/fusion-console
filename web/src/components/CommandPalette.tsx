@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PALETTE_GROUPS, scoreItem, type PaletteItem } from "../lib/palette";
+import { tl } from "../i18n";
 
 // CommandPalette is the Cmd+K overlay: a hand-rolled combobox (input +
 // grouped results, no listbox dependency). Focus stays trapped in the input
@@ -82,13 +83,13 @@ export default function CommandPalette({ open, onClose, items }: { open: boolean
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="Search pages, sessions, actions…"
-          aria-label="Command palette"
+          placeholder={tl("Search pages, sessions, actions…")}
+          aria-label={tl("Command palette")}
           className="w-full border-b border-zinc-200/80 bg-transparent px-4 py-3 text-sm outline-none placeholder:text-zinc-400 dark:border-zinc-800"
         />
         <div ref={listRef} className="max-h-[60vh] overflow-y-auto p-2">
           {rows.length === 0 && (
-            <p className="px-3 py-6 text-center text-sm text-zinc-400">No matches</p>
+            <p className="px-3 py-6 text-center text-sm text-zinc-400">{tl("No matches")}</p>
           )}
           {groups.map((g) => (
             <div key={g.name} className="mb-1 last:mb-0">

@@ -1,5 +1,6 @@
 import type { UsageSeriesData } from "../api";
 
+import { compactNumberEn, getLang, monthLabel, tl } from "../i18n";
 // Brain + up to six workers get their own color; the rest fold into 其他.
 export const WORKER_SLOTS = 6;
 export const OTHER_SLOT = 7;
@@ -9,6 +10,7 @@ const trim = (s: string) => s.replace(/\.0+$/, "").replace(/(\.\d*?[1-9])0+$/, "
 
 /** Token count in 万 / 亿 units: 1.38 亿, 2,647 万, 4.5 万, 812. */
 export function cnTokens(n: number): string {
+  if (getLang() === "en") return compactNumberEn(Math.round(n));
   if (n >= 1e8) return trim((n / 1e8).toFixed(n >= 1e10 ? 0 : n >= 1e9 ? 1 : 2)) + " 亿";
   if (n >= 1e6) return integer.format(Math.round(n / 1e4)) + " 万";
   if (n >= 1e4) return trim((n / 1e4).toFixed(1)) + " 万";
@@ -18,6 +20,7 @@ export function cnTokens(n: number): string {
 /** Compact axis tick: 8亿, 6000万, 500. */
 export function axisTokens(v: number): string {
   if (v <= 0) return "0";
+  if (getLang() === "en") return compactNumberEn(v);
   if (v >= 1e8) return trim((v / 1e8).toFixed(2)) + "亿";
   if (v >= 1e4) return trim((v / 1e4).toFixed(1)) + "万";
   return integer.format(v);
@@ -46,7 +49,8 @@ export const addDays = (day: string, n: number) => new Date(Date.parse(day + "T0
 export const mondayIndex = (day: string) => (new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7;
 const WEEKDAY = "一二三四五六日";
 export const shortDay = (day: string) => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
-export const dayLabel = (day: string) => `${shortDay(day)} 周${WEEKDAY[mondayIndex(day)]}`;
+const WEEKDAY_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const dayLabel = (day: string) => getLang() === "en" ? `${shortDay(day)} ${WEEKDAY_EN[mondayIndex(day)]}` : `${shortDay(day)} 周${WEEKDAY[mondayIndex(day)]}`;
 /** Local calendar date of a timestamp in the viewer's zone. */
 export const localDay = (t: number) => {
   const d = new Date(t);
@@ -58,10 +62,10 @@ export type Lane = { key: string; name: string; label: string; slot: number; ind
 /** Chart lanes in stacking order: Brain, then workers by yearly total, then 其他. */
 export function lanes(data: Pick<UsageSeriesData, "series">): Lane[] {
   const out: Lane[] = [];
-  const other: Lane = { key: "other", name: "其他", label: "其他", slot: OTHER_SLOT, indexes: [], total: 0 };
+  const other: Lane = { key: "other", name: tl("其他"), label: tl("其他"), slot: OTHER_SLOT, indexes: [], total: 0 };
   let next = 1;
   data.series.forEach((s, i) => {
-    if (s.role === "brain") out.unshift({ key: "brain", name: s.name, label: "Brain · 大脑", slot: 0, indexes: [i], total: s.total });
+    if (s.role === "brain") out.unshift({ key: "brain", name: s.name, label: tl("Brain · 大脑"), slot: 0, indexes: [i], total: s.total });
     else if (s.total <= 0) return;
     else if (next <= WORKER_SLOTS) out.push({ key: "w:" + s.name, name: s.name, label: s.name, slot: next++, indexes: [i], total: s.total });
     else { other.indexes.push(i); other.total += s.total; }
@@ -107,7 +111,7 @@ export function monthColumns(start: string, weeks = 53): { col: number; label: s
   let prev = "";
   for (let c = 0; c < weeks; c++) {
     const month = addDays(start, c * 7).slice(0, 7);
-    if (month !== prev) out.push({ col: c, label: `${+month.slice(5)}月` });
+    if (month !== prev) out.push({ col: c, label: monthLabel(+month.slice(5)) });
     prev = month;
   }
   // A partial first month would collide with the next label.

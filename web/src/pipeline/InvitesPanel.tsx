@@ -3,14 +3,15 @@ import { Check, Copy, Crown, Link2, Loader2, Plus, Trash2 } from "lucide-react";
 import { api, type PipelineIssuedInvite } from "../api";
 import { Button, Input, Select } from "../components/ui";
 
+import { tl } from "../i18n";
 type Toast = (t: string, tone?: "ok" | "err" | "info") => void;
 
 const DAYS = [
-    { v: 0, label: "长期有效" },
-    { v: 7, label: "7 天" },
-    { v: 30, label: "30 天" },
-    { v: 90, label: "90 天" },
-    { v: 365, label: "1 年" },
+    { v: 0, get label() { return tl("长期有效"); } },
+    { v: 7, get label() { return tl("7 天"); } },
+    { v: 30, get label() { return tl("30 天"); } },
+    { v: 90, get label() { return tl("90 天"); } },
+    { v: 365, get label() { return tl("1 年"); } },
 ];
 
 // Clipboard API needs a secure context; fall back to a hidden textarea so
@@ -46,12 +47,12 @@ function CopyBtn({ text, label, icon, toast }: { text: string; label: string; ic
     return (
         <button type="button"
             onClick={() => copyText(text).then((ok) => {
-                if (!ok) { toast("复制失败，请长按邀请码手动复制", "err"); return; }
+                if (!ok) { toast(tl("复制失败，请长按邀请码手动复制"), "err"); return; }
                 setDone(true);
                 setTimeout(() => setDone(false), 1400);
             })}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition ${done ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"}`}>
-            <Icon size={13} className={done ? "[animation:pl-pop_.3s_ease-out]" : ""} />{done ? "已复制" : label}
+            <Icon size={13} className={done ? "[animation:pl-pop_.3s_ease-out]" : ""} />{done ? tl("已复制") : label}
         </button>
     );
 }
@@ -86,7 +87,7 @@ export default function InvitesPanel({ toast }: { toast: Toast }) {
                 setItems((xs) => [it, ...(xs ?? [])]);
                 setFresh(it.id);
                 setName("");
-                toast(await copyText(it.code) ? "已生成并复制邀请码" : "已生成", "ok");
+                toast(await copyText(it.code) ? tl("已生成并复制邀请码") : tl("已生成"), "ok");
             })
             .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), "err"))
             .finally(() => setBusy(false));
@@ -99,16 +100,16 @@ export default function InvitesPanel({ toast }: { toast: Toast }) {
             .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), "err"));
     };
 
-    if (items === null) return <div className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={15} className="animate-spin" />读取邀请码…</div>;
+    if (items === null) return <div className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={15} className="animate-spin" />{tl("读取邀请码…")}</div>;
 
     return (
         <div className="space-y-4">
             <form className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]" onSubmit={(e) => { e.preventDefault(); create(); }}>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="给谁用（选填）" maxLength={40} className="col-span-2 sm:col-span-1" />
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={tl("给谁用（选填）")} maxLength={40} className="col-span-2 sm:col-span-1" />
                 <Select value={days} onChange={(e) => setDays(Number(e.target.value))} className="pr-8">
                     {DAYS.map((d) => <option key={d.v} value={d.v}>{d.label}</option>)}
                 </Select>
-                <Button type="submit" disabled={busy}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}生成普通邀请码</Button>
+                <Button type="submit" disabled={busy}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}{tl("生成普通邀请码")}</Button>
             </form>
 
             {items.length > 0 && (
@@ -118,16 +119,16 @@ export default function InvitesPanel({ toast }: { toast: Toast }) {
                         return (
                             <li key={it.id} className={`rounded-xl border p-3 transition ${fresh === it.id ? "border-indigo-300 ring-2 ring-indigo-500/20 [animation:pl-rise_.35s_ease-out] dark:border-indigo-700" : "border-zinc-200/80 dark:border-zinc-800"}`}>
                                 <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                    <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{it.name || "普通邀请码"}</span>
+                                    <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{it.name || tl("普通邀请码")}</span>
                                     <span className={`text-xs ${expired ? "text-red-500" : "text-zinc-400"}`}>
-                                        {fmtDate(it.created)} 生成 · {it.expires ? (expired ? "已过期" : `有效期至 ${fmtDate(it.expires)}`) : "长期有效"}
+                                        {fmtDate(it.created)} {tl("生成 ·")} {it.expires ? (expired ? tl("已过期") : tl("有效期至 {0}", fmtDate(it.expires))) : tl("长期有效")}
                                     </span>
                                     <div className="ml-auto flex items-center">
-                                        <CopyBtn text={it.code} label="复制邀请码" icon="code" toast={toast} />
-                                        <CopyBtn text={inviteLink(it.code)} label="复制链接" icon="link" toast={toast} />
-                                        <button type="button" onClick={() => remove(it.id)} title="从列表移除；已发出的码在有效期内仍然可用"
+                                        <CopyBtn text={it.code} label={tl("复制邀请码")} icon="code" toast={toast} />
+                                        <CopyBtn text={inviteLink(it.code)} label={tl("复制链接")} icon="link" toast={toast} />
+                                        <button type="button" onClick={() => remove(it.id)} title={tl("从列表移除；已发出的码在有效期内仍然可用")}
                                             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition ${confirmDel === it.id ? "bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400" : "text-zinc-400 hover:bg-zinc-100 hover:text-red-500 dark:hover:bg-zinc-800"}`}>
-                                            <Trash2 size={13} />{confirmDel === it.id ? "确认删除" : ""}
+                                            <Trash2 size={13} />{confirmDel === it.id ? tl("确认删除") : ""}
                                         </button>
                                     </div>
                                 </div>
@@ -141,13 +142,13 @@ export default function InvitesPanel({ toast }: { toast: Toast }) {
             {self && (
                 <details className="group rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
                     <summary className="flex cursor-pointer list-none items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
-                        <Crown size={15} className="text-amber-500" />本机超级邀请码
-                        <span className="ml-auto text-xs text-zinc-400 group-open:hidden">展开</span>
+                        <Crown size={15} className="text-amber-500" />{tl("本机超级邀请码")}
+                        <span className="ml-auto text-xs text-zinc-400 group-open:hidden">{tl("展开")}</span>
                     </summary>
                     <div className="mt-2 space-y-1">
                         <CodeBox code={self} />
                         <div className="flex justify-end">
-                            <CopyBtn text={self} label="复制超级邀请码" icon="code" toast={toast} />
+                            <CopyBtn text={self} label={tl("复制超级邀请码")} icon="code" toast={toast} />
                         </div>
                     </div>
                 </details>
