@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Brain, CheckCircle, CirclePause, Clock, ExternalLink, Loader2, Maximize2, Receipt, X, XCircle } from "lucide-react";
 import type { DispatchRun, HarnessReport } from "../api";
 import { api } from "../api";
+import DispatchBill from "./DispatchBill";
 import type { BrainActivity } from "./brainActivity";
 import TurnProgress from "./TurnProgress";
 import { mixTitle, runActivity, runMix, totalCalls } from "./dispatchTrace";
@@ -173,10 +174,10 @@ function DispatchGuardReport({ convId }: { convId: number }) {
   </section>;
 }
 
-export function DispatchDetails({ run, liveDetail, onClose, onConversation, onOpenBill }: {
+export function DispatchDetails({ run, liveDetail, onClose, onConversation }: {
   run: DispatchRun; liveDetail?: string; onClose: () => void; onConversation?: () => void;
-  onOpenBill?: () => void;
 }) {
+  const [showBill, setShowBill] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = dialog.current!;
@@ -211,13 +212,17 @@ export function DispatchDetails({ run, liveDetail, onClose, onConversation, onOp
         {fields.map(([label,content]) => content && <section key={label}>
           <h3>{label}</h3><p className={label === "Error" ? "dispatch-error-text" : ""}>{content}</p>
         </section>)}
+        {showBill && run.work_item_id && <DispatchBill workItemId={run.work_item_id} />}
         <DispatchGuardReport convId={run.conversation_id} />
       </div>
       <footer className="flex items-center gap-3">
-        {/* Task-efficiency bill (issue #163): opens the work item's attempt
-            bill — available once the run is bound to a work item. */}
-        {onOpenBill && run.work_item_id &&
-          <button type="button" onClick={onOpenBill}><Receipt size={13} />任务账单</button>}
+        {/* Task-efficiency bill (issue #163): expands the work item's attempt
+            bill inline in this dialog — available once the run is bound to a
+            work item. RFC-012 1b review: no second stacked window. */}
+        {run.work_item_id &&
+          <button type="button" onClick={() => setShowBill(v => !v)}>
+            <Receipt size={13} />{showBill ? "收起床单" : "任务账单"}
+          </button>}
         {onConversation && <button type="button" onClick={onConversation}><ExternalLink size={13} />Open conversation</button>}
       </footer>
     </div>
