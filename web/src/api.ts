@@ -1,4 +1,4 @@
-import { tMsg } from "./i18n";
+import { tl, tMsg } from "./i18n";
 export type Provider = {
   id: string;
   name: string;
@@ -172,7 +172,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw toApiError(res.status, body);
   }
-  return res.json() as Promise<T>;
+  // A non-JSON 200 (e.g. the SPA index.html from a proxy or a stale route)
+  // must surface as a readable error, not the browser's raw JSON.parse text.
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const err = new ApiError(tl("服务器返回的不是 JSON（{0}）", path.split("?")[0]));
+    err.status = res.status;
+    throw err;
+  }
 }
 
 export const api = {
@@ -307,9 +316,6 @@ export const api = {
   studioStatus: () => req<StudioStatus>("/api/studio/status"),
   studioInstall: (method?: "auto" | "workspace" | "pypi" | "brew") =>
     req<{ status: string }>("/api/studio/install", { method: "POST", body: JSON.stringify({ method }) }),
-  factoryAIInstallStatus: () => req<FactoryAIInstallStatus>("/api/pipeline/install/status"),
-  factoryAIInstall: (method: "auto" | "workspace" | "pypi" | "brew") =>
-    req<{ status: string }>("/api/pipeline/install", { method: "POST", body: JSON.stringify({ method }) }),
   ragInstall: () => req<{ status: string }>("/api/rag/install", { method: "POST" }),
   ragStart: () => req<{ running: boolean }>("/api/rag/start", { method: "POST" }),
   ragStop: () => req<{ running: boolean }>("/api/rag/stop", { method: "POST" }),
@@ -830,19 +836,6 @@ export type HarnessReport = {
 export type StudioStatus = {
   installed: boolean; daemon_running: boolean; enabled: boolean;
   dir: string; socket: string; phase: string; logs?: string[]; error?: string;
-};
-
-export type FactoryAIInstallStatus = {
-  installed: boolean;
-  source?: "workspace" | "brew" | "pypi" | string;
-  detail?: string;
-  daemon_running: boolean;
-  enabled: boolean;
-  dir?: string;
-  socket: string;
-  phase: "idle" | "installing" | "starting" | "done" | "error" | string;
-  logs?: string[];
-  error?: string;
 };
 
 export type RagStatus = {

@@ -382,6 +382,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	// Unknown API paths get a JSON 404, not the SPA index: a 200 text/html
+	// answer to a fetch() surfaces in the browser as a cryptic JSON.parse
+	// error and leaves the caller stuck on its loading state.
+	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found: " + r.URL.Path})
+		return
+	}
 	if r.URL.Path == "/login" || r.URL.Path == "/" || !strings.Contains(r.URL.Path, ".") {
 		serveIndex(w)
 		return

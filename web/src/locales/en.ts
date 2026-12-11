@@ -962,4 +962,13 @@ export const EN: Record<string, string> = {
   "，它现在接不了活。": " on this computer, so it can't take work right now.",
   "，装好之前它接不了活。": " installed yet; it can't take work until it is.",
   "：网关 key 不对，回「启动网关」重新创建。": ": wrong gateway key — recreate it under \"Start gateway\".",
+  "读取 Pipeline 状态失败": "Failed to load the Pipeline status",
+  "Pipeline 未开通": "Pipeline not activated",
+  "在侧栏 Pipeline 页输入邀请码开通": "Activate it with an invite code on the Pipeline page in the sidebar",
+  "配置中": "Setting up",
+  "异常": "Error",
+  "就绪": "Ready",
+  "未配置": "Not set up",
+  "一键配置": "Set up",
+  "服务器返回的不是 JSON（{0}）": "The server did not return JSON ({0})",
 };
