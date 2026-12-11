@@ -24,6 +24,10 @@ REPO = "dahai80/fusion-console"
 INTERVAL = 600
 SHA = re.compile(r"[a-f0-9]{40}")
 FILES = ("fusion-console", "sidecar/harnessd.py")
+# A download is only cut off when it stops making progress, so a slow link still
+# finishes; the ceiling just bounds a transfer that trickles forever.
+STALL = 60
+DOWNLOAD_LIMIT = 3600
 
 
 class TransientError(RuntimeError):
@@ -47,6 +51,37 @@ def place(src, dest):
 
 def command(args, cwd=None, timeout=120):
     subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, check=True, timeout=timeout)
+
+
+def fetch(args, path, stall=STALL, limit=DOWNLOAD_LIMIT, poll=1.0):
+    """Run args with stdout streamed into path.
+
+    Raises TimeoutExpired when the file stops growing for `stall` seconds or the
+    whole transfer exceeds `limit`, and CalledProcessError on a non-zero exit.
+    """
+    with path.open("wb") as out:
+        proc = subprocess.Popen(args, stdout=out, stdin=subprocess.DEVNULL)
+    start = moved = time.monotonic()
+    size = 0
+    try:
+        while True:
+            try:
+                code = proc.wait(timeout=poll)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            now = time.monotonic()
+            grown = path.stat().st_size
+            if grown != size:
+                size, moved = grown, now
+            if now - moved >= stall or now - start >= limit:
+                raise subprocess.TimeoutExpired(args, now - start)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    if code:
+        raise subprocess.CalledProcessError(code, args)
 
 
 class Updater:
@@ -129,9 +164,7 @@ class Updater:
             raise RuntimeError("此版本的 macOS 构建不可用或已过期")
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             archive = Path(tmp) / "artifact.zip"
-            with archive.open("wb") as out:
-                subprocess.run([self.config["gh"], "api", "--hostname", "github.com", f"repos/{REPO}/actions/artifacts/{artifact['id']}/zip"],
-                               stdout=out, stdin=subprocess.DEVNULL, check=True, timeout=180)
+            fetch([self.config["gh"], "api", "--hostname", "github.com", f"repos/{REPO}/actions/artifacts/{artifact['id']}/zip"], archive)
             digest = hashlib.sha256()
             with archive.open("rb") as f:
                 for chunk in iter(lambda: f.read(1024 * 1024), b""):
@@ -257,7 +290,7 @@ class Updater:
             try:
                 ready = self.stage(sha, self.state["run_id"])
             except (subprocess.SubprocessError, OSError) as e:
-                # gh exits non-zero or times out when the network drops mid-download.
+                # gh exits non-zero, or fetch() cuts it off, when the network drops or stalls mid-download.
                 raise TransientError("下载上游构建时网络中断，稍后自动重试") from e
             with self.lock:
                 if not (self.pref.get("target") == sha or self.pref.get("auto")):
