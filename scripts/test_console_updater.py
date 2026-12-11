@@ -33,7 +33,7 @@ class UpdaterTest(unittest.TestCase):
     def stage(self):
         with patch.object(self.worker, "github", return_value={"artifacts": [self.artifact]}), \
              patch.object(update.platform, "machine", return_value="arm64"), \
-             patch.object(update.subprocess, "run", side_effect=lambda args, **kw: kw["stdout"].write(self.data)):
+             patch.object(update, "fetch", side_effect=lambda args, path: path.write_bytes(self.data)):
             return self.worker.stage(self.sha, 7)
 
     def test_matching_digest_and_exact_files(self):
@@ -82,6 +82,29 @@ class UpdaterTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.worker.tick()
         stage.assert_called_once()
+
+    def fetch(self, script, **kw):
+        path = self.root / "download"
+        update.fetch([update.sys.executable, "-c", script], path, poll=0.05, **kw)
+        return path.read_bytes()
+
+    def test_slow_download_keeps_going_while_it_makes_progress(self):
+        script = "import sys,time\nfor _ in range(8):\n sys.stdout.write('x'); sys.stdout.flush(); time.sleep(0.1)"
+        self.assertEqual(self.fetch(script, stall=0.5, limit=10), b"x" * 8)
+
+    def test_stalled_download_is_cut_off(self):
+        script = "import sys,time\nsys.stdout.write('x'); sys.stdout.flush(); time.sleep(30)"
+        with self.assertRaises(update.subprocess.TimeoutExpired):
+            self.fetch(script, stall=0.3, limit=10)
+
+    def test_download_that_trickles_past_the_ceiling_is_cut_off(self):
+        script = "import sys,time\nwhile True:\n sys.stdout.write('x'); sys.stdout.flush(); time.sleep(0.05)"
+        with self.assertRaises(update.subprocess.TimeoutExpired):
+            self.fetch(script, stall=5, limit=0.4)
+
+    def test_failed_download_reports_exit_code(self):
+        with self.assertRaises(update.subprocess.CalledProcessError):
+            self.fetch("raise SystemExit(3)", stall=5, limit=10)
 
     def test_unusable_build_is_marked_failed(self):
         self.worker.pref["target"] = self.sha
