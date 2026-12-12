@@ -23,6 +23,13 @@ make cross        # darwin/linux/windows amd64+arm64
 make test         # go test ./... -count=1
 make vet / fmt    # go vet / gofmt
 
+go test ./internal/agent -run TestClaude -count=1   # single package/test
+cd web && bun run build        # tsc -b + vite build (CI lint runs `bunx tsc -b --force`)
+node --test web/test/feedback.test.mjs                  # feedback E2E unit tests (CI)
+python3 -m unittest discover -s scripts -p 'test_*.py'  # updater script tests (CI)
+./scripts/smoke.sh       # auth/conversation/dashboard smoke vs bin/fusion-console (port 11481)
+./scripts/e2e.sh         # full e2e on an ephemeral port with its own gateway; never touches :11432
+
 ./scripts/build-web.sh   # SPA only (required before go build; embed needs webdist)
 ./scripts/package.sh vNX # release packages; bundle the matching fusion-gateway binary
 ./scripts/start.sh       # console service lifecycle: start|stop|status|restart [--open]
@@ -66,16 +73,26 @@ binary must be rebuilt after `make web` or it serves stale assets.
 ## Orchestration (M1+M2)
 
 Chat-as-main-brain: the `orchestrate` toggle (per-turn consent) gives the chat
-model native tool-calls (`list_agents` / `run_agent` / `read_artifact`) and a
-bounded planner loop (`maxOrchestratorTurns = 8`) in
-`internal/server/orchestrator.go`. Each agent runs in its own dedicated
+model native tool-calls and a bounded planner loop (`maxOrchestratorTurns = 8`)
+in `internal/server/orchestrator.go`. Tools (see the `case` switch there):
+`list_agents` / `run_agent` / `read_artifact` / `read_attachment`,
+`weekly_report`, feedback triage (`list_feedback_issues` / `suggest_feedback`),
+team tools (Teams section below), and `kb_search` / `kb_ask` when fusion-rag is
+installed. Two brain implementations via `brain_mode` in config.json: `chat`
+(default, the chat model plans) and `agent` (each orchestrated turn runs a
+`claude` session with the dispatch tools exposed over MCP — `fusion-console
+mcp`). Each agent runs in its own dedicated
 workspace (`config.ResolveWorkDir`: per-agent `work_dir` override or
 `~/.fusion/fusion-console/agents/<name>`); `read_artifact` is sandboxed to the agents
 root. Guards run the real fusion-harness via the Python sidecar
 `sidecar/harnessd.py` (stdio JSON-RPC; `internal/harness/client.go` spawns it,
 respawn-on-next-use on failure): `pre_llm` = budget gate + compaction before
 every LLM call, `post_llm` = accounting, `tool_admit` = deny-first admission on
-every dispatch — fail-closed when the sidecar is down. Wire format gotchas:
+every dispatch — fail-closed when the sidecar is down. Sidecar interpreter
+lookup: `FUSION_CONSOLE_HARNESS_PYTHON`, then install/workspace venvs, then
+`python3`/`python` on PATH; the `fusion_harness` kernel package is not
+bundled, and without it tool admission denies fail-closed while the planner
+still answers (easy to miss). Wire format gotchas:
 OpenAI tools must be nested `{"type":"function","function":{...}}` (flat
 entries are silently ignored and the model hallucinates results); gateways may
 emit usage chunks twice per stream (partial on finish chunk + full trailing
@@ -227,6 +244,11 @@ results into the PipelineConfig shape for `web/src/pipeline/`.
 - Agent parse failures must fail visible (error events), never silently drop.
 - Frontend: React + Tailwind v4 + shadcn-style tokens (zinc neutrals, indigo
   accent), `lucide-react` icons only, dark mode default with light toggle.
+- Frontend i18n: source strings stay inline in components (mostly Chinese);
+  `t()` in `web/src/i18n.ts` maps them via `web/src/locales/{zh,en}.ts`. A
+  missing dictionary entry degrades to the source text, so a new UI string
+  must get an `en.ts` entry (and exact-match `zh.ts` if the source isn't
+  already the right Chinese).
 
 ## Testing
 
