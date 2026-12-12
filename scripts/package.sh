@@ -138,7 +138,10 @@ for t in "${TARGETS[@]}"; do
 done
 
 # macOS universal DMG (console + gateway universal binaries side by side).
-if [ -f bin/fusion-console-darwin-arm64 ] && [ -f bin/fusion-console-darwin-amd64 ]; then
+# lipo/hdiutil only exist on macOS — skip with a notice elsewhere (the darwin
+# tarballs still ship; cut the DMG from a macOS host if this release needs it).
+if [ -f bin/fusion-console-darwin-arm64 ] && [ -f bin/fusion-console-darwin-amd64 ] \
+    && command -v lipo >/dev/null 2>&1 && command -v hdiutil >/dev/null 2>&1; then
     ./scripts/build.sh darwin-arm64 >/dev/null
     ./scripts/build.sh darwin-amd64 >/dev/null
     fetch_gateway darwin arm64 "$DIST/gw-arm64"
@@ -151,6 +154,8 @@ if [ -f bin/fusion-console-darwin-arm64 ] && [ -f bin/fusion-console-darwin-amd6
     rm -rf "$DIST/fusion-console-$VERSION-darwin-universal" "$DIST/fusion-console-universal" \
         "$DIST/fusion-gateway-universal" "$DIST/gw-arm64" "$DIST/gw-amd64"
     echo "packaged: darwin-universal.dmg"
+elif [ -f bin/fusion-console-darwin-arm64 ] && [ -f bin/fusion-console-darwin-amd64 ]; then
+    echo "skipping darwin-universal.dmg: lipo/hdiutil not available on this host — cut the DMG from a macOS host if needed" >&2
 fi
 
 echo "done:"; ls -la "$DIST"
