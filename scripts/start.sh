@@ -16,7 +16,10 @@ PID_FILE="$DIR/console.pid"
 LOG_FILE="$DIR/log/console.log"
 PORT="${FUSION_CONSOLE_PORT:-11480}"
 ACTION="${1:-start}"
-OPEN_FLAG=""
+# The binary's -open flag defaults to true: without an explicit -open=false a
+# plain `start` would arm a one-time admin token and (headless hosts) write
+# the auto-login URL into the log. Only open the browser when asked.
+OPEN_FLAG="-open=false"
 [ "${2:-}" = "--open" ] && OPEN_FLAG="-open"
 
 pid_alive() { [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }

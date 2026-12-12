@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/fusion-console
+ExecStart=/usr/local/bin/fusion-console -open=false
 Restart=on-failure
 RestartSec=3
 User=%i
