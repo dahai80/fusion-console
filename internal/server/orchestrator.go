@@ -1538,7 +1538,7 @@ func (s *Server) runAgentBrainTurn(ctx context.Context, convID int64, user, msg 
 			"tokens_in": usage.TokensIn, "tokens_out": usage.TokensOut,
 		})
 		_, _ = s.store.AppendMessage(convID, "assistant", full, string(meta))
-		_ = s.store.LogCost(convID, user, "brain:"+cli, usage.CostUSD, usage.TokensIn, usage.TokensOut)
+		// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 	}
 	log.Printf("orchestrator: agent-brain turn done conv=%d tokens_in=%d tokens_out=%d", convID, usage.TokensIn, usage.TokensOut)
 }

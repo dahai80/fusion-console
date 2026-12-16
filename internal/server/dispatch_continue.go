@@ -102,9 +102,7 @@ func (s *Server) chatBrainContinue(run *bgRun) {
 			"tokens_in": total.TokensIn, "tokens_out": total.TokensOut,
 		})
 		_, _ = s.store.AppendMessage(conv, "assistant", full, string(meta))
-		if total.TokensIn > 0 || total.TokensOut > 0 {
-			_ = s.store.LogCost(conv, user, "chat:"+provID, total.CostUSD, total.TokensIn, total.TokensOut)
-		}
+		// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 	}
 	if s.cfg.Harness.Enabled {
 		if _, _, err := s.harness.PostLLM(conv, s.cfg.Harness.BudgetTokens, total.TokensIn+total.TokensOut); err != nil {

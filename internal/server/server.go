@@ -49,6 +49,7 @@ type Server struct {
 	team             teamDialer                   // agent-studio team observer (poller + snapshot cache)
 	pipeSetup        pipelineSetupState           // Pipeline one-click setup job + supervisor
 	factoryAI        *factoryAIClient             // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
+	cowork           *coworkClient                // fusion-cowork dispatch UDS proxy (v1.6 orchestration handoff)
 	verMu            sync.Mutex                   // guards verLast + verCache (CLI version fingerprint)
 	verLast          map[string]string            // agent name -> last-seen CLI version
 	verCache         map[string]verCacheEntry     // command -> --version result (TTL)
@@ -93,6 +94,10 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 	s.factoryAI = &factoryAIClient{cfg: cfg}
 	if cfg.FactoryAI.Enabled {
 		log.Printf("server: factory-ai client enabled (socket=%s)", factoryAISocketPath(cfg))
+	}
+	s.cowork = &coworkClient{cfg: cfg}
+	if cfg.Features.CoworkDispatch {
+		log.Printf("server: cowork dispatch enabled (socket=%s)", coworkSocketPath(cfg))
 	}
 	// Protocol-driven agent registry: one adapter per enabled agent settings
 	// entry, resolved by protocol family (legacy entries fall back to a

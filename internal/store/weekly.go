@@ -43,19 +43,21 @@ const (
 
 // WeeklyReport aggregates one user's dispatch activity over [start, end).
 // Run counts, outcomes and elapsed time come from dispatch_runs (dismissed
-// runs included). Tokens and cost come from cost_legacy_ro, the retired accounting ledger:
-// it is what every dispatch books under "agent:<worker>", so it also covers
-// foreground dispatches and runs whose own row predates per-run accounting.
-// A worker with booked usage but no background run in the window still gets
-// a row. The workers filter is optional: empty means every worker.
+// runs included). Tokens and cost prefer dispatch_runs for background work
+// and fall back to the legacy ledger where it recorded more (foreground or
+// pre-v1.6 dispatches). The max avoids double-counting the historical rows
+// that wrote both places. A worker with legacy usage but no background run
+// still gets a row. The workers filter is optional.
 func (s *Store) WeeklyReport(user string, start, end time.Time, workers []string) ([]WeeklyWorkerReport, error) {
 	from, to := start.UTC().Format(time.RFC3339), end.UTC().Format(time.RFC3339)
+	// Live worker usage comes from the dispatch rows themselves. The legacy
+	// ledger is added below for foreground and pre-v1.6 dispatches.
 	query := `SELECT worker, COUNT(*),
 	        SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),
 	        SUM(CASE WHEN status='error' THEN 1 ELSE 0 END),
 	        SUM(CASE WHEN status='blocked' THEN 1 ELSE 0 END),
 	        SUM(CASE WHEN status NOT IN ('done','error','blocked') THEN 1 ELSE 0 END),
-	        SUM(elapsed_s)
+	        SUM(elapsed_s), SUM(tokens_in), SUM(tokens_out), SUM(cost_usd)
 	      FROM dispatch_runs
 	      WHERE user = ? AND started_at >= ? AND started_at < ?`
 	args := []any{user, from, to}
@@ -84,12 +86,14 @@ func (s *Store) WeeklyReport(user string, start, end time.Time, workers []string
 	for rows.Next() {
 		var worker string
 		var runs, done, failed, blocked, open int
-		var elapsed int64
-		if err := rows.Scan(&worker, &runs, &done, &failed, &blocked, &open, &elapsed); err != nil {
+		var elapsed, tin, tout int64
+		var cost float64
+		if err := rows.Scan(&worker, &runs, &done, &failed, &blocked, &open, &elapsed, &tin, &tout, &cost); err != nil {
 			return nil, fmt.Errorf("store: weekly report scan: %w", err)
 		}
 		r := get(worker)
 		r.Runs, r.ElapsedS = runs, elapsed
+		r.TokensIn, r.TokensOut, r.CostUSD = tin, tout, cost
 		r.Statuses["done"], r.Statuses["error"], r.Statuses["blocked"], r.Statuses["open"] = done, failed, blocked, open
 	}
 	if err := rows.Err(); err != nil {
@@ -111,12 +115,14 @@ func (s *Store) WeeklyReport(user string, start, end time.Time, workers []string
 		uquery += " AND source LIKE 'agent:%'"
 	}
 	uquery += " GROUP BY source"
-	urows, err := s.db.Query(uquery, uargs...)
+	urows, err := s.queryLegacyCost(uquery, uargs...)
 	if err != nil {
 		return nil, fmt.Errorf("store: weekly usage: %w", err)
 	}
-	defer urows.Close()
-	for urows.Next() {
+	if urows != nil {
+		defer urows.Close()
+	}
+	for urows != nil && urows.Next() {
 		var source string
 		var tin, tout int64
 		var cost float64
@@ -124,10 +130,22 @@ func (s *Store) WeeklyReport(user string, start, end time.Time, workers []string
 			return nil, fmt.Errorf("store: weekly usage scan: %w", err)
 		}
 		r := get(strings.TrimPrefix(source, prefix))
-		r.TokensIn, r.TokensOut, r.CostUSD = tin, tout, cost
+		// Historical background runs booked the same usage in both places;
+		// take the larger source rather than summing duplicates.
+		if tin > r.TokensIn {
+			r.TokensIn = tin
+		}
+		if tout > r.TokensOut {
+			r.TokensOut = tout
+		}
+		if cost > r.CostUSD {
+			r.CostUSD = cost
+		}
 	}
-	if err := urows.Err(); err != nil {
-		return nil, fmt.Errorf("store: weekly usage rows: %w", err)
+	if urows != nil {
+		if err := urows.Err(); err != nil {
+			return nil, fmt.Errorf("store: weekly usage rows: %w", err)
+		}
 	}
 
 	if err := s.weeklyTasks(user, from, to, workers, byWorker); err != nil {

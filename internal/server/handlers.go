@@ -307,6 +307,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			"error": "provider " + prov.Name + " has no model — pick one in the Models page"})
 		return
 	}
+	if req.Orchestrate && s.cfg.Features.CoworkDispatch && strings.TrimSpace(s.cfg.Cowork.ChatWorkflowID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "features.cowork_dispatch requires cowork.chat_workflow_id (registered by fusion-cowork)"})
+		return
+	}
 	if err := s.store.SetConversationModel(user0, req.ConversationID, prov.ID, model); err != nil {
 		log.Printf("server: persist conversation model failed (non-fatal): %v", err)
 	}
@@ -385,6 +389,34 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.Orchestrator.Mode == "off" {
 			log.Printf("server: orchestration mode=off, ignoring orchestrate flag conv=%d", req.ConversationID)
 			send(map[string]any{"type": "tool", "tool": "orchestrate", "status": "denied", "detail": "orchestration is off in settings"})
+		} else if s.cfg.Features.CoworkDispatch {
+			// v1.6 cowork dispatch: submit the sealed async workflow envelope.
+			// The internal planner is not a fallback once this mode is enabled.
+			workflowID := strings.TrimSpace(s.cfg.Cowork.ChatWorkflowID)
+			msg := ""
+			for i := len(chatMsgs) - 1; i >= 0; i-- {
+				if chatMsgs[i].Role == "user" {
+					msg = chatMsgs[i].Content
+					break
+				}
+			}
+			traceID := fmt.Sprintf("chat-%d-%d", req.ConversationID, time.Now().UnixNano())
+			result, err := s.cowork.dispatch(workflowID, map[string]any{
+				"message": msg, "model": model, "session_id": fmt.Sprintf("conv-%d", req.ConversationID),
+			}, map[string]any{
+				"work_item_id": fmt.Sprintf("conv-%d", req.ConversationID),
+				"dispatch_id":  traceID, "brain_mode": "cowork",
+				"user": user, "conv_id": req.ConversationID,
+			})
+			if err != nil {
+				log.Printf("server: cowork dispatch failed conv=%d: %v", req.ConversationID, err)
+				send(map[string]any{"type": "error", "text": "cowork dispatch: " + err.Error()})
+			} else {
+				log.Printf("server: cowork dispatch ok conv=%d job=%s state=%s", req.ConversationID, result.JobID, result.RunState)
+				send(map[string]any{"type": "cowork_job", "job_id": result.JobID, "run_state": result.RunState, "events_url": result.EventsURL, "status_url": result.StatusURL, "cancel_url": result.CancelURL})
+			}
+			send(map[string]any{"type": "done"})
+			return
 		} else if s.cfg.Orchestrator.BrainMode == "agent" {
 			// Agent-brain mode: claude code runs the turn with the console
 			// dispatch tools over MCP instead of the chat planner loop.
@@ -407,9 +439,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 					"tokens_in": total.TokensIn, "tokens_out": total.TokensOut,
 				})
 				_, _ = s.store.AppendMessage(req.ConversationID, "assistant", full, string(meta))
-				if total.TokensIn > 0 || total.TokensOut > 0 {
-					_ = s.store.LogCost(req.ConversationID, user, "chat:"+prov.ID, total.CostUSD, total.TokensIn, total.TokensOut)
-				}
+				// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 			}
 			send(map[string]any{"type": "done"})
 			return
@@ -431,9 +461,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 					"tokens_in": total.TokensIn, "tokens_out": total.TokensOut,
 				})
 				_, _ = s.store.AppendMessage(req.ConversationID, "assistant", full, string(meta))
-				if total.TokensIn > 0 || total.TokensOut > 0 {
-					_ = s.store.LogCost(req.ConversationID, user, "chat:"+prov.ID, total.CostUSD, total.TokensIn, total.TokensOut)
-				}
+				// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 			}
 			send(map[string]any{"type": "done"})
 			return
@@ -469,9 +497,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			"tokens_in": usage.TokensIn, "tokens_out": usage.TokensOut,
 		})
 		_, _ = s.store.AppendMessage(req.ConversationID, "assistant", full, string(meta))
-		if usage.TokensIn > 0 || usage.TokensOut > 0 {
-			_ = s.store.LogCost(req.ConversationID, user, "chat:"+prov.ID, usage.CostUSD, usage.TokensIn, usage.TokensOut)
-		}
+		// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 	}
 	if s.cfg.Harness.Enabled {
 		if spent, _, err := s.harness.PostLLM(req.ConversationID, s.cfg.Harness.BudgetTokens, usage.TokensIn+usage.TokensOut); err != nil {
@@ -702,7 +728,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 			"tokens_cache_read": usage.TokensCacheRead, "tokens_cache_write": usage.TokensCacheWrite,
 		})
 		_, _ = s.store.AppendMessage(req.ConversationID, "assistant", final, string(meta))
-		_ = s.store.LogCost(req.ConversationID, user, "agent:"+req.Agent, usage.CostUSD, usage.TokensIn, usage.TokensOut)
+		// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 		if blocked == nil && s.workerMemoryMode() == "fusion-memory" {
 			s.commitWorkerMemory(ctx, req.Agent, req.Task, final)
 		}

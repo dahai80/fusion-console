@@ -20,6 +20,18 @@ func weeklyRun(t *testing.T, s *Store, user, worker, task, status string, starte
 
 func weeklyCost(t *testing.T, s *Store, user, source string, at time.Time, cost float64, tin, tout int) {
 	t.Helper()
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS cost_legacy_ro (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		conv_id INTEGER NOT NULL,
+		user TEXT NOT NULL,
+		source TEXT NOT NULL,
+		cost_usd REAL NOT NULL DEFAULT 0,
+		tokens_in INTEGER NOT NULL DEFAULT 0,
+		tokens_out INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(
 		`INSERT INTO cost_legacy_ro (conv_id, user, source, cost_usd, tokens_in, tokens_out, created_at) VALUES (1,?,?,?,?,?,?)`,
 		user, source, cost, tin, tout, at.UTC().Format(time.RFC3339)); err != nil {
@@ -40,6 +52,7 @@ func weeklyFind(t *testing.T, reports []WeeklyWorkerReport, worker string) Weekl
 
 func TestWeeklyReport(t *testing.T) {
 	s := openTestStore(t)
+	seedLegacyCost(t, s)
 	now := time.Now().UTC()
 	weeklyRun(t, s, "admin", "claude", "fix issue #1", "done", now.AddDate(0, 0, -2))
 	weeklyRun(t, s, "admin", "claude", "fix issue #2", "error", now.AddDate(0, 0, -1))

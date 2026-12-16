@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,6 +16,21 @@ func openTestStore(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+func seedLegacyCost(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec(fmt.Sprintf(legacyCostTableDDL, "cost_legacy_ro")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedLegacyCostRow(t *testing.T, s *Store, user, source string, cost float64, in, out int) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO cost_legacy_ro (conv_id,user,source,cost_usd,tokens_in,tokens_out,created_at) VALUES (0,?,?,?,?,?,?)`,
+		user, source, cost, in, out, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestConversationAndMessages(t *testing.T) {
@@ -47,13 +63,10 @@ func TestConversationAndMessages(t *testing.T) {
 
 func TestCostReport(t *testing.T) {
 	s := openTestStore(t)
-	id, _ := s.CreateConversation("admin", "c", "agent", "claude", "")
-	if err := s.LogCost(id, "admin", "agent:claude", 0.1234, 100, 50); err != nil {
-		t.Fatalf("LogCost: %v", err)
-	}
-	if err := s.LogCost(id, "admin", "agent:claude", 0.2, 10, 5); err != nil {
-		t.Fatalf("LogCost: %v", err)
-	}
+	seedLegacyCost(t, s)
+	_, _ = s.CreateConversation("admin", "c", "agent", "claude", "")
+	seedLegacyCostRow(t, s, "admin", "agent:claude", 0.1234, 100, 50)
+	seedLegacyCostRow(t, s, "admin", "agent:claude", 0.2, 10, 5)
 	rep, err := s.CostReport("admin")
 	if err != nil {
 		t.Fatalf("CostReport: %v", err)
@@ -68,13 +81,10 @@ func TestCostReport(t *testing.T) {
 
 func TestUsageDashboard(t *testing.T) {
 	s := openTestStore(t)
-	id, _ := s.CreateConversation("admin", "c", "chat", "", "")
-	if err := s.LogCost(id, "admin", "chat:gw", 0.02, 1000, 500); err != nil {
-		t.Fatalf("LogCost brain: %v", err)
-	}
-	if err := s.LogCost(id, "admin", "agent:claude", 0.10, 4000, 2000); err != nil {
-		t.Fatalf("LogCost worker: %v", err)
-	}
+	seedLegacyCost(t, s)
+	_, _ = s.CreateConversation("admin", "c", "chat", "", "")
+	seedLegacyCostRow(t, s, "admin", "chat:gw", 0.02, 1000, 500)
+	seedLegacyCostRow(t, s, "admin", "agent:claude", 0.10, 4000, 2000)
 	for _, r := range []string{"today", "week", "month", "all"} {
 		d, err := s.UsageDashboard("admin", r, 0)
 		if err != nil {
@@ -272,15 +282,10 @@ func TestConversationModelOwnership(t *testing.T) {
 
 func TestWorkerSpendIncludesLegacyMCPBrainRows(t *testing.T) {
 	s := openTestStore(t)
-	if err := s.LogCost(0, "mcp-brain", "agent:fusion-console", 4.7, 256614, 25457); err != nil {
-		t.Fatalf("LogCost legacy: %v", err)
-	}
-	if err := s.LogCost(0, "admin", "agent:claude", 2.2, 40964, 3186); err != nil {
-		t.Fatalf("LogCost direct: %v", err)
-	}
-	if err := s.LogCost(0, "someone-else", "agent:fusion-rag", 1.0, 1000, 100); err != nil {
-		t.Fatalf("LogCost other user: %v", err)
-	}
+	seedLegacyCost(t, s)
+	seedLegacyCostRow(t, s, "mcp-brain", "agent:fusion-console", 4.7, 256614, 25457)
+	seedLegacyCostRow(t, s, "admin", "agent:claude", 2.2, 40964, 3186)
+	seedLegacyCostRow(t, s, "someone-else", "agent:fusion-rag", 1.0, 1000, 100)
 	spend, err := s.WorkerSpend("admin")
 	if err != nil {
 		t.Fatalf("WorkerSpend: %v", err)
@@ -305,6 +310,7 @@ func TestWorkerSpendIncludesLegacyMCPBrainRows(t *testing.T) {
 // yesterday's, and the hour axis reads Taipei hours.
 func TestUsageDashboardViewerDay(t *testing.T) {
 	s := openTestStore(t)
+	seedLegacyCost(t, s)
 	for _, at := range []string{"2026-12-09T15:00:00Z", "2026-12-09T23:30:00Z", "2026-12-10T01:00:00Z"} {
 		if _, err := s.db.Exec("INSERT INTO cost_legacy_ro (conv_id,user,source,created_at,tokens_in,tokens_out) VALUES (0,'admin','chat:gw',?,10,0)", at); err != nil {
 			t.Fatal(err)
@@ -353,12 +359,9 @@ func TestUsageDashboardViewerDay(t *testing.T) {
 
 func TestUsageDashboardCountsLegacyMCPBrainWorkerRows(t *testing.T) {
 	s := openTestStore(t)
-	if err := s.LogCost(0, "mcp-brain", "agent:fusion-console", 4.7, 256614, 25457); err != nil {
-		t.Fatalf("LogCost legacy worker: %v", err)
-	}
-	if err := s.LogCost(0, "admin", "chat:gw", 0.02, 1000, 500); err != nil {
-		t.Fatalf("LogCost brain: %v", err)
-	}
+	seedLegacyCost(t, s)
+	seedLegacyCostRow(t, s, "mcp-brain", "agent:fusion-console", 4.7, 256614, 25457)
+	seedLegacyCostRow(t, s, "admin", "chat:gw", 0.02, 1000, 500)
 	d, err := s.UsageDashboard("admin", "all", 0)
 	if err != nil {
 		t.Fatalf("UsageDashboard: %v", err)
@@ -374,6 +377,7 @@ func TestUsageDashboardCountsLegacyMCPBrainWorkerRows(t *testing.T) {
 
 func TestUsagePeriodsAndParticipants(t *testing.T) {
 	s := openTestStore(t)
+	seedLegacyCost(t, s)
 	now := time.Now().UTC()
 	add := func(owner, source string, days, in, out int) {
 		t.Helper()

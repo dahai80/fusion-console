@@ -855,8 +855,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	if final == "" {
 		final = full
 	}
-	// Cost rows stay separate: planner chat vs agent runs.
-	_ = s.store.LogCost(convID, user, "agent:"+args.Agent, usage.CostUSD, usage.TokensIn, usage.TokensOut)
+	// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 	log.Printf("orchestrator: agent=%s finished cost=%.4f tokens_in=%d tokens_out=%d", args.Agent, usage.CostUSD, usage.TokensIn, usage.TokensOut)
 	if args.usage != nil {
 		*args.usage = dispatchUsage{CostUSD: usage.CostUSD, TokensIn: usage.TokensIn, TokensOut: usage.TokensOut}

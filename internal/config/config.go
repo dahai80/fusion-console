@@ -370,6 +370,28 @@ type FactoryAIConfig struct {
 	Issued []IssuedInvite `json:"issued,omitempty"`
 }
 
+// CoworkConfig holds the fusion-cowork orchestrator integration settings.
+// Empty means cowork dispatch is disabled (the Features.CoworkDispatch flag
+// must also be true for routing to activate).
+type CoworkConfig struct {
+	SocketPath string `json:"socket_path"` // default /tmp/fusion-cowork.sock
+	// ChatWorkflowID is the registered natural-language entry workflow. It has
+	// no implicit default: enabling cowork_dispatch requires an explicit,
+	// cowork-confirmed workflow instead of a guess that could fail at runtime.
+	ChatWorkflowID string `json:"chat_workflow_id"`
+}
+
+// DefaultCoworkSocketPath is the fallback socket when no config is present.
+const DefaultCoworkSocketPath = "/tmp/fusion-cowork.sock"
+
+// CoworkSocket returns the configured socket path, or the default.
+func (c *Config) CoworkSocket() string {
+	if c.Cowork.SocketPath != "" {
+		return c.Cowork.SocketPath
+	}
+	return DefaultCoworkSocketPath
+}
+
 // IssuedInvite is a member invite code minted from the Pipeline 邀请 tab.
 type IssuedInvite struct {
 	ID      string `json:"id"`
@@ -407,6 +429,7 @@ type Config struct {
 	Harness  HarnessConfig   `json:"harness"`
 	Chat     ChatConfig      `json:"chat"`
 	Features FeaturesConfig  `json:"features"`
+	Cowork   CoworkConfig    `json:"cowork"`
 
 	// builtinMerged counts built-in agent entries MergeBuiltinAgents appended
 	// during Load (not serialized; the entrypoint persists the merge once).

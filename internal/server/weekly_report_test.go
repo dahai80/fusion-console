@@ -55,12 +55,16 @@ func TestWeeklyReportHandler(t *testing.T) {
 	}
 	defer st.Close()
 	row := &store.DispatchRunRow{ConvID: 1, User: "admin", Worker: "claude", Agent: "claude",
-		Task: "fix issue", Status: "done", StartedAt: time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), ElapsedS: 15}
+		Task: "fix issue", Status: "done", StartedAt: time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), ElapsedS: 15,
+		TokensIn: 10, TokensOut: 20, CostUSD: 0.25}
 	if _, err := st.CreateDispatchRun(row); err != nil {
 		t.Fatalf("create run: %v", err)
 	}
-	if err := st.LogCost(1, "admin", "agent:claude", 0.25, 10, 20); err != nil {
-		t.Fatalf("log cost: %v", err)
+	row.TokensIn = 10
+	row.TokensOut = 20
+	row.CostUSD = 0.25
+	if err := st.SaveDispatchRun(row); err != nil {
+		t.Fatalf("save run usage: %v", err)
 	}
 
 	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}, t.TempDir(), st)

@@ -88,6 +88,10 @@ func (s *Store) migrate() error {
 			created_at TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_failure_tags_user ON failure_tags(user, id)`,
+		`CREATE TABLE IF NOT EXISTS schema_meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS dispatch_runs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			conv_id INTEGER NOT NULL DEFAULT 0,
@@ -156,40 +160,66 @@ func (s *Store) migrate() error {
 	return s.migrateConversationModelColumns()
 }
 
-// migrateCostLedgerRetirement renames cost_log to cost_legacy_ro if it exists
-// and hasn't been renamed yet. On new installs (no cost_log), creates an empty
-// cost_legacy_ro so read queries don't hit "no such table" errors.
+const costLegacyRetention = 30 * 24 * time.Hour
+
+func (s *Store) hasTable(name string) (bool, error) {
+	var got string
+	err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&got)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Store) migrateCostLedgerRetirement() error {
-	var name string
-	err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='cost_log'`).Scan(&name)
-	if err == nil {
-		log.Printf("store: migrating cost_log → cost_legacy_ro (v1.6 cost ledger retirement)")
-		_, err = s.db.Exec(`ALTER TABLE cost_log RENAME TO cost_legacy_ro`)
-		if err != nil {
+	exists, err := s.hasTable("cost_log")
+	if err != nil {
+		return fmt.Errorf("store: probe cost_log: %w", err)
+	}
+	legacyExists, err := s.hasTable("cost_legacy_ro")
+	if err != nil {
+		return fmt.Errorf("store: probe cost_legacy_ro: %w", err)
+	}
+	if exists {
+		if legacyExists {
+			return fmt.Errorf("store: both cost_log and cost_legacy_ro exist; manual migration required")
+		}
+		if _, err := s.db.Exec(`ALTER TABLE cost_log RENAME TO cost_legacy_ro`); err != nil {
 			return fmt.Errorf("store: migrate cost_log rename: %w", err)
 		}
+		legacyExists = true
+		log.Printf("store: renamed cost_log to cost_legacy_ro for 30-day read-only retention")
+	}
+	if !legacyExists {
 		return nil
 	}
-	// New install or already migrated: ensure cost_legacy_ro exists so reads
-	// return empty results instead of "no such table" errors.
-	var legacyName string
-	err = s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='cost_legacy_ro'`).Scan(&legacyName)
-	if err == nil {
-		return nil // already exists
+	var stamp string
+	err = s.db.QueryRow(`SELECT value FROM schema_meta WHERE key='cost_legacy_retired_at'`).Scan(&stamp)
+	if err == sql.ErrNoRows {
+		stamp = time.Now().UTC().Format(time.RFC3339)
+		if _, err := s.db.Exec(`INSERT INTO schema_meta (key,value) VALUES ('cost_legacy_retired_at',?)`, stamp); err != nil {
+			return fmt.Errorf("store: record cost ledger retirement: %w", err)
+		}
+		log.Printf("store: cost_legacy_ro retained read-only until %s", time.Now().UTC().Add(costLegacyRetention).Format(time.RFC3339))
+		return nil
 	}
-	_, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS cost_legacy_ro (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		conv_id INTEGER NOT NULL,
-		user TEXT NOT NULL,
-		source TEXT NOT NULL,
-		cost_usd REAL NOT NULL DEFAULT 0,
-		tokens_in INTEGER NOT NULL DEFAULT 0,
-		tokens_out INTEGER NOT NULL DEFAULT 0,
-		created_at TEXT NOT NULL
-	)`)
 	if err != nil {
-		return fmt.Errorf("store: create cost_legacy_ro: %w", err)
+		return fmt.Errorf("store: read cost ledger retirement: %w", err)
 	}
+	retiredAt, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		return fmt.Errorf("store: invalid cost ledger retirement timestamp %q: %w", stamp, err)
+	}
+	if time.Since(retiredAt) < costLegacyRetention {
+		return nil
+	}
+	if _, err := s.db.Exec(`DROP TABLE cost_legacy_ro`); err != nil {
+		return fmt.Errorf("store: drop expired cost ledger: %w", err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM schema_meta WHERE key='cost_legacy_retired_at'`); err != nil {
+		return fmt.Errorf("store: clear cost ledger retirement: %w", err)
+	}
+	log.Printf("store: dropped cost_legacy_ro after 30-day retention")
 	return nil
 }
 
@@ -394,17 +424,12 @@ func (s *Store) ListMessages(convID int64) ([]Message, error) {
 	return out, rows.Err()
 }
 
-// LogCost writes one cost row into cost_legacy_ro (retired table).
-// v1.6: console no longer calls this in production — cost accounting is
-// owned by fusion-harness (usage.db) via gateway post_llm. Kept for
-// backward compatibility and test seeding.
-func (s *Store) LogCost(convID int64, user, source string, costUSD float64, tokensIn, tokensOut int) error {
-	if _, err := s.db.Exec(
-		`INSERT INTO cost_legacy_ro (conv_id, user, source, cost_usd, tokens_in, tokens_out, created_at) VALUES (?,?,?,?,?,?,?)`,
-		convID, user, source, costUSD, tokensIn, tokensOut, time.Now().UTC().Format(time.RFC3339)); err != nil {
-		return fmt.Errorf("store: log cost: %w", err)
+func (s *Store) queryLegacyCost(query string, args ...any) (*sql.Rows, error) {
+	exists, err := s.hasTable("cost_legacy_ro")
+	if err != nil || !exists {
+		return nil, err
 	}
-	return nil
+	return s.db.Query(query, args...)
 }
 
 // UsageParticipant is one brain or named worker in the selected reporting window.
@@ -464,7 +489,7 @@ func (s *Store) usageDashboardAt(now time.Time, user, rangeID string, tzOffsetMi
 	if !from.IsZero() {
 		start, fromQ = from.Format(time.DateOnly), from.UTC().Format(time.RFC3339)
 	}
-	rows, err := s.db.Query(`SELECT substr(COALESCE(strftime('%Y-%m-%d %H', created_at, ?), ''),1,?), source, COUNT(*),
+	rows, err := s.queryLegacyCost(`SELECT substr(COALESCE(strftime('%Y-%m-%d %H', created_at, ?), ''),1,?), source, COUNT(*),
           SUM(CASE WHEN tokens_in > 0 OR tokens_out > 0 THEN 1 ELSE 0 END),
           SUM(tokens_in), SUM(tokens_out), SUM(cost_usd)
         FROM cost_legacy_ro WHERE (user = ? OR user = 'mcp-brain')
@@ -474,7 +499,9 @@ func (s *Store) usageDashboardAt(now time.Time, user, rangeID string, tzOffsetMi
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	if rows != nil {
+		defer rows.Close()
+	}
 	brain := UsageParticipant{Role: "brain", Name: "Brain"}
 	named := map[string]*UsageParticipant{}
 	worker := func(name string) *UsageParticipant {
@@ -497,7 +524,7 @@ func (s *Store) usageDashboardAt(now time.Time, user, rangeID string, tzOffsetMi
 	buckets := []usageBucket{}
 	var records, measured int64
 	var brainUSD, workerUSD float64
-	for rows.Next() {
+	for rows != nil && rows.Next() {
 		var stamp, source string
 		var n, m, in, out int64
 		var cost float64
@@ -546,8 +573,10 @@ func (s *Store) usageDashboardAt(now time.Time, user, rangeID string, tzOffsetMi
 		records += n
 		measured += m
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if rows != nil {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
 	participants := []UsageParticipant{brain}
 	var workerTokens int64
@@ -598,7 +627,7 @@ func (s *Store) usageSeriesAt(now time.Time, user string, tzOffsetMin int, worke
 	todayID := today.Format(time.DateOnly)
 	since := today.AddDate(0, 0, -(UsageSeriesDays - 1))
 	modifier := fmt.Sprintf("%+d minutes", tzOffsetMin)
-	rows, err := s.db.Query(`SELECT strftime('%Y-%m-%d %H', created_at, ?) AS h, source,
+	rows, err := s.queryLegacyCost(`SELECT strftime('%Y-%m-%d %H', created_at, ?) AS h, source,
           SUM(tokens_in) + SUM(tokens_out), COUNT(*),
           SUM(CASE WHEN tokens_in > 0 OR tokens_out > 0 THEN 1 ELSE 0 END)
         FROM cost_legacy_ro WHERE (user = ? OR user = 'mcp-brain') AND created_at >= ?
@@ -606,7 +635,9 @@ func (s *Store) usageSeriesAt(now time.Time, user string, tzOffsetMin int, worke
 	if err != nil {
 		return nil, fmt.Errorf("store: usage series: %w", err)
 	}
-	defer rows.Close()
+	if rows != nil {
+		defer rows.Close()
+	}
 	type series struct {
 		Name  string `json:"name"`
 		Role  string `json:"role"`
@@ -647,7 +678,7 @@ func (s *Store) usageSeriesAt(now time.Time, user string, tzOffsetMin int, worke
 	}
 	var cells []cell
 	hours := map[string][]int64{todayID: make([]int64, 24), yesterday: make([]int64, 24)}
-	for rows.Next() {
+	for rows != nil && rows.Next() {
 		var stamp sql.NullString
 		var source string
 		var tokens, n, m int64
@@ -669,8 +700,10 @@ func (s *Store) usageSeriesAt(now time.Time, user string, tzOffsetMin int, worke
 		who.Total += tokens
 		cells = append(cells, cell{d, who, tokens, n, m})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if rows != nil {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
 	// Brain stays first; workers by total so the biggest stack sits next to it.
 	workersOnly := order[1:]
@@ -701,9 +734,11 @@ func (s *Store) usageSeriesAt(now time.Time, user string, tzOffsetMin int, worke
 	sort.Slice(days, func(i, j int) bool { return days[i].Day < days[j].Day })
 	firstDay := ""
 	var first sql.NullString
-	if err := s.db.QueryRow(`SELECT MIN(created_at) FROM cost_legacy_ro WHERE user = ? OR user = 'mcp-brain'`, user).Scan(&first); err == nil && first.Valid {
-		if t, err := time.Parse(time.RFC3339, first.String); err == nil {
-			firstDay = t.In(loc).Format(time.DateOnly)
+	if rows != nil {
+		if err := s.db.QueryRow(`SELECT MIN(created_at) FROM cost_legacy_ro WHERE user = ? OR user = 'mcp-brain'`, user).Scan(&first); err == nil && first.Valid {
+			if t, err := time.Parse(time.RFC3339, first.String); err == nil {
+				firstDay = t.In(loc).Format(time.DateOnly)
+			}
 		}
 	}
 	out := make([]series, len(order))
@@ -719,16 +754,18 @@ func (s *Store) usageSeriesAt(now time.Time, user string, tzOffsetMin int, worke
 
 // CostReport aggregates cost per day for a user.
 func (s *Store) CostReport(user string) ([]map[string]any, error) {
-	rows, err := s.db.Query(
+	rows, err := s.queryLegacyCost(
 		`SELECT substr(created_at, 1, 10) AS day, source, COUNT(*) AS calls,
 		        ROUND(SUM(cost_usd), 4) AS cost_usd, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out
 		 FROM cost_legacy_ro WHERE user = ? GROUP BY day, source ORDER BY day DESC LIMIT 60`, user)
 	if err != nil {
 		return nil, fmt.Errorf("store: cost report: %w", err)
 	}
-	defer rows.Close()
 	out := []map[string]any{}
-	for rows.Next() {
+	if rows != nil {
+		defer rows.Close()
+	}
+	for rows != nil && rows.Next() {
 		var day, source string
 		var calls int
 		var cost float64
@@ -741,7 +778,10 @@ func (s *Store) CostReport(user string) ([]map[string]any, error) {
 			"tokens_in": tin.Int64, "tokens_out": tout.Int64,
 		})
 	}
-	return out, rows.Err()
+	if rows != nil {
+		return out, rows.Err()
+	}
+	return out, nil
 }
 
 // WorkerSpend aggregates per-worker cost rows (source "agent:<name>") over
@@ -750,7 +790,7 @@ func (s *Store) WorkerSpend(user string) (map[string]map[string]any, error) {
 	// Legacy rows dispatched by the brain's MCP sidecar carry user
 	// "mcp-brain" (no auth context there); count them for the requesting
 	// user so historical worker spend is not invisible.
-	rows, err := s.db.Query(
+	rows, err := s.queryLegacyCost(
 		`SELECT source, COUNT(*) AS calls, ROUND(SUM(cost_usd), 4) AS cost_usd,
 		        SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,
 		        MAX(created_at) AS last_run
@@ -760,9 +800,11 @@ func (s *Store) WorkerSpend(user string) (map[string]map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: worker spend: %w", err)
 	}
-	defer rows.Close()
 	out := map[string]map[string]any{}
-	for rows.Next() {
+	if rows != nil {
+		defer rows.Close()
+	}
+	for rows != nil && rows.Next() {
 		var source, last string
 		var calls int
 		var cost float64
@@ -775,7 +817,10 @@ func (s *Store) WorkerSpend(user string) (map[string]map[string]any, error) {
 			"tokens_in": tin.Int64, "tokens_out": tout.Int64, "last_run": last,
 		}
 	}
-	return out, rows.Err()
+	if rows != nil {
+		return out, rows.Err()
+	}
+	return out, nil
 }
 
 // LogFailure records one failure-tag row (MAST taxonomy, issue #4):
