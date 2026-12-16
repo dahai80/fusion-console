@@ -306,7 +306,7 @@ func TestWorkerSpendIncludesLegacyMCPBrainRows(t *testing.T) {
 func TestUsageDashboardViewerDay(t *testing.T) {
 	s := openTestStore(t)
 	for _, at := range []string{"2026-12-09T15:00:00Z", "2026-12-09T23:30:00Z", "2026-12-10T01:00:00Z"} {
-		if _, err := s.db.Exec("INSERT INTO cost_log (conv_id,user,source,created_at,tokens_in,tokens_out) VALUES (0,'admin','chat:gw',?,10,0)", at); err != nil {
+		if _, err := s.db.Exec("INSERT INTO cost_legacy_ro (conv_id,user,source,created_at,tokens_in,tokens_out) VALUES (0,'admin','chat:gw',?,10,0)", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -377,7 +377,7 @@ func TestUsagePeriodsAndParticipants(t *testing.T) {
 	now := time.Now().UTC()
 	add := func(owner, source string, days, in, out int) {
 		t.Helper()
-		_, err := s.db.Exec("INSERT INTO cost_log (conv_id,user,source,created_at,tokens_in,tokens_out) VALUES (0,?,?,?,?,?)", owner, source, now.AddDate(0, 0, -days).Format(time.RFC3339), in, out)
+		_, err := s.db.Exec("INSERT INTO cost_legacy_ro (conv_id,user,source,created_at,tokens_in,tokens_out) VALUES (0,?,?,?,?,?)", owner, source, now.AddDate(0, 0, -days).Format(time.RFC3339), in, out)
 		if err != nil {
 			t.Fatal(err)
 		}

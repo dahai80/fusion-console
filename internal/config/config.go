@@ -92,6 +92,12 @@ func ValidateProvider(p *Provider) (note string, err error) {
 	if !strings.HasPrefix(p.BaseURL, "http://") && !strings.HasPrefix(p.BaseURL, "https://") {
 		return "", fmt.Errorf("base_url must start with http:// or https://")
 	}
+	// v1.6 spec 5.5: reject direct mlx :11434 connections — all LLM traffic
+	// must go through fusion-gateway :11432. This is the config-layer defense;
+	// the build tag (dev_direct_mlx) and mlx server-side key are the other two.
+	if p.Lifecycle != LifecycleFusionGateway && strings.Contains(p.BaseURL, ":11434") {
+		return "", fmt.Errorf("base_url must not point to mlx :11434 directly — route through fusion-gateway :11432 (v1.6 spec 5.5)")
+	}
 	p.BaseURL = strings.TrimSuffix(p.BaseURL, "/")
 	hasV1 := strings.HasSuffix(p.BaseURL, "/v1")
 	switch p.Type {
@@ -380,6 +386,19 @@ func DefaultFactoryAI() FactoryAIConfig {
 }
 
 // Config is the on-disk config document.
+// FeaturesConfig holds feature flags for the v1.6 refactor rollout.
+// All flags default to false (safe off) so that existing behavior is
+// preserved until the corresponding upstream dependency lands.
+type FeaturesConfig struct {
+	CoworkDispatch bool `json:"cowork_dispatch"` // route chat to cowork dispatch instead of internal planner
+	ManagedAgent   bool `json:"managed_agent"`   // allow brain_mode=agent (managed CLI runner with PreToolUse Hook)
+}
+
+// DefaultFeatures returns safe defaults: all flags off.
+func DefaultFeatures() FeaturesConfig {
+	return FeaturesConfig{CoworkDispatch: false, ManagedAgent: false}
+}
+
 type Config struct {
 	Server   ServerConfig    `json:"server"`
 	Users    []UserEntry     `json:"users"`
@@ -387,6 +406,7 @@ type Config struct {
 	Agent    []AgentSettings `json:"agents"`
 	Harness  HarnessConfig   `json:"harness"`
 	Chat     ChatConfig      `json:"chat"`
+	Features FeaturesConfig  `json:"features"`
 
 	// builtinMerged counts built-in agent entries MergeBuiltinAgents appended
 	// during Load (not serialized; the entrypoint persists the merge once).

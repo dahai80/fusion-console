@@ -43,7 +43,7 @@ const (
 
 // WeeklyReport aggregates one user's dispatch activity over [start, end).
 // Run counts, outcomes and elapsed time come from dispatch_runs (dismissed
-// runs included). Tokens and cost come from cost_log, the accounting ledger:
+// runs included). Tokens and cost come from cost_legacy_ro, the retired accounting ledger:
 // it is what every dispatch books under "agent:<worker>", so it also covers
 // foreground dispatches and runs whose own row predates per-run accounting.
 // A worker with booked usage but no background run in the window still gets
@@ -99,7 +99,7 @@ func (s *Store) WeeklyReport(user string, start, end time.Time, workers []string
 	// Usage from the ledger. Source is "agent:<worker>".
 	const prefix = "agent:"
 	uquery := `SELECT source, SUM(tokens_in), SUM(tokens_out), SUM(cost_usd)
-	      FROM cost_log
+	      FROM cost_legacy_ro
 	      WHERE user = ? AND created_at >= ? AND created_at < ?`
 	uargs := []any{user, from, to}
 	if len(workers) > 0 {

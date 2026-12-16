@@ -1374,6 +1374,13 @@ func (s *Server) handleSaveOrchestration(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "brain_mode must be chat or agent"})
 		return
 	}
+	// v1.6 spec 5.3 P0: brain_mode=agent requires managed_agent feature flag.
+	// Until the managed CLI runner (PreToolUse Hook + process group) is ready,
+	// reject agent mode to prevent unmanaged subprocesses without gates/audit.
+	if orch.BrainMode == "agent" && !s.cfg.Features.ManagedAgent {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "brain_mode=agent requires features.managed_agent=true in config (unmanaged mode has no gates or audit)"})
+		return
+	}
 	// The agent brain runs a claude-compatible CLI with MCP flags + session
 	// resume. claude is the default; fusion-code speaks the same protocol
 	// (shared stream-json parser, same --mcp-config/--allowedTools/--resume

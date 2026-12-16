@@ -10,7 +10,7 @@ func TestUsageSeriesLocalBuckets(t *testing.T) {
 	s := openTestStore(t)
 	insert := func(user, source, at string, in, out int) {
 		t.Helper()
-		if _, err := s.db.Exec(`INSERT INTO cost_log (conv_id, user, source, cost_usd, tokens_in, tokens_out, created_at) VALUES (0,?,?,0,?,?,?)`,
+		if _, err := s.db.Exec(`INSERT INTO cost_legacy_ro (conv_id, user, source, cost_usd, tokens_in, tokens_out, created_at) VALUES (0,?,?,0,?,?,?)`,
 			user, source, in, out, at); err != nil {
 			t.Fatal(err)
 		}

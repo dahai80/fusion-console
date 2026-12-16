@@ -21,7 +21,7 @@ func weeklyRun(t *testing.T, s *Store, user, worker, task, status string, starte
 func weeklyCost(t *testing.T, s *Store, user, source string, at time.Time, cost float64, tin, tout int) {
 	t.Helper()
 	if _, err := s.db.Exec(
-		`INSERT INTO cost_log (conv_id, user, source, cost_usd, tokens_in, tokens_out, created_at) VALUES (1,?,?,?,?,?,?)`,
+		`INSERT INTO cost_legacy_ro (conv_id, user, source, cost_usd, tokens_in, tokens_out, created_at) VALUES (1,?,?,?,?,?,?)`,
 		user, source, cost, tin, tout, at.UTC().Format(time.RFC3339)); err != nil {
 		t.Fatalf("cost row: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestWeeklyReport(t *testing.T) {
 	weeklyRun(t, s, "admin", "claude", "old task", "done", now.AddDate(0, 0, -30))
 	weeklyRun(t, s, "ops", "claude", "someone else", "done", now.AddDate(0, 0, -1))
 
-	// Usage is booked in cost_log, never on the run rows above.
+	// Usage is booked in cost_legacy_ro, never on the run rows above.
 	weeklyCost(t, s, "admin", "agent:claude", now.AddDate(0, 0, -2), 0.5, 100, 200)
 	weeklyCost(t, s, "admin", "agent:claude", now.AddDate(0, 0, -1), 0.25, 50, 60)
 	weeklyCost(t, s, "admin", "agent:codex", now.AddDate(0, 0, -3), 0.1, 10, 20)
@@ -70,7 +70,7 @@ func TestWeeklyReport(t *testing.T) {
 		t.Fatalf("claude aggregation wrong: %+v", claude)
 	}
 	if claude.TokensIn != 150 || claude.TokensOut != 260 || claude.CostUSD != 0.75 {
-		t.Fatalf("claude usage must come from cost_log: %+v", claude)
+		t.Fatalf("claude usage must come from cost_legacy_ro: %+v", claude)
 	}
 	if len(claude.Tasks) != 2 || claude.TasksOmitted != 0 || claude.Tasks[0].Task != "fix issue #1" {
 		t.Fatalf("claude tasks wrong: %+v", claude.Tasks)
