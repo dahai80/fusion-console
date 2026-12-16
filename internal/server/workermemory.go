@@ -195,8 +195,12 @@ func (s *Server) commitWorkerMemory(ctx context.Context, workerID, task, result 
 // startMemoryOutboxLoop probes fm-server once a minute and replays buffered
 // memory events when it comes back healthy. Purely opportunistic: probe
 // failures are silent (service is optional), replay is best-effort FIFO.
+func (s *Server) memoryOutboxEnabled() bool {
+	return s.store != nil && s.cfg.Orchestrator.WorkerMemory != "off"
+}
+
 func (s *Server) startMemoryOutboxLoop() {
-	if s.cfg.Orchestrator.WorkerMemory == "off" {
+	if !s.memoryOutboxEnabled() {
 		return
 	}
 	go func() {

@@ -25,8 +25,9 @@ const (
 // coworkClient issues per-call RPCs at the cowork orchestrator. Calls are
 // serialized: the daemon handles one connection at a time.
 type coworkClient struct {
-	mu  sync.Mutex
-	cfg interface{ CoworkSocket() string }
+	mu      sync.Mutex
+	cfg     interface{ CoworkSocket() string }
+	baseURL string
 }
 
 // coworkRPCError is a cowork JSON-RPC error response. Code carries the
