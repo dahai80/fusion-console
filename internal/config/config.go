@@ -422,7 +422,7 @@ func DefaultFactoryAI() FactoryAIConfig {
 // preserved until the corresponding upstream dependency lands.
 type FeaturesConfig struct {
 	CoworkDispatch bool `json:"cowork_dispatch"` // route chat to cowork dispatch instead of internal planner
-	ManagedAgent   bool `json:"managed_agent"`   // allow brain_mode=agent (managed CLI runner with PreToolUse Hook)
+	ManagedAgent   bool `json:"managed_agent"`   // gate dispatched claude-family runs through the managed PreToolUse hook (harness tool_admit)
 }
 
 // DefaultFeatures returns safe defaults: all flags off.

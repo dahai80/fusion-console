@@ -70,52 +70,61 @@ cross-compilation keeps working).
 `internal/server/webdist` is build output committed to the embed; the server
 binary must be rebuilt after `make web` or it serves stale assets.
 
-## Orchestration (M1+M2)
+## Orchestration (v1.6: cowork owns execution)
 
-Chat-as-main-brain: the `orchestrate` toggle (per-turn consent) gives the chat
-model native tool-calls and a bounded planner loop (`maxOrchestratorTurns = 8`)
-in `internal/server/orchestrator.go`. Tools (see the `case` switch there):
-`list_agents` / `run_agent` / `read_artifact` / `read_attachment`,
-`weekly_report`, feedback triage (`list_feedback_issues` / `suggest_feedback`),
-team tools (Teams section below), and `kb_search` / `kb_ask` when fusion-rag is
-installed. Two brain implementations via `brain_mode` in config.json: `chat`
-(default, the chat model plans) and `agent` (each orchestrated turn runs a
-`claude` session with the dispatch tools exposed over MCP — `fusion-console
-mcp`). Each agent runs in its own dedicated
-workspace (`config.ResolveWorkDir`: per-agent `work_dir` override or
-`~/.fusion/fusion-console/agents/<name>`); `read_artifact` is sandboxed to the agents
-root. Guards run the real fusion-harness via the Python sidecar
-`sidecar/harnessd.py` (stdio JSON-RPC; `internal/harness/client.go` spawns it,
-respawn-on-next-use on failure): `pre_llm` = budget gate + compaction before
-every LLM call, `post_llm` = accounting, `tool_admit` = deny-first admission on
-every dispatch — fail-closed when the sidecar is down. Sidecar interpreter
-lookup: `FUSION_CONSOLE_HARNESS_PYTHON`, then install/workspace venvs, then
-`python3`/`python` on PATH; the `fusion_harness` kernel package is not
-bundled, and without it tool admission denies fail-closed while the planner
-still answers (easy to miss). Wire format gotchas:
-OpenAI tools must be nested `{"type":"function","function":{...}}` (flat
-entries are silently ignored and the model hallucinates results); gateways may
-emit usage chunks twice per stream (partial on finish chunk + full trailing
-chunk) — take the max, never the sum. Cost rows: planner `chat:<provider>` vs
-dispatched `agent:<name>` kept separate.
+The private planner, RAG brain and agent brain are gone (v1.6 spec): chat is
+plain model chat, and orchestration/execution belongs to fusion-cowork. With
+`features.cowork_dispatch` on and an explicit `cowork.chat_workflow_id`
+(no guessed workflow — enabling without one is a config error path), a chat
+turn dispatches a cowork run instead of a local planner; run state streams
+back over cowork SSE (`internal/server/coworkrun.go`, `GET
+/api/cowork/run/{job}/events` with Last-Event-ID resume). Cowork routes are
+fail-visible: daemon RPC errors surface (502 with the daemon message), never
+an offline demo envelope. Approvals are cowork HITL only:
+`POST /api/cowork/approvals/{approval_id}` with `expected_version` (409
+version_conflict on a stale decision).
+
+fusion-harness is a shared service, not a sidecar (spec 5.4):
+`internal/harness/client.go` dials its UDS (newline-delimited JSON-RPC;
+`FUSION_HARNESS_SOCKET` env -> `$FUSION_HOME/run/harness.sock`) for
+`usage.query` (raw rows, `group_by:"raw"`), `gates.query` and `tool_admit`.
+Dashboard/cost reads aggregate those rows in `internal/server/usageview.go`
+and degrade to HTTP 200 `{"source":"offline"}` when the service is
+unreachable; `tool_admit` never degrades — fail closed. Pre-LLM/post-LLM
+budget intercepts belong to fusion-gateway now.
+
+**Managed CLI runs** (`features.managed_agent`, default off): every
+dispatched claude-family run gets a generated `--settings` file whose
+PreToolUse catch-all command hook is `<console-exe> tooladmit -socket …
+-timeout 60` (exit 0 allow / 2 deny, fail-closed; pending approval
+long-polls tool_admit until the deadline then denies). Bypass flags
+(`--dangerously-skip-permissions`, `--yolo`, `bypassPermissions` mode) are
+rejected and the permission mode is pinned to `default`; the child is a
+process-group leader killed as a group.
+
+**Artifacts** (spec: Core Artifact Blob Store, owned by cowork): attachment
+uploads stream into the store over its UDS HTTP API
+(`internal/server/artifactstore.go`, provisional `POST /v1/artifacts` /
+`GET /v1/artifacts/{id}` with Range) and the console persists only
+`artifact_id` references — no local blob copy. Attachment reads walk the
+blob in 64 KiB segments via `GET /api/attachments/read?artifact_id=…`.
 
 ## Teams (agent-studio integration)
 
 Teams live entirely in the agent-studio daemon (UDS JSON-RPC on
 `/tmp/fusion-studio.sock`, overridable via `FUSION_STUDIO_SOCKET`); the console
-is a thin proxy and stores no team state. Two creation paths share one pipeline
-(`teamCreateCore`): the TeamPage wizard (`POST /api/team/create`) and the
-chat-side brain tool `create_team` (same register -> add_task -> optional
-lead_start order; per-task/lead errors stay visible, register failure aborts).
+is a thin proxy and stores no team state. Teams are created from the TeamPage
+wizard (`POST /api/team/create`); CRUD/read routes never touch cowork.
 
 Lifecycle:
 - **View**: TeamPage (sidebar Team tab) — the switcher lists every live team
   from `teams.list`; `?team=<name>` deep-links. Chat-created teams appear
   automatically with the next refresh.
-- **Converse**: chat tools `team_send` (one TeamMessage into the mailbox,
-  from/to must be existing members — register a console/operator member with
-  `create_team_member` first) and `team_inbox` (non-draining mailbox read).
-  Mailbox-async by design: no synchronous chat-to-lead round trip.
+- **Converse**: `POST /api/team/send` delivers one TeamMessage into the
+  agent-studio mailbox and, when `features.cowork_dispatch` and
+  `cowork.team_session_workflow_id` are both set, then dispatches execution to
+  the cowork `team_session` workflow; delivery is never undone by a dispatch
+  error (it rides the response body as `dispatch_error`).
 - **Operate**: pause/resume/disband + lead start/stop/status from TeamPage or
   via `/api/team/op`; disband confirms with member/open-task counts.
 - **Maintenance**: state persists on the daemon side (inbox files, task board,

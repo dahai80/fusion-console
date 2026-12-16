@@ -1124,6 +1124,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if rangeID == "" {
 		rangeID = "week"
 	}
+	switch rangeID {
+	case "today", "week", "month", "all":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "range must be today, week, month or all"})
+		return
+	}
 	tz, ok := viewerTZ(w, r)
 	if !ok {
 		return

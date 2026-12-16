@@ -169,3 +169,13 @@ func TestUsageQueryRPCErrFailsVisible(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestDashboardRejectsUnknownRange(t *testing.T) {
+	s := &Server{cfg: &config.Config{}}
+	s.harness = harness.New(filepath.Join(t.TempDir(), "absent.sock"))
+	rec := httptest.NewRecorder()
+	s.handleDashboard(rec, httptest.NewRequest("GET", "/api/dashboard?range=bogus&tz=480", nil))
+	if rec.Code != 400 {
+		t.Fatalf("code = %d body=%s", rec.Code, rec.Body.String())
+	}
+}

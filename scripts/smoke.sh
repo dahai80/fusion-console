@@ -42,20 +42,14 @@ curl -sf -b "$CJ" "${BASE}/api/conversations" | grep -q "smoke-renamed"
 curl -sf -b "$CJ" -X DELETE "${BASE}/api/conversations/${CID}" >/dev/null
 curl -sf -b "$CJ" "${BASE}/api/conversations" | grep -q "smoke-renamed" && { echo "FAIL: delete did not remove"; exit 1; } || true
 
-echo "== dashboard empty state + bad range"
-curl -sf -b "$CJ" "${BASE}/api/dashboard?range=week" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["totals"]["brain_tokens"]==0, d'
+echo "== dashboard offline envelope + bad range (no harness service in smoke)"
+curl -sf -b "$CJ" "${BASE}/api/dashboard?range=week" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"]=="offline", d'
+curl -sf -b "$CJ" "${BASE}/api/costs" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"]=="offline", d'
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" "${BASE}/api/dashboard?range=bogus")
 [[ "$CODE" == "400" ]] || { echo "FAIL: bad range gave $CODE"; exit 1; }
 
-echo "== seed a cost row, dashboard must reflect it"
-TODAY=$(date -u +%Y-%m-%d)
-CID2=$(curl -sf -b "$CJ" -X POST "${BASE}/api/conversations" \
-    -H 'Content-Type: application/json' -d '{"title":"usage","kind":"chat"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
-sqlite3 "$DIR/console.db" "INSERT INTO cost_log (conv_id,user,source,cost_usd,tokens_in,tokens_out,created_at) VALUES (${CID2},'admin','chat:smoke',0.01,100,50,'${TODAY}T00:00:00Z');"
-curl -sf -b "$CJ" "${BASE}/api/dashboard?range=today" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["totals"]["brain_tokens"]==150, d["totals"]'
-
-echo "== approvals endpoint: unknown id = 404"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" -X POST "${BASE}/api/approvals/appr-none" -H 'Content-Type: application/json' -d '{"approve":true}')
+echo "== cowork approvals: unknown id = 404"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" -X POST "${BASE}/api/cowork/approvals/appr-none" -H 'Content-Type: application/json' -d '{"decision":"approve","expected_version":1}')
 [[ "$CODE" == "404" ]] || { echo "FAIL: unknown approval gave $CODE"; exit 1; }
 
 echo "SMOKE PASS (port ${PORT})"

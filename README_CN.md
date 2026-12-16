@@ -5,9 +5,9 @@
 一个给编程 Agent 用的浏览器控制台，整个就是一个 Go 二进制。装在办公室任意一台机器上（macOS、Ubuntu、Windows），电脑浏览器或手机都能打开：和云端或本地大模型聊天，并让对话模型把真正的写代码工作交给这台机器上装好的 Agent 命令行——Claude Code、Codex、OpenCode、fusion-code。
 
 - **一个文件，不用装运行时。** 服务端和网页都打包在里面；数据就是一个 SQLite 文件加一个 JSON 配置。
-- **会派活的对话。** 打开 `orchestrate`，你正在聊天的模型就成了 *Brain*：拆任务、派给 Worker、读结果、向你汇报。每次派工都可以先等你批准。
+- **会派活的对话。** 开启 cowork 派工（v1.6）后，对话轮次可以把任务交给 fusion-cowork 编排器：它跑工作流、在人工闸门等你批准，并把运行过程流回对话。
 - **真 Agent，真仓库。** Worker 是本机的 Agent 命令行，绑定一个目录、一个 git worktree 或一个 GitHub 仓库，各有预算上限。
-- **一个网关，一本账。** 各家模型的 key 放在随包附带的 [fusion-gateway](https://github.com/dahai80/fusion-gateway) 里；console 只在系统钥匙串里存一把网关 key。Brain 和每个 Worker 的 Token 用量都在同一个看板上。
+- **一个网关，一本账。** 各家模型的 key 放在随包附带的 [fusion-gateway](https://github.com/dahai80/fusion-gateway) 里；console 只在系统钥匙串里存一把网关 key。对话和每个 Worker 的 Token 用量都在同一个看板上，数据来自 harness 用量账本。
 - **默认私有。** 只监听 `127.0.0.1`。远程使用走 Tailscale（可选自建中继），登录始终开启。
 
 ## 目录
@@ -33,7 +33,7 @@
         │  远程：tailscale serve 提供的 HTTPS；本机：http://127.0.0.1:11480
         ▼
  fusion-console :11480 ──────────────► fusion-gateway :11432 ──► 云端模型（DeepSeek、通义、
-   对话 · Brain · 看板                     一把 key、一本账           Kimi、Claude、OpenRouter…）
+   对话 · 运行 · 看板                     一把 key、一本账           Kimi、Claude、OpenRouter…）
    SQLite + config.json                                       └─► 本地引擎（fusion-mlx…）
         │
         └─ 在各自的工作区里拉起 Agent 命令行（Worker）
@@ -55,7 +55,7 @@
 | Linux x86_64 / arm64 | `fusion-console-<版本>-linux-amd64.tar.gz` / `-linux-arm64.tar.gz` |
 | Windows x64 | `fusion-console-<版本>-windows-amd64.zip` |
 
-每个包里有 `fusion-console`、配套的 `fusion-gateway`、harness sidecar、开箱即用的网关 `config.yaml` 和启动脚本。
+每个包里有 `fusion-console`、配套的 `fusion-gateway`、开箱即用的网关 `config.yaml` 和启动脚本。
 
 ```bash
 # macOS / Linux：解压后在包目录里
@@ -90,7 +90,7 @@ make web && make build           # 前端构建到 internal/server/webdist，二
 | 1. 启动网关 | 启动（或安装）随包附带的 fusion-gateway，一键给 console 创建网关 API key。key 存进系统钥匙串，并自动添加网关这个模型来源 |
 | 2. 接入模型 | 选厂商（DeepSeek、通义/百炼、Kimi、智谱、MiniMax、OpenRouter、Anthropic，或任意 OpenAI 兼容地址），粘贴 API key 和模型名。常见厂商会自动填好 Base URL |
 | 3. 试一次 | 发一句很短的测试。模型回答了，就说明网关、key、模型整条链都通 |
-| 4. Brain 与 Worker（可选） | 选派工审批方式，查看本机检测到哪些 Agent 命令行，添加 Worker |
+| 4. Worker（可选） | 选派工审批方式，查看本机检测到哪些 Agent 命令行，添加 Worker |
 
 最后点 **开始对话**。
 
@@ -102,11 +102,11 @@ make web && make build           # 前端构建到 internal/server/webdist，二
 
 - **Work**：流式输出；在顶部为每个会话切换模型；支持附件，支持的浏览器上可以语音输入。
 - **`@Worker`**：点名某个 Worker，任务立刻在后台交给它。任务需要已有仓库时勾选 **Requires Git repository**。
-- **`orchestrate`**：输入框旁的开关（默认开），决定 Brain 能不能自己派工。审批模式为“每次派工先问我”时，每次派工会弹出确认卡片。
+- **Cowork 运行**：开启 cowork 派工后，对话轮次会把 cowork 运行流式展示在会话里：实时状态、产物条，以及运行停在人工闸门时的审批卡片。
 - **任务栏**：运行中和排队的派工及其阶段；手机上可以收成一个状态气泡。
-- **周报**：打开 `orchestrate` 后在对话里说"出个周报"，Brain 会调用 `weekly_report` 工具：任意日期范围内每个 Worker 的派工数、结果、Token、花费和任务标题，可只选指定的 Worker。同一数据也开放为 `GET /api/report/weekly?start=YYYY-MM-DD&end=YYYY-MM-DD&worker=<名称>`。日期按 console 所在机器的时区算自然日；从任务栏移除的派工仍计入周报；Token 和花费取记在每个 Worker 名下的用量，因此也包含前台派工。
-- **Agents**：检测到的命令行、Brain 设置、Worker 列表和团队实时看板（Workers / Teams 两个内页）整合在一个页面，页头显示今日聚合花费。**Skills → Market** 浏览 [fusion-skills](https://github.com/dahai80/fusion-skills) 目录，技能一键装进 `~/.claude/skills/`（有固定安装包的按 sha256 校验，仓库内技能按固定提交拉取）；软链接的技能不会被替换，本地同名技能确认后才覆盖。
-- **Dashboard**：派工队列、进行中的任务、Worker 可用情况、执行时间线，以及 Brain 和每个 Worker 的 Token 用量（今日 / 近 7 天 / 近 30 天 / 全部，日历、柱状或表格视图）。
+- **周报**：任意日期范围内每个 Worker 的派工数、结果、Token、花费和任务标题，可只选指定的 Worker。同一数据也开放为 `GET /api/report/weekly?start=YYYY-MM-DD&end=YYYY-MM-DD&worker=<名称>`。日期按 console 所在机器的时区算自然日；从任务栏移除的派工仍计入周报；Token 和花费取记在每个 Worker 名下的用量，因此也包含前台派工。
+- **Agents**：检测到的命令行、Worker 列表和团队实时看板（Workers / Teams 两个内页）整合在一个页面，页头显示今日聚合花费。**Skills → Market** 浏览 [fusion-skills](https://github.com/dahai80/fusion-skills) 目录，技能一键装进 `~/.claude/skills/`（有固定安装包的按 sha256 校验，仓库内技能按固定提交拉取）；软链接的技能不会被替换，本地同名技能确认后才覆盖。
+- **Dashboard**：派工队列、进行中的任务、Worker 可用情况、执行时间线，以及对话和每个 Worker 的 Token 用量（今日 / 近 7 天 / 近 30 天 / 全部，日历、柱状或表格视图）。
 - **Pipeline**：由本地 factory-ai 守护进程支撑的交付流水线看板，顶栏常驻显示，见 [Pipeline 页（factory-ai 集成）](#pipeline-页factory-ai-集成)。闸门审批列表支持键盘操作：`j`/`k` 移动选择，`Enter` 打开，`a` 通过，`r` 驳回。
 - **Setup**：配置集中在一个页面：**Gateway**（网关状态、key、云端后端）、**Models**（模型来源，也可添加不经网关的 OpenAI / Anthropic 兼容地址）、**Knowledge Base**（一键安装 fusion-rag，之后对话里多出 `kb_search` / `kb_ask` 工具）、**Code**（fusion-code 命令行设置）。
 - **更新（macOS）**：主题切换旁的更新按钮安装新版本，见 [deploy/README.md](deploy/README.md#macos-user-installation-with-updates)。
@@ -125,12 +125,9 @@ fusion-console 从不开放公网端口。在办公室外使用：
 
 ## 编排详解
 
-**Brain。** `orchestrate` 打开后，对话模型获得三个原生工具——`list_agents`、`run_agent`、`read_artifact`——以及每轮最多 8 次迭代的规划循环。Brain 有两种模式（Agents → Workers → Brain）：
+v1.6 把编排从 console 移出：对话就是纯粹的模型对话；运行、HITL 审批和团队执行归 [fusion-cowork](../fusion-cowork)；团队和 Worker 状态归 [fusion-agent-studio](../fusion-agent-studio)；预算闸门和权威用量账本归共享的 [fusion-harness](../fusion-harness) 服务；所有推理都走 fusion-gateway :11432。
 
-- *对话模型*（默认）：规划提示词里带上工作区配置，以及最多 12 KB 的 `brain_context_files`（每行一个路径：工作规范、仓库清单）。
-- *claude code*：每个编排轮次在 Brain 工作目录里跑一个 `claude` 会话，通过 MCP（`fusion-console mcp`）拿到同样的派工工具；它还会读取该目录下的 `CLAUDE.md`。
-
-Brain 工作目录（默认 `~/.fusion/fusion-console/agents`）是 `read_artifact` 的沙箱，也是 Worker worktree 的父目录。它可以绑定一个 GitHub 地址（clone 下来，每次派工前 fast-forward，本地改动绝不覆盖）或一个本地仓库。
+**对话派工（opt-in）。** `config.json` 里打开 `features.cowork_dispatch` 并显式配置 `cowork.chat_workflow_id` 后，对话轮次改为派发 cowork 运行。运行状态通过 cowork SSE 流回对话（带 `Last-Event-ID` 断线续传），运行条会显示每个 cowork 运行状态的人话标签（排队中、运行中、等待人工审批、已成功、已成功（有降级）、已失败、已取消、审批超时、已拒绝）。人工审批是 cowork HITL 审批：拿旧版本号决定会返回 `409 version_conflict`，界面要求你在新快照上重新决定。cowork 路由全部 fail visible：守护进程挂了就报错，绝不用假数据顶上。
 
 **Worker。** 每个 Worker = 一个 Agent 命令行 + 一个工作区，三种模式：
 
@@ -140,23 +137,21 @@ Brain 工作目录（默认 `~/.fusion/fusion-console/agents`）是 `read_artifa
 | `worktree` | 每次派工从白名单里的本地仓库新建一个 detached `git worktree` |
 | `github` | 绑定仓库地址：首次派工 clone，之后 fetch 并 fast-forward；有未提交改动或本地领先提交时只报告，不覆盖 |
 
-Worker 和仓库绑定：派给不属于它的仓库会被拒绝。每个 Worker 可以指定模型来源和模型（console 从钥匙串取 key，注入 `ANTHROPIC_*` / `OPENAI_*` 环境变量），默认把笔记记在 `NOTES.md`（也可以用 fusion-memory 或关闭）。
+Worker 和仓库绑定：派给不属于它的仓库会被拒绝。每个 Worker 可以指定模型来源和模型（console 从钥匙串取 key 注入环境变量），默认把笔记记在 `NOTES.md`（也可以用 fusion-memory 或关闭）。
 
-**护栏。** 每个 Worker 可单独停用，各有预算上限；后台任务共用一个有界的执行池（默认同时 4 个），单次最长 48 小时；每次派工都经过 fusion-harness 工具准入链，sidecar 不可用时直接拒绝（fail-closed）。审批模式：`confirm`（每次先问）、`auto`（预算内自动）、`off`（不给工具）。任务缺少前置条件时可以用最终回复 `{"status":"blocked","reason":"…"}` 上报，派工卡片显示 **blocked**，不会误报成功。
+**托管 CLI 运行（opt-in）。** `features.managed_agent` 打开后，每个派出的 claude 系运行都被门控：console 为每次运行生成一个 `--settings` 文件，其中的兜底 `PreToolUse` 钩子调用 `fusion-console tooladmit`，向 harness 服务发起 `tool_admit`——退出码 0 放行、2 拒绝，其他任何情况一律拒绝（fail-closed）。等待审批会长轮询到 60 秒截止，然后拒绝。绕过类参数（`--dangerously-skip-permissions`、`--yolo`）直接拒收，权限模式钉死为 `default`，子进程是进程组长，取消或超时会整组清杀。
 
-**Harness sidecar。** 防护由 `sidecar/harnessd.py` 调用 Python 版 fusion-harness。console 依次查找 `FUSION_CONSOLE_HARNESS_PYTHON`、安装目录和工作区的虚拟环境、PATH 里的 `python3` / `python`。`config.json` 里开启 `harness.enabled` 时，sidecar 起不来，对话会在调用模型前停下。内核 0.22 支持防护检查和预算报告；0.23 起增加模型调用指标和失败归因。
+**护栏与预算。** 每个 Worker 可单独停用，各有预算上限；后台任务共用一个有界的执行池（默认同时 4 个），单次最长 48 小时。v1.6 起 pre-LLM/post-LLM 预算拦截归 fusion-gateway；console 从 harness 账本读报表。任务缺少前置条件时可以用最终回复 `{"status":"blocked","reason":"…"}` 上报，派工卡片显示 **blocked**，不会误报成功。
 
-内核包本身（`fusion_harness`，来自
-[dahai80/fusion-harness](https://github.com/dahai80/fusion-harness)）**不随发布包分发**。缺了它 sidecar 起不来，每次编排工具调用都会被 fail-closed 拒绝（`tool admission unavailable`）——主脑仍然照常回话，故障很容易被忽略。把它装进上面查找顺序能看到的任一解释器即可：
+**用量与成本报表。** Dashboard、成本报表和 Worker 花费读的是 harness 服务 UDS（`FUSION_HARNESS_SOCKET`，其次 `$FUSION_HOME/run/harness.sock`）上的原始用量行，按查看者时区聚合。harness 服务不可达时，页面显示离线徽标而不是数字——绝不把零当成真实值展示。
 
-```bash
-git clone https://github.com/dahai80/fusion-harness.git
-pip install -e fusion-harness   # 或用 FUSION_CONSOLE_HARNESS_PYTHON 指向装有它的 venv
-```
+**产物（Artifacts）。** 上传的附件直接流入 cowork 的 Core Artifact Blob Store，console 只保留 `artifact_id` 引用——本机不留副本。读取按段遍历 blob，大产物不会整块进内存。回复上的产物条显示该运行产出的产物（名字和大小）。
 
-**记账。** 规划轮次记为 `chat:<来源>`（或 `brain:claude`），派出的任务记为 `agent:<名字>`。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
+**团队。** 团队状态在 fusion-agent-studio；console 既不存储也不回收。`POST /api/team/send` 把消息投进团队信箱，并在 `cowork.team_session_workflow_id` 已配置时把执行派给 cowork 的 `team_session` 工作流——投递永远成立，即使执行派发失败（错误在响应体里可见）。
 
-**工作项归因（RFC-012 stage 1b）。** 同一对话+Worker+任务的重试共享一个工作项 id（`WI-<n>`，一件一账；resolved 只计一次）。后台任务及其自动续跑的主脑轮次在走强制的 gateway/anthropic 通道时，console 会给每一条模型请求打上 `X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id` 头（区分 `brain` / `worker` 角色；claude 读 `ANTHROPIC_CUSTOM_HEADERS`，fusion-code 读 `FUSION_CUSTOM_HEADERS`）。任务账单里的父任务总量按网关**唯一请求**求和——从不叠加 console 侧的聚合值——并按角色拆分、按尝试列出。网关侧要求：`correlation.enabled: true`，且把 console 使用的 key 列入 `correlation.trusted_task_keys`（不可信 key 的任务头会被忽略，对应用量保持未归因）。关联存储关闭或不可达时，账单会注明，console 侧数字单独成立；无法关联的用量不做估值补齐。
+**记账。** 对话轮次记为 `chat:<来源>`，派出的任务记为 `agent:<名字>`，都记在 harness 账本。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
+
+**工作项归因（RFC-012 stage 1b）。** 同一对话+Worker+任务的重试共享一个工作项 id（`WI-<n>`，一件一账；resolved 只计一次）。后台任务及其自动续跑轮次在走强制的 gateway/anthropic 通道时，console 会给每一条模型请求打上 `X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id` 头（区分 `brain` / `worker` 角色；claude 读 `ANTHROPIC_CUSTOM_HEADERS`，fusion-code 读 `FUSION_CUSTOM_HEADERS`）。任务账单里的父任务总量按网关**唯一请求**求和——从不叠加 console 侧的聚合值——并按角色拆分、按尝试列出。网关侧要求：`correlation.enabled: true`，且把 console 使用的 key 列入 `correlation.trusted_task_keys`（不可信 key 的任务头会被忽略，对应用量保持未归因）。关联存储关闭或不可达时，账单会注明，console 侧数字单独成立；无法关联的用量不做估值补齐。
 
 ## Pipeline 页（factory-ai 集成）
 
@@ -222,7 +217,7 @@ socket 路径按以下顺序解析：环境变量 `FUSION_FACTORY_AI_SOCKET` →
 | `FUSION_CONSOLE_DIR` | 数据目录 |
 | `FUSION_CONSOLE_ADMIN_PASSWORD` | `admin` 的初始密码，只在第一次启动时读取 |
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | 某个钥匙串 id 对应的 key（大写，非字母数字换成 `_`，如 `..._GATEWAY_KEY`），给没有钥匙串的无界面主机用 |
-| `FUSION_CONSOLE_HARNESS_PYTHON` | 能 `import fusion_harness` 的 Python 解释器 |
+| `FUSION_HARNESS_SOCKET` | 共享 fusion-harness 服务 UDS socket（默认 `$FUSION_HOME/run/harness.sock`） |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
 | `FUSION_FACTORY_AI_SOCKET` | factory-ai 守护进程 UDS socket（默认 `~/.fusion/factory-ai/factory-ai.sock`） |
 | `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai 配置树根目录（默认 `<factory-ai 数据目录>/config`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
@@ -239,7 +234,9 @@ socket 路径按以下顺序解析：环境变量 `FUSION_FACTORY_AI_SOCKET` →
 | 11436 | fusion-rag（可选） |
 | 11441 / 11482 | fusion-code API / 网页（可选） |
 
-**命令行。** `fusion-console` 启动服务，并用一次性登录链接打开浏览器；无界面主机加 `-open=false`。`fusion-console mcp` 运行 MCP stdio Brain 服务。
+**命令行。** `fusion-console` 启动服务，并用一次性登录链接打开浏览器；无界面主机加 `-open=false`。`fusion-console tooladmit -socket <路径> -timeout <秒>` 是托管运行的 PreToolUse 钩子（从 stdin 读工具调用 JSON，退出码 0 放行 / 2 拒绝）；由运行设置自动生成，不需要手动调用。
+
+**特性开关**（`config.json` 的 `features`，默认全关）：`cowork_dispatch` 把对话/团队执行路由给 fusion-cowork（需要显式配置 `cowork.chat_workflow_id` / `cowork.team_session_workflow_id`）；`managed_agent` 让派出的 claude 系运行经过 harness `tool_admit` 钩子门控。
 
 **开机自启。** launchd（macOS）、systemd（Linux）、任务计划程序（Windows）的做法见 [deploy/README.md](deploy/README.md)。
 
@@ -286,7 +283,7 @@ make vet fmt
 `internal/server/webdist` 是提交进仓库的构建产物：`go build` 之前先 `make web`，否则二进制里是旧界面。
 
 ```
-cmd/console/        入口（服务、mcp 子命令）
+cmd/console/        入口（服务、tooladmit 子命令）
 internal/server/    HTTP 路由、SSE、编排、派工、内嵌前端
 internal/chat/      模型来源：OpenAI 兼容、Anthropic 兼容、网关
 internal/agent/     Agent 命令行适配和子进程生命周期
@@ -325,7 +322,7 @@ docs/               启动指南、设计笔记
 
 ## 不做什么
 
-刻意不做：多层 DAG 编排和 issue 队列（用 fusion-cowork 或 fusion-agent-studio；这里的 Brain 只做一层派工）、交互式 PTY 终端（v2 再评估）、公网暴露、SSO 和云同步。
+刻意不做：多层 DAG 编排和 issue 队列（那是 fusion-cowork 和 fusion-agent-studio 的事，console 只代理运行和团队）、交互式 PTY 终端（v2 再评估）、公网暴露、SSO 和云同步。
 
 ## 许可
 

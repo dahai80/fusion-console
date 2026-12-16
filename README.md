@@ -10,16 +10,16 @@ OpenCode, fusion-code.
 
 - **One binary, no runtime to install.** Server and web UI are embedded; data
   is a SQLite file and a JSON config.
-- **Chat that can delegate.** Turn on `orchestrate` and the model you are
-  chatting with becomes the *brain*: it splits the task, dispatches workers,
-  reads their output and reports back. Every dispatch can wait for your
-  approval.
+- **Chat that can delegate.** With cowork dispatch enabled (v1.6), a chat
+  turn can hand the task to the fusion-cowork orchestrator: it runs the
+  workflow, waits for your approval at human gates and streams the run back
+  into the conversation.
 - **Real agents, real repos.** Workers are local CLIs bound to a directory, a
   git worktree or a GitHub repository, each with its own budget cap.
 - **One gateway, one ledger.** Model keys live in the bundled
   [fusion-gateway](https://github.com/dahai80/fusion-gateway); the console
-  only holds a gateway key in the OS keychain. Token usage for the brain and
-  every worker shows up on one dashboard.
+  only holds a gateway key in the OS keychain. Token usage for chat and
+  every worker shows up on one dashboard, fed by the harness usage ledger.
 - **Private by design.** Listens on `127.0.0.1` only. Remote use goes through
   Tailscale (with an optional self-hosted relay); login is always on.
 
@@ -46,7 +46,7 @@ OpenCode, fusion-code.
         │  HTTPS via tailscale serve, or http://127.0.0.1:11480 locally
         ▼
  fusion-console :11480 ──────────────► fusion-gateway :11432 ──► cloud LLMs (DeepSeek, Qwen,
-   chat · brain · dashboard              one key, one ledger      Kimi, Claude, OpenRouter …)
+   chat · runs · dashboard               one key, one ledger      Kimi, Claude, OpenRouter …)
    SQLite + config.json                                       └─► local engines (fusion-mlx …)
         │
         └─ spawns headless agent CLIs (workers) in their own workspaces
@@ -72,7 +72,7 @@ Download the package for your machine from
 | Windows x64 | `fusion-console-<version>-windows-amd64.zip` |
 
 Each package contains `fusion-console`, the matching `fusion-gateway`, the
-harness sidecar, a ready-to-run gateway `config.yaml` and a start script.
+a ready-to-run gateway `config.yaml` and a start script.
 
 ```bash
 # macOS / Linux: unpack, then from the package folder
@@ -116,7 +116,7 @@ jumps to the first open step.
 | 1. Start the gateway | Starts (or installs) the bundled fusion-gateway and creates the console's gateway API key in one click. The key goes to the OS keychain and a gateway model source is added automatically. |
 | 2. Add a model | Pick a vendor (DeepSeek, Qwen/DashScope, Kimi, Zhipu, MiniMax, OpenRouter, Anthropic or any OpenAI-compatible endpoint), paste its API key and model ids. Vendor presets fill the base URL. |
 | 3. Try it | Sends a short test prompt. A reply means gateway, key and model work end to end. |
-| 4. Brain & workers *(optional)* | Choose how dispatches are approved, see which agent CLIs were detected, and add workers. |
+| 4. Workers *(optional)* | Choose how dispatches are approved, see which agent CLIs were detected, and add workers. |
 
 After that: **Start chatting**.
 
@@ -131,28 +131,27 @@ switches pages, `n` starts a new chat.
   header. Attach files, use voice input on supported browsers.
 - **`@worker`** — mention a worker to send it a task straight away in the
   background. Tick **Requires Git repository** when the task needs a checkout.
-- **`orchestrate`** — the toggle beside the input box (on by default) lets the
-  brain dispatch workers itself. In *confirm* mode each dispatch shows an
-  approval card.
+- **Cowork runs** — with cowork dispatch enabled, a chat turn streams the
+  cowork run into the conversation: live state, artifact chips, and an
+  approval card whenever the run waits at a human gate.
 - **Task rail** — running and queued dispatches with their stage, collapsible
   to a status bubble on phones.
-- **Weekly report** — ask in chat (with `orchestrate` on) and the brain calls
-  `weekly_report`: per-worker runs, outcomes, tokens, cost and task titles for
-  any date range, narrowed to the workers you name. Same data is available at
+- **Weekly report** — per-worker runs, outcomes, tokens, cost and task titles
+  for any date range, narrowed to the workers you name. Same data is available at
   `GET /api/report/weekly?start=YYYY-MM-DD&end=YYYY-MM-DD&worker=<name>`.
   Dates are calendar days in the console host's time zone. Runs dismissed
   from the task rail still count; tokens and cost are the usage booked to
   each worker, so they also include foreground dispatches.
-- **Agents** — detected CLIs, the brain settings, the worker fleet and the
-  live team boards (Workers / Teams tabs) in one surface; today's aggregate
-  cost shows in the page header.
+- **Agents** — detected CLIs, the worker fleet and the live team boards
+  (Workers / Teams tabs) in one surface; today's aggregate cost shows in the
+  page header.
   **Skills → Market** browses the [fusion-skills](https://github.com/dahai80/fusion-skills)
   catalog; skills install in one click into `~/.claude/skills/` (pinned
   artifact checked against its sha256, or the in-repo folder at a pinned
   commit). Symlinked skills are never replaced; a same-name local skill is
   replaced only after you confirm.
 - **Dashboard** — dispatch queue, running tasks, worker availability, an
-  execution timeline, and token usage for the brain and each worker
+  execution timeline, and token usage for chat and each worker
   (today / 7 days / 30 days / all time, calendar, chart or table view).
 - **Pipeline** — delivery-pipeline board backed by the local factory-ai daemon,
   always visible in the top bar;
@@ -186,21 +185,23 @@ Full walkthrough: **[deploy/TAILSCALE.md](deploy/TAILSCALE.md)** ·
 
 ## Orchestration in depth
 
-**Brain.** With `orchestrate` on, the chat model gets three native tools —
-`list_agents`, `run_agent`, `read_artifact` — and a planner loop bounded at 8
-iterations per turn. Two brain modes (Agents → Workers → Brain):
+v1.6 moves orchestration out of the console: chat is plain model chat, and
+runs, HITL approvals and team execution belong to [fusion-cowork](../fusion-cowork);
+teams and workers live in [fusion-agent-studio](../fusion-agent-studio); budget
+gates and the authoritative usage ledger live in the shared
+[fusion-harness](../fusion-harness) service; all inference goes through
+fusion-gateway :11432.
 
-- *chat model* (default): the planner prompt includes the workspace config
-  and up to 12 KB of `brain_context_files` (one path per line: working
-  conventions, repo inventory).
-- *claude code*: each orchestrated turn runs a `claude` session in the brain
-  work dir, with the same dispatch tools exposed over MCP
-  (`fusion-console mcp`). It also reads `CLAUDE.md` from that directory.
-
-The brain work dir (default `~/.fusion/fusion-console/agents`) is the
-sandbox for `read_artifact` and the parent of worker worktrees. It can be
-bound to a GitHub URL (cloned, fast-forwarded before each dispatch, local
-changes never overwritten) or a local repository.
+**Chat dispatch (opt-in).** With `features.cowork_dispatch` enabled and an
+explicit `cowork.chat_workflow_id` in `config.json`, a chat turn dispatches a
+cowork run instead of a plain completion. Run state streams back over
+cowork SSE with automatic reconnect (`Last-Event-ID` resume), and the run bar
+labels every cowork run state (queued, running, waiting for approval,
+succeeded, succeeded with warnings, failed, cancelled, approval expired,
+rejected). Human-in-the-loop approvals are cowork approvals: deciding with a
+stale version returns `409 version_conflict` and the UI asks you to decide
+again on the fresh snapshot. Cowork routes fail visible: when the daemon is
+down you see the error, never fake data.
 
 **Workers.** Each worker is an agent CLI plus a workspace, in one of three
 modes:
@@ -213,47 +214,56 @@ modes:
 
 Workers are repo-bound: a dispatch to a repository the worker does not own
 is refused. Each worker can be pinned to a model source and model (the
-console injects `ANTHROPIC_*` / `OPENAI_*` variables from the keychain) and
-keeps notes in `NOTES.md` by default (or fusion-memory, or off).
+console injects provider variables from the keychain) and keeps notes in
+`NOTES.md` by default (or fusion-memory, or off).
 
-**Guardrails.** Per-worker enable switch and budget cap; background runs
-share a bounded pool (4 at a time by default) with a 48-hour per-run
-timeout; every dispatch passes the fusion-harness tool-admission chain,
-which fails closed when the sidecar is down. Approval modes: `confirm`
-(ask per dispatch), `auto` (dispatch within budget), `off` (no tools). A
-task can report a missing prerequisite with a final
+**Managed CLI runs (opt-in).** With `features.managed_agent` enabled, every
+dispatched claude-family run is gated: the console generates a per-run
+`--settings` file whose catch-all `PreToolUse` hook calls
+`fusion-console tooladmit`, which asks the harness service (`tool_admit`) —
+exit 0 allows the tool call, exit 2 denies, and anything else denies
+fail-closed. A pending approval long-polls until the 60 s deadline, then
+denies. Bypass flags (`--dangerously-skip-permissions`, `--yolo`) are
+rejected, the permission mode is pinned to `default`, and the child runs as
+a process-group leader so a cancel or timeout kills the whole group.
+
+**Guardrails and budgets.** Per-worker enable switch and budget cap;
+background runs share a bounded pool (4 at a time by default) with a 48-hour
+per-run timeout. Pre-LLM/post-LLM budget enforcement belongs to
+fusion-gateway in v1.6; the console reads the harness ledger for its
+reports. A task can report a missing prerequisite with a final
 `{"status":"blocked","reason":"…"}`; the dispatch card then shows
 **blocked** instead of a false success.
 
-**Harness sidecar.** Guards run the Python fusion-harness through
-`sidecar/harnessd.py`. The console looks for an interpreter in
-`FUSION_CONSOLE_HARNESS_PYTHON`, then the install and workspace virtualenvs,
-then `python3` / `python` on PATH. With `harness.enabled` in `config.json`,
-chat stops before the model call if the sidecar cannot start. Kernel 0.22
-covers guard checks and budget reporting; 0.23 adds LLM metrics and failure
-attribution.
+**Usage and cost reporting.** Dashboard, cost report and worker spend read
+raw usage rows from the harness service over its UDS socket
+(`FUSION_HARNESS_SOCKET`, then `$FUSION_HOME/run/harness.sock`) and
+aggregate them in the viewer's time zone. When the harness service is
+unreachable the dashboard/costs pages show an offline badge instead of
+numbers — never zeros presented as truth.
 
-The kernel package itself (`fusion_harness`, from
-[dahai80/fusion-harness](https://github.com/dahai80/fusion-harness)) is not
-bundled in release packages. Without it the sidecar cannot start and every
-orchestrated tool call is denied fail-closed (`tool admission unavailable`) —
-the planner still answers, so the breakage is easy to miss. Install it once
-into any interpreter the lookup above can see:
+**Artifacts.** Attachments you upload stream straight into the cowork Core
+Artifact Blob Store and the console keeps only an `artifact_id` reference —
+no duplicate copy on the console host. Reads walk the blob in segments, so
+large artifacts never buffer whole in memory. Artifact chips on a reply show
+the run's produced artifacts (name and size).
 
-```bash
-git clone https://github.com/dahai80/fusion-harness.git
-pip install -e fusion-harness   # or point FUSION_CONSOLE_HARNESS_PYTHON at a venv that has it
-```
+**Teams.** Team state lives in fusion-agent-studio; the console never
+stores or garbage-collects it. `POST /api/team/send` delivers a message
+into the team mailbox and, when `cowork.team_session_workflow_id` is set,
+dispatches execution to the cowork `team_session` workflow — delivery
+always stands, even if the execution dispatch fails (the error is surfaced
+in the response).
 
-**Accounting.** Planner turns are booked as `chat:<provider>` (or
-`brain:claude`), dispatched runs as `agent:<name>`. Failures are tagged with
-the MAST taxonomy (`fc1_brief`, `fc2_handoff`, `fc3_tool`) and exportable as
-JSONL from Dashboard → Failures.
+**Accounting.** Planner/chat turns are booked as `chat:<provider>`,
+dispatched runs as `agent:<name>` in the harness ledger. Failures are
+tagged with the MAST taxonomy (`fc1_brief`, `fc2_handoff`, `fc3_tool`) and
+exportable as JSONL from Dashboard → Failures.
 
 **Work-item attribution (RFC-012 stage 1b).** Retries of the same
 conversation+worker+task share one work item id (`WI-<n>`, one bill per
 item; resolved counts once). When a background run or its auto-continue
-brain turn talks to a forced gateway/anthropic provider, the console stamps
+turn talks to a forced gateway/anthropic provider, the console stamps
 `X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id`
 onto every LLM request (role `brain` vs `worker`; claude reads
 `ANTHROPIC_CUSTOM_HEADERS`, fusion-code reads `FUSION_CUSTOM_HEADERS`). The
@@ -372,7 +382,7 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 | `FUSION_CONSOLE_DIR` | Data directory |
 | `FUSION_CONSOLE_ADMIN_PASSWORD` | Initial `admin` password, read on the very first start only |
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | API key for a keychain id (uppercase; e.g. `..._GATEWAY_KEY`) — for headless hosts without a keychain |
-| `FUSION_CONSOLE_HARNESS_PYTHON` | Python interpreter that can `import fusion_harness` |
+| `FUSION_HARNESS_SOCKET` | shared fusion-harness service UDS socket (default `$FUSION_HOME/run/harness.sock`) |
 | `FUSION_STUDIO_SOCKET` | agent-studio daemon socket (default `/tmp/fusion-studio.sock`) |
 | `FUSION_FACTORY_AI_SOCKET` | factory-ai daemon UDS socket (default `~/.fusion/factory-ai/factory-ai.sock`) |
 | `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai config tree root (default `<factory-ai data dir>/config`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
@@ -391,7 +401,15 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 
 **Command line.** `fusion-console` starts the server and opens the browser
 with a one-time sign-in link; use `-open=false` on headless hosts.
-`fusion-console mcp` runs the MCP stdio brain server.
+`fusion-console tooladmit -socket <path> -timeout <seconds>` is the
+managed-run PreToolUse hook (reads the tool-call JSON on stdin, exits 0
+allow / 2 deny); it is generated into run settings, not invoked by hand.
+
+**Feature flags** (`config.json` `features`, all default off): `cowork_dispatch`
+routes chat/team execution to fusion-cowork (needs explicit
+`cowork.chat_workflow_id` / `cowork.team_session_workflow_id`), and
+`managed_agent` gates dispatched claude-family runs through the harness
+`tool_admit` hook.
 
 **Auto-start.** launchd (macOS), systemd (Linux) and Task Scheduler
 (Windows) recipes are in [deploy/README.md](deploy/README.md).
@@ -441,15 +459,14 @@ make vet fmt
 `go build`, or the binary serves stale UI.
 
 ```
-cmd/console/        entry point (server, `mcp` subcommand)
-internal/server/    HTTP routes, SSE, orchestration, dispatch, embedded SPA
+cmd/console/        entry point (server, `tooladmit` subcommand)
+internal/server/    HTTP routes, SSE, cowork/team/pipeline proxies, embedded SPA
 internal/chat/      model sources: OpenAI-compatible, Anthropic-compatible, gateway
-internal/agent/     agent CLI adapters and subprocess lifecycle
-internal/harness/   fusion-harness sidecar client
+internal/agent/     agent CLI adapters, subprocess lifecycle, managed-run gating
+internal/harness/   shared fusion-harness service client (UDS JSON-RPC)
 internal/config/    config.json and OS keychain
 internal/auth/      bcrypt login, cookie sessions
-internal/store/     SQLite (conversations, messages, costs)
-sidecar/            harnessd.py
+internal/store/     SQLite (conversations, messages)
 web/                React + Tailwind source
 deploy/             launchd / systemd units, remote access guides, relay script
 docs/               start guide, design notes
@@ -488,8 +505,8 @@ docs/               start guide, design notes
 ## Scope
 
 Deliberately out of scope: multi-level DAG orchestration and issue queues
-(use fusion-cowork or fusion-agent-studio — the brain here dispatches one
-level deep), an interactive PTY terminal (planned for v2), public internet
+(those are fusion-cowork and fusion-agent-studio; the console proxies runs
+and teams), an interactive PTY terminal (planned for v2), public internet
 exposure, SSO and cloud sync.
 
 ## License
