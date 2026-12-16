@@ -21,7 +21,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/store"
 )
 
-// dispatchArgs is the parsed run_agent tool call payload.
+// dispatchArgs is the parsed dispatch payload.
 type dispatchArgs struct {
 	Agent        string `json:"agent"`
 	Task         string `json:"task"`
@@ -52,7 +52,7 @@ type dispatchUsage struct {
 	TokensOut int
 }
 
-// bgRun is one background dispatch: queued by the brain's run_agent call,
+// bgRun is one background dispatch: queued by the dispatch handoff route,
 // executed by a goroutine (bounded by maxConcurrentAgentRuns worker slots),
 // and reported back into the originating conversation when it finishes.
 type bgRun struct {
@@ -155,7 +155,7 @@ func (s *Server) enqueueViaServer(args dispatchArgs, convID int64) (string, erro
 
 // handleDispatchEnqueue accepts a background dispatch handed over by the MCP
 // sidecar process (loopback + shared secret only). The payload is validated
-// exactly like the run_agent tool call before execution.
+// exactly like an interactive dispatch before execution.
 func (s *Server) handleDispatchEnqueue(w http.ResponseWriter, r *http.Request) {
 	if s.dispatchTok == "" || r.Header.Get("X-Dispatch-Token") != s.dispatchTok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid dispatch token"})
@@ -501,7 +501,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		if run.WorkItemID != "" {
 			tc = &traceContext{WorkItem: run.WorkItemID, Attempt: run.Attempt, Role: "worker"}
 		}
-		final, err := s.finishDispatch(ctx, convID, user, "run_agent", args, wk, cli, settings, budget, nil, tc)
+		final, err := s.finishDispatch(ctx, convID, user, "dispatch", args, wk, cli, settings, budget, nil, tc)
 
 		s.bg.mu.Lock()
 		run.FinishedAt = time.Now()
@@ -556,63 +556,12 @@ func (s *Server) dispatchTimeout() time.Duration {
 	return 48 * time.Hour
 }
 
-// autoContinueMax caps consecutive brain self-continuations in one chain —
-// background run finishes, brain wakes, dispatches the next run, repeat. A
-// human message in the conversation resets the counter.
-const autoContinueMax = 8
-
-// maybeAutoContinue wakes the agent-brain after a background run reports into
-// its conversation, so a multi-step plan keeps moving without a human nudge
-// between steps (each brain turn ends at dispatch time; without this wake-up
-// the next step waits for the user to send a message). Bounded by
-// autoContinueMax per human turn; chat-brain mode is skipped because its
-// planner loop lives inside the SSE chat handler.
+// maybeAutoContinue is the post-run hook for background runs reporting into
+// a conversation. v1.6: the private brain wake paths are gone — the run
+// receipt (already persisted by the caller) is the last word, and the next
+// orchestration step belongs to the cowork workflow, not the console.
 func (s *Server) maybeAutoContinue(run *bgRun) {
-	if run.ConversationID <= 0 || s.cfg.Orchestrator.Mode == "off" {
-		return
-	}
-	if s.cfg.Orchestrator.BrainMode != "agent" {
-		// Chat brain: its planner loop lives in the SSE handler, which
-		// returned at dispatch time. Without this wake-up the chat ends on
-		// the worker receipt and the brain never reports back.
-		s.chatBrainContinue(run)
-		return
-	}
-	if run.Status == "blocked" {
-		return
-	}
-	s.autoMu.Lock()
-	s.autoDepth[run.ConversationID]++
-	depth := s.autoDepth[run.ConversationID]
-	s.autoMu.Unlock()
-	if depth > autoContinueMax {
-		log.Printf("orchestrator: background run #%d: auto-continue cap %d reached conv=%d — waiting for human", run.ID, autoContinueMax, run.ConversationID)
-		return
-	}
-	// RFC-012 stage 1b (#176): this wake turn belongs to the finished run's
-	// work item — mark the brain's own LLM requests with role=brain.
-	var tc *traceContext
-	if run.WorkItemID != "" {
-		tc = &traceContext{WorkItem: run.WorkItemID, Role: "brain"}
-	}
-	// The agent-brain starts fresh every turn and cannot read the chat
-	// history — the wake message must carry the finished run's outcome so
-	// the brain can decide the next step without re-deriving context.
-	result := run.Result
-	if result == "" {
-		result = run.Err
-	}
-	if len(result) > 1200 {
-		result = result[:1200] + "…"
-	}
-	msg := fmt.Sprintf("[auto-continue] Background run #%d (worker %s) finished: status %s, %ds, $%.2f.\n\nTask was: %s\n\nResult:\n%s\n\nContinue the plan: dispatch the next step via run_agent (background=true) if steps remain, or post a short completion summary if the plan is done. Never repeat work this run already did.", run.ID, run.Worker, run.Status, run.ElapsedS, run.CostUSD, oneLine(run.Task, 300), result)
-	log.Printf("orchestrator: auto-continue conv=%d depth=%d after run #%d (%s)", run.ConversationID, depth, run.ID, run.Status)
-	ctx, cancel := context.WithTimeout(context.Background(), s.dispatchTimeout())
-	defer cancel()
-	// No SSE stream to write to — the brain's reply lands in the chat
-	// history via runAgentBrainTurn's own persistence.
-	noopSend := func(map[string]any) {}
-	s.runAgentBrainTurn(ctx, run.ConversationID, run.User, msg, noopSend, tc)
+	log.Printf("orchestrator: background run #%d reported conv=%d status=%s — receipt only, no brain wake", run.ID, run.ConversationID, run.Status)
 }
 
 // summarizeDispatch renders the completion message persisted into the chat.

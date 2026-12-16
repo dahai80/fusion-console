@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/dahai80/fusion-console/internal/store"
@@ -66,49 +65,6 @@ func (s *Server) handleWeeklyReport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// weeklyReportText renders the report as compact text for the planner tool.
-func weeklyReportText(start, end time.Time, reports []store.WeeklyWorkerReport) string {
-	header := fmt.Sprintf("Weekly report %s to %s (calendar days, UTC%s)",
-		start.Format(time.DateOnly), end.AddDate(0, 0, -1).Format(time.DateOnly), start.Format("-07:00"))
-	if len(reports) == 0 {
-		return header + ": no dispatch activity."
-	}
-	var b strings.Builder
-	b.WriteString(header)
-	total := store.WeeklyWorkerReport{Statuses: map[string]int{}}
-	for _, r := range reports {
-		total.Runs += r.Runs
-		total.TokensIn += r.TokensIn
-		total.TokensOut += r.TokensOut
-		total.CostUSD += r.CostUSD
-		total.ElapsedS += r.ElapsedS
-		for k, v := range r.Statuses {
-			total.Statuses[k] += v
-		}
-	}
-	line := func(name string, r store.WeeklyWorkerReport) {
-		fmt.Fprintf(&b, "\n%s: %d runs (done %d, error %d, blocked %d, open %d), tokens_in %d, tokens_out %d, cost $%.4f, elapsed %ds",
-			name, r.Runs, r.Statuses["done"], r.Statuses["error"], r.Statuses["blocked"], r.Statuses["open"],
-			r.TokensIn, r.TokensOut, r.CostUSD, r.ElapsedS)
-	}
-	line("All workers", total)
-	for _, r := range reports {
-		line(r.Worker, r)
-		if r.TasksOmitted > 0 {
-			fmt.Fprintf(&b, "\n  (%d earlier runs not listed)", r.TasksOmitted)
-		}
-		for _, t := range r.Tasks {
-			fmt.Fprintf(&b, "\n  - #%d %s[%s, %ds] %s", t.ID, weeklyTaskDay(t.StartedAt), t.Status, t.ElapsedS, t.Task)
-			if t.Outcome != "" {
-				b.WriteString(" => " + t.Outcome)
-			}
-		}
-	}
-	b.WriteString("\nRuns are background dispatches, including ones dismissed from the task rail. Tokens and cost are the usage booked to each worker in the window; that also covers foreground dispatches, which are not listed as runs.")
-	return b.String()
-}
-
-// weeklyTaskDay renders a run's stored UTC start as a local "MM-DD " prefix.
 func weeklyTaskDay(startedAt string) string {
 	t, err := time.Parse(time.RFC3339, startedAt)
 	if err != nil || t.Year() < 2000 {

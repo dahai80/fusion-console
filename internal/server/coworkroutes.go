@@ -349,9 +349,6 @@ func (s *Server) handleCoworkChat(w http.ResponseWriter, r *http.Request, req co
 		serverError(w, err, http.StatusInternalServerError)
 		return
 	}
-	s.autoMu.Lock()
-	s.autoDepth[req.ConversationID] = 0
-	s.autoMu.Unlock()
 	ctx, cancel := s.turnContext(r.WithContext(s.coworkContext(r)))
 	defer cancel()
 	send, stopStream := s.turnStream(w, turn)

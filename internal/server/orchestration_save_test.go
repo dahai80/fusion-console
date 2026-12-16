@@ -33,6 +33,7 @@ func TestSaveOrchestrationBrainAgentPinned(t *testing.T) {
 	if rec := saveOrchestration(t, s, body); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
+	const agentBrainCLI = "claude"
 	if got := s.cfg.Orchestrator.BrainAgent; got != agentBrainCLI {
 		t.Fatalf("brain_agent = %q, want %q", got, agentBrainCLI)
 	}

@@ -1138,7 +1138,7 @@ func (s *Server) startPipelineSupervisor() {
 }
 
 func (s *Server) pipelineSelfHeal() {
-	if s.mcpMode || !s.factoryAIEnabled() || !s.pipelineAllowed() {
+	if !s.factoryAIEnabled() || !s.pipelineAllowed() {
 		return
 	}
 	st := &s.pipeSetup

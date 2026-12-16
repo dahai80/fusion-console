@@ -1,8 +1,9 @@
 // Optional fusion-mlx integration (Apple Silicon only): the console can
-// detect, start and stop the local MLX inference engine (OpenAI-compatible,
-// registered port 11434) and fall back to it for a chat turn when the cloud
-// gateway is unreachable. Fail-open everywhere — the card simply reports
-// "unsupported" off-platform, and a dead MLX never blocks a dispatch.
+// detect, start and stop the local MLX inference engine. v1.6: the console
+// dials the engine only for lifecycle management (status card, start/stop);
+// inference traffic goes through fusion-gateway — the direct-mlx chat
+// fallback lives behind the dev_direct_mlx build tag (spec 5.5). Fail-open
+// everywhere — the card simply reports "unsupported" off-platform.
 package server
 
 import (
@@ -41,28 +42,6 @@ func (s *Server) mlxHealthy(timeout time.Duration) bool {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode >= 200 && resp.StatusCode < 500
-}
-
-// mlxUsable = the user opted in, the platform can run it, and it is alive.
-func (s *Server) mlxUsable() bool {
-	return s.cfg.MLX.Enabled && mlxSupported() && s.mlxHealthy(500*time.Millisecond)
-}
-
-// mlxProvider synthesizes the local provider entry for fallback turns. Not
-// persisted — it exists so buildProvider/one turn can target the engine.
-func (s *Server) mlxProvider() *config.Provider {
-	model := strings.TrimSpace(s.cfg.MLX.Model)
-	if model == "" {
-		model = "local"
-	}
-	return &config.Provider{
-		ID:      "fusion-mlx",
-		Name:    "fusion-mlx (local)",
-		Type:    config.ProviderOpenAICompat,
-		BaseURL: s.mlxBaseURL() + "/v1",
-		Model:   model,
-		Enabled: true,
-	}
 }
 
 // startMLX launches the engine via its own start.sh (detached) and polls

@@ -39,7 +39,7 @@ func blockedResult(final string) *dispatchBlocked {
 }
 
 func repoBlocked(problem string) *dispatchBlocked {
-	return &dispatchBlocked{Status: "blocked", Reason: problem + ". In Agents > Workers, point a standalone worker's work dir at a Git checkout, bind a GitHub source, or set a worktree worker's local repo path. For a worktree dispatch you can also pass the absolute repository path in run_agent.repo."}
+	return &dispatchBlocked{Status: "blocked", Reason: problem + ". In Agents > Workers, point a standalone worker's work dir at a Git checkout, bind a GitHub source, or set a worktree worker's local repo path. For a worktree dispatch you can also pass the absolute repository path in the dispatch payload's repo field."}
 }
 
 func requireGitWorkspace(ctx context.Context, workdir string) error {

@@ -3,7 +3,7 @@
 //  1. manual — the Feedback page form,
 //  2. error-triggered — the frontend toasts on chat/agent stream errors and
 //     opens the page prefilled,
-//  3. brain-suggested — the suggest_feedback orchestrator tool drafts an
+//  3. draft request — the drafting model prepares an issue draft and the
 //     issue mid-conversation; the user confirms on the Feedback page.
 //
 // Submission always requires explicit user confirmation (never auto-filed)
@@ -52,7 +52,7 @@ type feedbackDraft struct {
 }
 
 // feedbackLastDrafts keeps the newest brain draft per conversation so the
-// chat suggestion card can pick it up (suggest_feedback tool path).
+// chat suggestion card can pick it up (draft path).
 var feedbackLastDrafts sync.Map
 
 func feedbackComponentRepo(c string) string {
@@ -148,7 +148,7 @@ func (s *Server) handleFeedbackDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 // feedbackBrainDraft calls the chat brain once and parses the structured
-// draft out of the reply. Shared by the form path and suggest_feedback.
+// draft out of the reply. Shared by the form path.
 func (s *Server) feedbackBrainDraft(ctx context.Context, rough, component string) (feedbackDraft, error) {
 	prov, model, err := s.feedbackBrainProvider()
 	if err != nil {
@@ -206,7 +206,7 @@ func parseFeedbackDraft(reply, rough, component string) (feedbackDraft, error) {
 	return feedbackDraft{}, fmt.Errorf("brain reply was not a valid draft — try again")
 }
 
-// handleFeedbackDraftLatest returns the newest suggest_feedback draft for a
+// handleFeedbackDraftLatest returns the newest drafted feedback issue for a
 // conversation (the chat suggestion card fetches it after the tool fires).
 func (s *Server) handleFeedbackDraftLatest(w http.ResponseWriter, r *http.Request) {
 	var convID int64
@@ -274,33 +274,6 @@ func feedbackIssueURL(out string) string {
 		}
 	}
 	return ""
-}
-
-// runSuggestFeedback implements the suggest_feedback brain tool: draft now,
-// stash for the UI, and tell the model the user still has to confirm. The
-// brain never files anything by itself.
-func (s *Server) runSuggestFeedback(ctx context.Context, rawArgs string, convID int64, send func(map[string]any)) (string, error) {
-	var args struct {
-		Rough     string `json:"rough"`
-		Component string `json:"component"`
-	}
-	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
-		return "", fmt.Errorf("suggest_feedback: bad arguments: %v", err)
-	}
-	args.Rough = strings.TrimSpace(args.Rough)
-	if args.Rough == "" {
-		return "", fmt.Errorf("suggest_feedback: rough description is required")
-	}
-	draft, err := s.feedbackBrainDraft(ctx, redactSecrets(args.Rough), args.Component)
-	if err != nil {
-		return "", err
-	}
-	feedbackLastDrafts.Store(convID, draft)
-	if send != nil {
-		send(map[string]any{"type": "tool", "tool": "suggest_feedback", "status": "progress",
-			"detail": fmt.Sprintf("feedback draft ready (component %s) — confirm on the Feedback page", draft.Component)})
-	}
-	return fmt.Sprintf("A feedback draft is prepared (component %s, title %q) and shown to the user as a suggestion card. Ask the user to open the Feedback page to review and submit it; you cannot submit issues yourself.", draft.Component, draft.Title), nil
 }
 
 // listFeedbackIssues only reads public reports. No CLI, user credentials or

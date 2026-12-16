@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/dahai80/fusion-console/internal/agent"
-	"github.com/dahai80/fusion-console/internal/chat"
 	"github.com/dahai80/fusion-console/internal/config"
 	"github.com/dahai80/fusion-console/internal/store"
 )
@@ -87,8 +85,11 @@ func TestDispatchRequiresRepo(t *testing.T) {
 			s.cfg.Orchestrator.Workers = []config.WorkerConfig{wk}
 			a := &dispatchTestAgent{starts: make(chan agent.RunOpts, 1), events: []agent.Event{{Type: agent.EventResult, Text: "ok"}}}
 			s.agents["fixture"] = a
-			args, _ := json.Marshal(dispatchArgs{Agent: "worker", RequiresRepo: tc.required, Task: "Explain Git repositories and the word blocked"})
-			out, err := s.executeToolCall(t.Context(), chat.ToolCall{Name: "run_agent", Arguments: string(args)}, "admin", 0, nil)
+			// v1.6: dispatch guardrails are exercised directly through the
+			// retained finishDispatch core (the planner tool wrapper is gone).
+			out, err := s.finishDispatch(t.Context(), 0, "admin", "dispatch",
+				dispatchArgs{Agent: "worker", RequiresRepo: tc.required, Task: "Explain Git repositories and the word blocked"},
+				&wk, "fixture", s.agentSettings("fixture"), 0, nil, nil)
 			if tc.starts {
 				// Publish audit may prepend a note (test repos have no
 				// upstream); the worker's own final text still ends it.
@@ -147,15 +148,14 @@ func TestDispatchBlockedReceipt(t *testing.T) {
 	const envelope = `{"status":"blocked","reason":"Need project approval"}`
 	for _, tc := range []struct {
 		name, result, status string
-		requiresRepo, mcp    bool
+		requiresRepo         bool
 	}{
-		{"direct preflight", "", "blocked", true, false},
-		{"MCP handoff preflight", "", "blocked", true, true},
-		{"worker returned blocked normally", envelope, "blocked", false, false},
-		{"empty completion", "   ", "blocked", false, false},
-		{"ordinary prose", "A missing repo blocked the previous task", "done", false, false},
-		{"quoted envelope", "Example: " + envelope, "done", false, false},
-		{"incomplete envelope", `{"status":"blocked"}`, "done", false, false},
+		{"direct preflight", "", "blocked", true},
+		{"worker returned blocked normally", envelope, "blocked", false},
+		{"empty completion", "   ", "blocked", false},
+		{"ordinary prose", "A missing repo blocked the previous task", "done", false},
+		{"quoted envelope", "Example: " + envelope, "done", false},
+		{"incomplete envelope", `{"status":"blocked"}`, "done", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, err := st.CreateConversation("admin", tc.name, "chat", "", "")
@@ -164,20 +164,10 @@ func TestDispatchBlockedReceipt(t *testing.T) {
 			}
 			a := &dispatchTestAgent{starts: make(chan agent.RunOpts, 1), events: []agent.Event{{Type: agent.EventText, Text: envelope}, {Type: agent.EventResult, Text: tc.result}}}
 			s.agents["fixture"] = a
-			args := dispatchArgs{Agent: "worker", Task: "explain Git and blocked", Background: true, RequiresRepo: tc.requiresRepo}
-			if tc.mcp {
-				h := httptest.NewServer(s.mux)
-				defer h.Close()
-				cfg.Server.Port = h.Listener.Addr().(*net.TCPAddr).Port
-				sidecar := &Server{cfg: cfg, mcpMode: true, dispatchTok: s.dispatchTok, agents: s.agents, store: st}
-				data, _ := json.Marshal(args)
-				if _, err := sidecar.executeToolCall(t.Context(), chat.ToolCall{Name: "run_agent", Arguments: string(data)}, "admin", id, nil); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				data, _ := json.Marshal(dispatchHandoff{args, id})
-				request(s, "POST", "/api/agent/run", data)
-			}
+			// v1.6: the MCP brain sidecar is gone; background dispatch enters
+			// through the HTTP handoff route only.
+			data, _ := json.Marshal(dispatchHandoff{dispatchArgs{Agent: "worker", Task: "explain Git and blocked", Background: true, RequiresRepo: tc.requiresRepo}, id})
+			request(s, "POST", "/api/agent/run", data)
 			deadline := time.Now().Add(5 * time.Second)
 			var msgs []store.Message
 			for {

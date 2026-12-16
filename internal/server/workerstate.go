@@ -1,5 +1,5 @@
 // Live worker run registry: which workers are busy right now and what they
-// are doing. Entries appear when a dispatch starts (orchestrator run_agent
+// are doing. Entries appear when a dispatch starts (background dispatch
 // or a manual agent run), update on tool progress, and disappear when the
 // run finishes or fails. In-memory only — a console restart clears it. The
 // registry is reconciled against reality by discoverOrphans: agent CLI

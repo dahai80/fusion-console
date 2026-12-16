@@ -114,39 +114,6 @@ func TestWeeklyReportHandler(t *testing.T) {
 	}
 }
 
-func TestWeeklyReportText(t *testing.T) {
-	prev := time.Local
-	time.Local = time.FixedZone("UTC+8", 8*3600)
-	defer func() { time.Local = prev }()
-	start := time.Date(2026, 11, 16, 0, 0, 0, 0, time.Local)
-	end := start.AddDate(0, 0, 7)
-	out := weeklyReportText(start, end, nil)
-	if !strings.Contains(out, "no dispatch activity") {
-		t.Fatalf("empty text wrong: %q", out)
-	}
-	out = weeklyReportText(start, end, []store.WeeklyWorkerReport{
-		{Worker: "claude", Runs: 52, TokensIn: 100, TokensOut: 20, CostUSD: 1.5, ElapsedS: 60, TasksOmitted: 51,
-			Statuses: map[string]int{"done": 51, "error": 1, "blocked": 0, "open": 0},
-			Tasks: []store.WeeklyTaskSummary{{ID: 7, Task: "fix issue", Status: "done", ElapsedS: 40,
-				StartedAt: "2026-11-17T23:30:00Z", Outcome: "PR opened"}}},
-		{Worker: "codex", TokensIn: 5, Statuses: map[string]int{}},
-	})
-	for _, want := range []string{
-		"2026-11-16 to 2026-11-22 (calendar days, UTC+08:00)",
-		"All workers: 52 runs (done 51, error 1, blocked 0, open 0), tokens_in 105, tokens_out 20, cost $1.5000",
-		"claude: 52 runs",
-		"(51 earlier runs not listed)",
-		"#7 11-18 [done, 40s] fix issue => PR opened", // 23:30Z is the 18th at UTC+8
-		"codex: 0 runs",
-		"foreground dispatches",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("text missing %q:\n%s", want, out)
-		}
-	}
-}
-
-// A background run used to keep cost and tokens at zero on its own row.
 func TestBackgroundRunRecordsUsage(t *testing.T) {
 	t.Setenv("FUSION_CONSOLE_DIR", t.TempDir())
 	st, err := store.Open(t.TempDir() + "/usage.db")
@@ -188,19 +155,5 @@ func TestBackgroundRunRecordsUsage(t *testing.T) {
 	reports, err := st.WeeklyReport("admin", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), nil)
 	if err != nil || len(reports) != 1 || reports[0].Runs != 1 || reports[0].TokensIn != 120 || reports[0].Tasks[0].CostUSD != 0.5 {
 		t.Fatalf("weekly report after a real run: %+v err %v", reports, err)
-	}
-}
-
-// TestOrchestratorPromptCarriesLocalToday: the brain resolves "今日" from the
-// host's calendar day — without it the model guesses (or uses UTC) and a
-// 07:00 Taipei question about today's tokens asks for yesterday.
-func TestOrchestratorPromptCarriesLocalToday(t *testing.T) {
-	prev := time.Local
-	time.Local = time.FixedZone("UTC+8", 8*3600)
-	defer func() { time.Local = prev }()
-	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, Orchestrator: config.DefaultOrchestrator()}, t.TempDir(), nil)
-	want := "- Today: " + time.Now().In(time.Local).Format("2006-01-02 Monday") + " (console host local time, UTC+08:00)"
-	if p := s.orchestratorPrompt(); !strings.Contains(p, want) {
-		t.Errorf("brain prompt missing %q", want)
 	}
 }

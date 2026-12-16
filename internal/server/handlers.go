@@ -265,19 +265,19 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no usable provider — pass provider_id or enable a provider on the Models page"})
 		return
 	}
-	// Managed-gateway fast path + local MLX fallback (P1): when the chat
-	// provider rides fusion-gateway and its port stays closed even after the
-	// managed auto-start, an enabled fusion-mlx takes this turn so chat
-	// survives cloud outages. Fail-open: without MLX the original error path
-	// is untouched.
+	// Managed-gateway fast path: when the chat provider rides fusion-gateway
+	// and its port stays closed even after the managed auto-start, surface
+	// the failure instead of silently rerouting. The direct-mlx chat fallback
+	// exists only in dev_direct_mlx builds (spec 5.5 — the gateway is the
+	// only inference path in production).
 	if prov.Type == config.ProviderGateway && !gatewayPortOpen(strings.TrimSuffix(prov.BaseURL, "/v1")) {
 		if note := s.ensureChatGateway(prov); note != "" {
 			fallbackNotice = strings.TrimSpace(fallbackNotice + " " + note)
-			if s.mlxUsable() {
-				prov = s.mlxProvider()
-				fallbackNotice = strings.TrimSpace(fallbackNotice + " cloud gateway unreachable — this turn runs on local fusion-mlx")
-				log.Printf("server: chat falling back to local fusion-mlx (model %s)", prov.Model)
-			}
+		}
+		if p := s.mlxChatFallback(); p != nil {
+			prov = p
+			fallbackNotice = strings.TrimSpace(fallbackNotice + " cloud gateway unreachable — this turn runs on local fusion-mlx")
+			log.Printf("server: chat falling back to local fusion-mlx (model %s)", prov.Model)
 		}
 	}
 	provider, err := buildProvider(prov)
@@ -341,9 +341,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// A human message restarts the auto-continue chain: the brain may keep
 	// working on its own after background runs finish, but only for a bounded
 	// number of hops since the last human turn.
-	s.autoMu.Lock()
-	s.autoDepth[req.ConversationID] = 0
-	s.autoMu.Unlock()
 	msgs, err := s.store.ListMessages(req.ConversationID)
 	if err != nil {
 		serverError(w, err, http.StatusInternalServerError)
@@ -395,16 +392,19 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("server: chat conv=%d provider=%s model=%s user=%s orchestrate=%v", req.ConversationID, prov.ID, model, user, req.Orchestrate)
 
-	// Orchestrated turn: chat is the main brain and may dispatch agents via
-	// native tool-calls (bounded loop, harness-guarded dispatch). Mode "off"
-	// disables the brain loop entirely — plain chat only.
+	// Orchestrated turn: v1.6 has no private planner loop — the chat NL entry
+	// converges to the cowork INIT_TRIAGE workflow when cowork dispatch is
+	// enabled. Without it the orchestrate toggle is denied visibly and the
+	// turn degrades to plain chat.
 	if req.Orchestrate {
-		if s.cfg.Orchestrator.Mode == "off" {
-			log.Printf("server: orchestration mode=off, ignoring orchestrate flag conv=%d", req.ConversationID)
-			send(map[string]any{"type": "tool", "tool": "orchestrate", "status": "denied", "detail": "orchestration is off in settings"})
-		} else if s.cfg.Features.CoworkDispatch {
+		if !s.cfg.Features.CoworkDispatch {
+			// v1.6: the private planner is gone. Chat NL entry converges to the
+			// cowork INIT_TRIAGE workflow only when cowork dispatch is enabled;
+			// otherwise the toggle is denied visibly and the turn stays plain chat.
+			log.Printf("server: orchestrate requested but cowork dispatch disabled conv=%d — plain chat", req.ConversationID)
+			send(map[string]any{"type": "tool", "tool": "orchestrate", "status": "denied", "detail": "orchestration runs through cowork dispatch, which is not enabled — enable the cowork feature to delegate"})
+		} else {
 			// v1.6 cowork dispatch: submit the sealed async workflow envelope.
-			// The internal planner is not a fallback once this mode is enabled.
 			workflowID := strings.TrimSpace(s.cfg.Cowork.ChatWorkflowID)
 			msg := ""
 			for i := len(chatMsgs) - 1; i >= 0; i-- {
@@ -427,54 +427,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			} else {
 				log.Printf("server: cowork dispatch ok conv=%d job=%s state=%s", req.ConversationID, result.JobID, result.RunState)
 				send(map[string]any{"type": "cowork_job", "job_id": result.JobID, "run_state": result.RunState, "events_url": result.EventsURL, "status_url": result.StatusURL, "cancel_url": result.CancelURL})
-			}
-			send(map[string]any{"type": "done"})
-			return
-		} else if s.cfg.Orchestrator.BrainMode == "agent" {
-			// Agent-brain mode: claude code runs the turn with the console
-			// dispatch tools over MCP instead of the chat planner loop.
-			msg := ""
-			for i := len(chatMsgs) - 1; i >= 0; i-- {
-				if chatMsgs[i].Role == "user" {
-					msg = chatMsgs[i].Content
-					break
-				}
-			}
-			s.runAgentBrainTurn(ctx, req.ConversationID, user, msg, send, nil)
-			send(map[string]any{"type": "done"})
-			return
-		} else if tp, ok := provider.(chat.ToolProvider); ok {
-			opts := providerOpts{convID: req.ConversationID, budget: s.cfg.Harness.BudgetTokens, model: model, user: user}
-			full, total := s.runPlannerLoop(ctx, tp, &opts, apiKey, chatMsgs, send)
-			if full != "" {
-				meta, _ := json.Marshal(map[string]any{
-					"provider": prov.ID, "model": model, "orchestrated": true,
-					"tokens_in": total.TokensIn, "tokens_out": total.TokensOut,
-				})
-				_, _ = s.store.AppendMessage(req.ConversationID, "assistant", full, string(meta))
-				// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
-			}
-			send(map[string]any{"type": "done"})
-			return
-		}
-		log.Printf("server: provider %s does not support tool calls, falling back to plain chat", prov.ID)
-		send(map[string]any{"type": "tool", "tool": "orchestrate", "status": "error", "detail": "provider does not support tool calls"})
-	}
-
-	// fusion-rag knowledge base: once installed and enabled, every plain
-	// conversation gets the kb_search / kb_ask MCP tools (bounded loop).
-	if s.ragEnabled() {
-		if tp, ok := provider.(chat.ToolProvider); ok {
-			log.Printf("server: rag tools active conv=%d", req.ConversationID)
-			opts := providerOpts{convID: req.ConversationID, budget: s.cfg.Harness.BudgetTokens, model: model, user: user}
-			full, total := s.runRAGChatLoop(ctx, tp, &opts, apiKey, chatMsgs, send)
-			if full != "" {
-				meta, _ := json.Marshal(map[string]any{
-					"provider": prov.ID, "model": model, "rag": true,
-					"tokens_in": total.TokensIn, "tokens_out": total.TokensOut,
-				})
-				_, _ = s.store.AppendMessage(req.ConversationID, "assistant", full, string(meta))
-				// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 			}
 			send(map[string]any{"type": "done"})
 			return
@@ -531,7 +483,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		Workdir        string `json:"workdir"`
 		// Background skips the streaming run: the dispatch is enqueued into
 		// the background registry (worker slots, dispatch card, result
-		// reported into the conversation) exactly like a brain run_agent.
+		// reported into the conversation) exactly like a brain-dispatched run.
 		Background   bool   `json:"background"`
 		RequiresRepo bool   `json:"requires_repo"`
 		Repo         string `json:"repo"`    // optional source for background worktree dispatch
@@ -553,7 +505,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "worker " + req.Agent + " is disabled in settings"})
 		return
 	}
-	// Direct background dispatch: same pipeline as the brain's run_agent
+	// Direct background dispatch: same pipeline as a brain-dispatched run
 	// (workdir/isolation/brief/caveman inside finishDispatch) without a brain
 	// turn in front — the @-mention path for single-shot tasks.
 	if req.Background {
@@ -1353,32 +1305,6 @@ func isLoopback(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// handleApproval resolves one confirm-mode dispatch gate. The planner loop
-// blocks on the channel until this arrives, the 10-minute timeout fires, or
-// the chat request is cancelled.
-func (s *Server) handleApproval(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Approve bool `json:"approve"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
-		return
-	}
-	id := r.PathValue("id")
-	v, ok := s.approvals.LoadAndDelete(id)
-	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown or already-resolved approval " + id})
-		return
-	}
-	ch := v.(chan bool)
-	select {
-	case ch <- req.Approve:
-	default:
-	}
-	log.Printf("server: approval %s -> %v", id, req.Approve)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
 func settingsDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1429,7 +1355,10 @@ func (s *Server) handleSaveOrchestration(w http.ResponseWriter, r *http.Request)
 	switch orch.BrainAgent {
 	case "claude", "fusion-code":
 	default:
-		orch.BrainAgent = agentBrainCLI
+		// v1.6: the agent brain is P0-gated by features.managed_agent (Task 5
+		// rebuilds managed CLI execution); keep the config shape but pin
+		// unknown values to claude instead of rejecting the whole save.
+		orch.BrainAgent = "claude"
 	}
 	if bp := strings.TrimSpace(orch.BrainProviderID); bp != "" {
 		if _, ok := s.providerByID(bp); !ok {

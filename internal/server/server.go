@@ -40,12 +40,7 @@ type Server struct {
 	memoryInstall    ragInstallState              // background fusion-memory install job (same job-state shape)
 	runs             workerRuns                   // live worker dispatch registry (busy/idle + current task)
 	bg               dispatchRegistry             // background dispatch runs (queued/running/done)
-	autoMu           sync.Mutex                   // guards autoDepth (auto-continue chain depth per conversation)
-	autoDepth        map[int64]int                // conversation id -> consecutive auto-continues since last human message
-	brainMu          sync.Mutex                   // guards brainSessions (claude --resume handoff per conversation)
-	brainSessions    map[int64]string             // conversation id -> last agent-brain claude session id
 	dispatchTok      string                       // loopback secret for MCP background-dispatch handoff
-	mcpMode          bool                         // true when serving the MCP stdio sidecar (ephemeral process)
 	team             teamDialer                   // agent-studio team observer (poller + snapshot cache)
 	pipeSetup        pipelineSetupState           // Pipeline one-click setup job + supervisor
 	factoryAI        *factoryAIClient             // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
@@ -79,17 +74,15 @@ const maxConcurrentAgentRuns = 4
 func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 	s := &Server{
 		cfg: cfg, cfgDir: cfgDir,
-		auth:          auth.NewManager(),
-		store:         st,
-		models:        chat.NewModelList(),
-		agents:        map[string]agent.Adapter{},
-		agentSema:     make(chan struct{}, maxConcurrentAgentRuns),
-		harness:       harness.New(),
-		verLast:       map[string]string{},
-		verCache:      map[string]verCacheEntry{},
-		autoDepth:     map[int64]int{},
-		brainSessions: map[int64]string{},
-		dispatchTok:   dispatchToken(cfgDir),
+		auth:        auth.NewManager(),
+		store:       st,
+		models:      chat.NewModelList(),
+		agents:      map[string]agent.Adapter{},
+		agentSema:   make(chan struct{}, maxConcurrentAgentRuns),
+		harness:     harness.New(),
+		verLast:     map[string]string{},
+		verCache:    map[string]verCacheEntry{},
+		dispatchTok: dispatchToken(cfgDir),
 	}
 	s.factoryAI = &factoryAIClient{cfg: cfg}
 	if cfg.FactoryAI.Enabled {
@@ -181,7 +174,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/gateway/start", s.auth.Require(s.handleGatewayStart))
 	m.HandleFunc("POST /api/gateway/stop", s.auth.Require(s.handleGatewayStop))
 	m.HandleFunc("POST /api/settings/testcall", s.auth.Require(s.handleTestCall))
-	m.HandleFunc("POST /api/approvals/{id}", s.auth.Require(s.handleApproval))
 	m.HandleFunc("GET /api/auth/hint", s.handleAuthHint)
 	m.HandleFunc("POST /api/gateway/key", s.auth.Require(s.handleGatewayKeyProvision))
 	m.HandleFunc("GET /api/costs", s.auth.Require(s.handleCosts))
@@ -241,7 +233,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/failures/export", s.auth.Require(s.handleFailureExport))
 	m.HandleFunc("GET /api/team/view", s.auth.Require(s.handleTeamView))
 	// Feedback: GitHub issue filing from the console (manual form, error
-	// toasts, and the suggest_feedback brain tool all land here).
+	// toasts, and the feedback draft suggestion card all land here).
 	m.HandleFunc("GET /api/feedback/env", s.auth.Require(s.handleFeedbackEnv))
 	m.HandleFunc("POST /api/feedback/draft", s.auth.Require(s.handleFeedbackDraft))
 	m.HandleFunc("GET /api/feedback/draft_latest", s.auth.Require(s.handleFeedbackDraftLatest))

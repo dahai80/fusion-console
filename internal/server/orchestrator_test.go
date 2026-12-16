@@ -11,9 +11,7 @@ import (
 	"testing"
 
 	"github.com/dahai80/fusion-console/internal/auth"
-	"github.com/dahai80/fusion-console/internal/chat"
 	"github.com/dahai80/fusion-console/internal/config"
-	"github.com/dahai80/fusion-console/internal/harness"
 )
 
 // initRepo creates a minimal git repo with one commit at dir.
@@ -289,34 +287,6 @@ func TestProviderEnv(t *testing.T) {
 	}
 }
 
-func TestApprovalEndpoint(t *testing.T) {
-	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}, t.TempDir(), nil)
-	cookie := loginCookie(t, s)
-	ch := make(chan bool, 1)
-	s.approvals.Store("appr-1-2", ch)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/approvals/appr-1-2", strings.NewReader(`{"approve":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(cookie)
-	s.mux.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("approval POST status %d", rec.Code)
-	}
-	if ok := <-ch; !ok {
-		t.Error("channel did not receive approve=true")
-	}
-	// second resolve must 404 (single-use gate)
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest("POST", "/api/approvals/appr-1-2", strings.NewReader(`{"approve":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(cookie)
-	s.mux.ServeHTTP(rec, req)
-	if rec.Code != 404 {
-		t.Errorf("replayed approval status = %d, want 404", rec.Code)
-	}
-}
-
 func TestAuthHintLoopbackOnly(t *testing.T) {
 	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}, t.TempDir(), nil)
 	hash, err := auth.HashPassword("fusion-admin-2026")
@@ -390,101 +360,5 @@ func TestProviderEnvFallbackNotice(t *testing.T) {
 	env, model, notice = s.providerEnv("opencode", s.workerConfig("opencode"))
 	if env == nil || notice != "" {
 		t.Fatalf("clean binding must have no notice: env=%v notice=%q", env, notice)
-	}
-}
-
-func TestPlannerToolParameters(t *testing.T) {
-	for _, tool := range orchestratorTools() {
-		t.Run(tool.Name, func(t *testing.T) {
-			if _, err := json.Marshal(tool); err != nil {
-				t.Fatalf("encode planner tool: %v", err)
-			}
-			if tool.Name != "create_team" {
-				return
-			}
-			var schema struct {
-				Properties map[string]json.RawMessage
-			}
-			if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"team", "spec", "tasks", "lead_start", "lead_goal"} {
-				if _, ok := schema.Properties[name]; !ok {
-					t.Errorf("missing top-level property %q", name)
-				}
-			}
-		})
-	}
-}
-
-// TestAdmitDecision (issue #66): kernel needs_approval routes through the
-// approval flow for any declared tool; undeclared tools never execute;
-// sidecar errors deny closed; confirm mode gates run_agent when the kernel
-// did not ask.
-func TestAdmitDecision(t *testing.T) {
-	tools := []chat.ToolDecl{{Name: "run_agent"}, {Name: "read_artifact"}}
-
-	allowed, needsApproval, reason, _ := admitDecision(
-		harness.Admit{Allowed: true, NeedsApproval: true}, "read_artifact", tools, false)
-	if !allowed || !needsApproval {
-		t.Fatalf("kernel approval request ignored: allowed=%v needs=%v", allowed, needsApproval)
-	}
-
-	// Kernel did not ask + confirm mode off: declared tool runs outright.
-	allowed, needsApproval, _, _ = admitDecision(
-		harness.Admit{Allowed: true}, "read_artifact", tools, false)
-	if !allowed || needsApproval {
-		t.Fatalf("plain allow must run: allowed=%v needs=%v", allowed, needsApproval)
-	}
-
-	// Kernel did not ask + confirm mode on: run_agent gates, others run.
-	_, needsApproval, _, _ = admitDecision(harness.Admit{Allowed: true}, "run_agent", tools, true)
-	if !needsApproval {
-		t.Fatal("confirm mode must gate run_agent")
-	}
-	_, needsApproval, _, _ = admitDecision(harness.Admit{Allowed: true}, "read_artifact", tools, true)
-	if needsApproval {
-		t.Fatal("confirm mode must not gate non-dispatch tools")
-	}
-
-	// Kernel ask loses to undeclared tool — never execute foreign tools.
-	allowed, _, reason, _ = admitDecision(
-		harness.Admit{Allowed: true, NeedsApproval: true}, "rm_rf", tools, false)
-	if allowed || reason != "tool not in planner tool set" {
-		t.Fatalf("undeclared tool leaked: allowed=%v reason=%q", allowed, reason)
-	}
-
-	// Plain deny keeps the kernel reason and blocked_by.
-	blockedBy := ""
-	allowed, needsApproval, reason, blockedBy = admitDecision(
-		harness.Admit{Reason: "destructive tool", BlockedBy: "permission_engine"}, "rm_rf", tools, false)
-	if allowed || needsApproval || reason != "destructive tool" || blockedBy != "permission_engine" {
-		t.Fatalf("deny mangled: allowed=%v needs=%v reason=%q blocked_by=%q", allowed, needsApproval, reason, blockedBy)
-	}
-}
-
-func TestPlannerRetainsPairedToolResultsAfterCompaction(t *testing.T) {
-	messages := []harness.Message{
-		{Role: "tool", ToolCallID: "orphan", Content: "dropped call"},
-		{Role: "user", Content: "read issues"},
-		{Role: "assistant", ToolCalls: []chat.ToolCall{
-			{ID: "missing", Name: "list_agents", Arguments: "{}"},
-			{ID: "kept", Name: "list_feedback_issues", Arguments: "{}"},
-		}},
-		{Role: "tool", ToolCallID: "kept", Content: "result"},
-	}
-	raw, err := json.Marshal(messages)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var received []harness.Message
-	if err := json.Unmarshal(raw, &received); err != nil {
-		t.Fatal(err)
-	}
-	got := pairedPlannerMessages(received)
-	if len(got) != 3 || got[0].Role != "user" || got[1].Role != "assistant" ||
-		len(got[1].ToolCalls) != 1 || got[1].ToolCalls[0] != messages[2].ToolCalls[1] ||
-		got[2].Role != "tool" || got[2].ToolCallID != "kept" || got[2].Content != "result" {
-		t.Fatalf("replayed messages: %+v", got)
 	}
 }

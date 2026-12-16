@@ -1,5 +1,5 @@
 // C2 brief quality checker (issue #4): deterministic pre-flight validation
-// of the run_agent brief before dispatch. Pure rule checks, no model calls —
+// of a dispatch brief before dispatch. Pure rule checks, no model calls —
 // missing items become a non-blocking warning surfaced in the chat tool
 // feed, per the MAST finding that vague briefs are the top pre-execution
 // failure mode (arXiv 2503.13657).

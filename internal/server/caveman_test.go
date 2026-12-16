@@ -207,20 +207,6 @@ func TestInjectCavemanChannels(t *testing.T) {
 	}
 }
 
-func TestOrchestratorPromptCarriesCaveman(t *testing.T) {
-	stubCavemanSkill(t, cavemanFixtureSkill)
-	resetCavemanCache(t)
-	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, Orchestrator: config.DefaultOrchestrator()}, t.TempDir(), nil)
-	if !strings.Contains(s.orchestratorPrompt(), "CAVEMAN MODE ACTIVE — level: full") {
-		t.Error("brain prompt missing caveman activation")
-	}
-	off := false
-	s.cfg.Orchestrator.CavemanDefault = &off
-	if strings.Contains(s.orchestratorPrompt(), "CAVEMAN MODE ACTIVE") {
-		t.Error("toggle-off brain prompt must not carry activation")
-	}
-}
-
 func TestCavemanStatusEndpoint(t *testing.T) {
 	s := New(&config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}, t.TempDir(), nil)
 	cookie := loginCookie(t, s)
