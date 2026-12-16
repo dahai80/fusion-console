@@ -5,9 +5,15 @@
 
 export type TurnEvent = Record<string, unknown>;
 export type TurnKind = "chat" | "agent";
+import type { CoworkRun, Message } from "./api.ts";
 
 // streamed tracks agent text so a final "result" that repeats it is skipped.
-export type TurnView = { content: string; meta?: string; streamed: string };
+export type TurnView = { content: string; meta?: string; streamed: string; jobID?: string; run?: CoworkRun };
+
+export type ChatEntry = { role: string; content: string; meta?: string; local?: "sending" | "failed"; jobID?: string; artifactIDs?: string[]; run?: CoworkRun };
+export function messageEntry(m: Message): ChatEntry {
+  return { role: m.Role, content: m.Content, meta: m.Meta, jobID: m.job_id, artifactIDs: m.artifact_ids, run: m.Run };
+}
 
 export const emptyTurn = (): TurnView => ({ content: "", streamed: "" });
 
@@ -16,6 +22,15 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 export function applyChatEvent(v: TurnView, ev: TurnEvent): TurnView {
   const text = str(ev.text);
   switch (ev.type) {
+    case "cowork_job":
+      return { ...v, jobID: str(ev.job_id) };
+    case "cowork_run": {
+      const run = (ev.run ?? {
+        job_id: str(ev.job_id), run_state: str(ev.run_state), phase: str(ev.phase),
+        progress: Number(ev.progress) || 0, event_seq: Number(ev.event_seq) || 0,
+      }) as CoworkRun;
+      return { ...v, jobID: str(ev.job_id) || v.jobID, run };
+    }
     case "delta":
       return { ...v, content: v.content + text };
     case "notice":
@@ -69,13 +84,21 @@ export function applyAgentEvent(v: TurnView, ev: TurnEvent): TurnView {
 export const applyTurnEvent = (kind: TurnKind, v: TurnView, ev: TurnEvent) =>
   kind === "chat" ? applyChatEvent(v, ev) : applyAgentEvent(v, ev);
 
-export type Approval = { id: string; detail: string };
+export type Approval = { id: string; detail: string; version?: number; jobID?: string };
 
 // approvalAfter tracks the confirm-mode gate: an approval event opens it,
 // the next tool event (approved, denied or timed out) closes it.
 export function approvalAfter(cur: Approval | null, ev: TurnEvent): Approval | null {
   if (ev.type === "approval") return { id: str(ev.id), detail: str(ev.detail) };
   if (ev.type === "tool") return null;
+  if (ev.type === "cowork_run") {
+    const run = ev.run as CoworkRun | undefined;
+    const pending = run?.pending_approvals?.[0];
+    if (run?.run_state === "WAITING_HUMAN_APPROVAL" && pending) {
+      return { id: pending.approval_id, version: pending.version, jobID: run.job_id, detail: pending.tool_name || pending.approval_id };
+    }
+    if (run) return null;
+  }
   return cur;
 }
 

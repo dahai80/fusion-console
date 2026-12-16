@@ -25,6 +25,7 @@ type coworkHTTPFixture struct {
 
 func startCoworkHTTPFixture(t *testing.T, handler http.Handler) *coworkHTTPFixture {
 	t.Helper()
+	t.Setenv("FUSION_INTERNAL_HMAC_SECRET", "cowork-test-secret")
 	dir, err := os.MkdirTemp("", "fc-http-*")
 	if err != nil {
 		t.Fatalf("fixture directory: %v", err)

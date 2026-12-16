@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -239,6 +240,36 @@ func TestDownloadFactoryAIChecksum(t *testing.T) {
 	}
 	if got, v := s.resolveFactoryAIBinary(); got != bin || v != wantVer {
 		t.Fatalf("resolve after install = %q %q, want %q %q", got, v, bin, wantVer)
+	}
+}
+
+func TestInstallHTTPClientBypassesLoopbackForSystemProxy(t *testing.T) {
+	proxyHit := false
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHit = true
+		http.Error(w, "proxy used", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	// systemProxyURL returns "" while any proxy env var is set, so clear them
+	// to exercise the macOS system-proxy path.
+	oldFn := systemProxyFn
+	systemProxyFn = func() string { return proxy.URL }
+	t.Cleanup(func() { systemProxyFn = oldFn })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("local"))
+	}))
+	defer srv.Close()
+	resp, err := installHTTPClient().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxyHit || string(body) != "local" {
+		t.Fatalf("loopback request went through the system proxy: proxy_hit=%v body=%q", proxyHit, body)
 	}
 }
 

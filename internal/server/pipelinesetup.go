@@ -543,12 +543,25 @@ func installEnv() []string {
 	return env
 }
 
+// systemProxyFn is an indirection over systemProxyURL so tests can inject a
+// proxy without copying the sync.Once cache.
+var systemProxyFn = systemProxyURL
+
 // installHTTPClient follows the proxy environment, else the system proxy.
+// Loopback targets always go direct: unlike ProxyFromEnvironment, a fixed
+// ProxyURL has no loopback exemption, so without this a desktop proxy app
+// would intercept local test servers and daemons (HTTP 502).
 func installHTTPClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if p := systemProxyURL(); p != "" {
+	if p := systemProxyFn(); p != "" {
 		if u, err := url.Parse(p); err == nil {
-			tr.Proxy = http.ProxyURL(u)
+			tr.Proxy = func(req *http.Request) (*url.URL, error) {
+				switch req.URL.Hostname() {
+				case "127.0.0.1", "::1", "localhost":
+					return nil, nil
+				}
+				return u, nil
+			}
 		}
 	}
 	return &http.Client{Transport: tr}

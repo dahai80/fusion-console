@@ -4,6 +4,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -17,12 +18,14 @@ import (
 // Message is one row in the messages table. Meta carries provider usage or
 // agent cost/event payloads as JSON.
 type Message struct {
-	ID        int64
-	ConvID    int64
-	Role      string
-	Content   string
-	Meta      string
-	CreatedAt time.Time
+	ID          int64
+	ConvID      int64
+	Role        string
+	Content     string
+	Meta        string
+	JobID       string   `json:"job_id"`
+	ArtifactIDs []string `json:"artifact_ids"`
+	CreatedAt   time.Time
 }
 
 // Conversation is one chat or agent session.
@@ -135,6 +138,12 @@ func (s *Store) migrate() error {
 		return err
 	}
 	if err := addColumn(s.db, "dispatch_runs", "repo", "ALTER TABLE dispatch_runs ADD COLUMN repo TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn(s.db, "messages", "job_id", "ALTER TABLE messages ADD COLUMN job_id TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn(s.db, "messages", "artifact_ids", "ALTER TABLE messages ADD COLUMN artifact_ids TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 	// Dismissing a card hides the run from the task rail; the row stays so
@@ -406,7 +415,7 @@ func (s *Store) AppendMessage(convID int64, role, content, meta string) (int64, 
 // ListMessages returns all messages of a conversation in order.
 func (s *Store) ListMessages(convID int64) ([]Message, error) {
 	rows, err := s.db.Query(
-		`SELECT id, conv_id, role, content, meta, created_at FROM messages WHERE conv_id = ? ORDER BY id`, convID)
+		`SELECT id, conv_id, role, content, meta, job_id, artifact_ids, created_at FROM messages WHERE conv_id = ? ORDER BY id`, convID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list messages: %w", err)
 	}
@@ -414,9 +423,15 @@ func (s *Store) ListMessages(convID int64) ([]Message, error) {
 	var out []Message
 	for rows.Next() {
 		var m Message
-		var created string
-		if err := rows.Scan(&m.ID, &m.ConvID, &m.Role, &m.Content, &m.Meta, &created); err != nil {
+		var created, artifacts string
+		if err := rows.Scan(&m.ID, &m.ConvID, &m.Role, &m.Content, &m.Meta, &m.JobID, &artifacts, &created); err != nil {
 			return nil, fmt.Errorf("store: scan message: %w", err)
+		}
+		if err := json.Unmarshal([]byte(artifacts), &m.ArtifactIDs); err != nil {
+			return nil, fmt.Errorf("store: decode message %d artifacts: %w", m.ID, err)
+		}
+		if m.ArtifactIDs == nil {
+			m.ArtifactIDs = []string{}
 		}
 		m.CreatedAt, _ = time.Parse(time.RFC3339, created)
 		out = append(out, m)

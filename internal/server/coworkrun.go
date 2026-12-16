@@ -119,19 +119,34 @@ func (c *coworkClient) newHTTPRequest(ctx context.Context, method, path string, 
 		return nil, fmt.Errorf("invalid cowork path %q", path)
 	}
 	var reader io.Reader
+	var payload []byte
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("encode cowork request: %w", err)
 		}
+		payload = encoded
 		reader = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
 	if err != nil {
 		return nil, fmt.Errorf("create cowork request: %w", err)
 	}
+	req.GetBody = func() (io.ReadCloser, error) {
+		return signedRequestBody(payload), nil
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Idempotency-Key", randomHex(16))
+	}
+	signer, err := newHMACRequestSigner()
+	if err != nil {
+		return nil, err
+	}
+	if err := signer.sign(req, serviceIdentityFromContext(ctx)); err != nil {
+		return nil, err
 	}
 	return req, nil
 }

@@ -92,12 +92,27 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad conversation id"})
 		return
 	}
-	msgs, err := s.store.ListMessages(id)
+	user := s.auth.User(r)
+	msgs, err := s.store.ListMessagesForUser(user, id)
 	if err != nil {
-		serverError(w, err, http.StatusInternalServerError)
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
+	out := make([]coworkMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		item := coworkMessage{Message: msg}
+		if msg.JobID != "" {
+			run, err := s.cowork.runStatus(withServiceIdentity(r.Context(), serviceIdentityForRequest(r, user)), msg.JobID)
+			if err != nil {
+				log.Printf("server: hydrate cowork message %d job=%s failed: %v", msg.ID, msg.JobID, err)
+				writeCoworkError(w, fmt.Errorf("hydrate cowork run %s: %w", msg.JobID, err))
+				return
+			}
+			item.Run = &run
+		}
+		out = append(out, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": out})
 }
 
 func (s *Server) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
@@ -189,14 +204,7 @@ func buildProvider(p *config.Provider) (chat.Provider, error) {
 
 // handleChat streams one chat completion over SSE and persists the turn.
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ConversationID int64  `json:"conversation_id"`
-		ProviderID     string `json:"provider_id"`
-		Model          string `json:"model"` // per-conversation chat model (design v2)
-		Content        string `json:"content"`
-		Orchestrate    bool   `json:"orchestrate"` // chat as main brain: allow agent dispatch tools this turn
-		TurnID         string `json:"turn_id"`     // browser-chosen id to find this turn again after a dropped stream
-	}
+	var req coworkChatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
@@ -208,6 +216,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			s.handleTeamChatTurn(w, r, conv, req.Content)
 			return
 		}
+	}
+
+	if req.Orchestrate && s.cfg.Features.CoworkDispatch {
+		s.handleCoworkChat(w, r, req)
+		return
 	}
 
 	// Provider resolution: explicit request override > brain config

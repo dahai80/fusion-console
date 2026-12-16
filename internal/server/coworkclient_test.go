@@ -60,31 +60,37 @@ func startCoworkFixture(t *testing.T, respond func(net.Conn, map[string]any)) {
 }
 
 func TestCoworkDispatchSealedEnvelope(t *testing.T) {
-	startCoworkFixture(t, func(conn net.Conn, request map[string]any) {
-		if request["method"] != "cowork.dispatch" {
-			t.Errorf("method = %v", request["method"])
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/cowork/dispatch" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
 		}
-		params := request["params"].(map[string]any)
-		if params["workflow_id"] != "INIT_TRIAGE" {
-			t.Errorf("workflow_id = %v", params["workflow_id"])
+		var params coworkDispatchParams
+		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+			t.Errorf("decode: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
-		input := params["params"].(map[string]any)
-		if input["message"] != "hello" || input["model"] != "glm-5" {
-			t.Errorf("params = %v", input)
+		if params.WorkflowID != "INIT_TRIAGE" {
+			t.Errorf("workflow_id = %q", params.WorkflowID)
 		}
-		trace := params["trace_context"].(map[string]any)
-		if trace["dispatch_id"] != "trace-1" {
-			t.Errorf("trace_context = %v", trace)
+		if params.Params["message"] != "hello" || params.Params["model"] != "glm-5" {
+			t.Errorf("params = %v", params.Params)
 		}
-		_ = json.NewEncoder(conn).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": request["id"],
-			"result": map[string]any{
-				"job_id": "job-1", "run_state": "queued", "events_url": "/events/job-1",
-				"status_url": "/jobs/job-1", "cancel_url": "/jobs/job-1/cancel",
-				"created_at": "2026-12-16T00:00:00Z",
-			},
+		if params.TraceContext["dispatch_id"] != "trace-1" {
+			t.Errorf("trace_context = %v", params.TraceContext)
+		}
+		if r.Header.Get("Idempotency-Key") == "" || r.Header.Get("X-Signature") == "" {
+			t.Error("missing idempotency or service signature")
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"job_id": "job-1", "run_state": "QUEUED", "events_url": "/events/job-1",
+			"status_url": "/jobs/job-1", "cancel_url": "/jobs/job-1/cancel",
+			"created_at": "2026-12-16T00:00:00Z",
 		})
-	})
+	}))
 	client := &coworkClient{cfg: coworkSocketConfig{}}
 	result, err := client.dispatch("INIT_TRIAGE", map[string]any{"message": "hello", "model": "glm-5"}, map[string]any{"dispatch_id": "trace-1"})
 	if err != nil {
@@ -96,27 +102,26 @@ func TestCoworkDispatchSealedEnvelope(t *testing.T) {
 }
 
 func TestCoworkDispatchNumericRPCError(t *testing.T) {
-	startCoworkFixture(t, func(conn net.Conn, request map[string]any) {
-		_ = json.NewEncoder(conn).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": request["id"],
-			"error": map[string]any{"code": -32601, "message": "method not found"},
-		})
-	})
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotImplemented)
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "method_not_found", "message": "method not found"})
+	}))
 	client := &coworkClient{cfg: coworkSocketConfig{}}
 	_, err := client.dispatch("INIT_TRIAGE", nil, nil)
-	var rpcErr *coworkRPCError
-	if !errors.As(err, &rpcErr) {
-		t.Fatalf("want *coworkRPCError, got %T: %v", err, err)
+	var httpErr *coworkHTTPError
+	if !errors.As(err, &httpErr) {
+		t.Fatalf("want *coworkHTTPError, got %T: %v", err, err)
 	}
-	if rpcErr.Code != -32601 || !strings.Contains(err.Error(), "method not found") {
-		t.Fatalf("error = %+v (%v)", rpcErr, err)
+	if httpErr.Code != "method_not_found" || !strings.Contains(err.Error(), "method not found") {
+		t.Fatalf("error = %+v (%v)", httpErr, err)
 	}
 }
 
 func TestCoworkDispatchUnreachableSocket(t *testing.T) {
+	t.Setenv("FUSION_INTERNAL_HMAC_SECRET", "cowork-test-secret")
 	t.Setenv("FUSION_COWORK_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
 	client := &coworkClient{cfg: coworkSocketConfig{}}
-	if _, err := client.dispatch("INIT_TRIAGE", nil, nil); err == nil || !strings.Contains(err.Error(), "dial cowork") {
+	if _, err := client.dispatch("INIT_TRIAGE", nil, nil); err == nil || !strings.Contains(err.Error(), "dial unix") {
 		t.Fatalf("unreachable socket error = %v", err)
 	}
 }

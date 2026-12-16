@@ -54,7 +54,29 @@ export type Message = {
   Role: string;
   Content: string;
   Meta: string;
+  job_id?: string;
+  artifact_ids?: string[];
+  Run?: CoworkRun;
   CreatedAt: string;
+};
+
+export type CoworkRun = {
+  job_id: string;
+  run_state: "QUEUED" | "RUNNING" | "WAITING_HUMAN_APPROVAL" | "SUCCEEDED" | "SUCCEEDED_DEGRADED" | "FAILED" | "CANCELLED" | "APPROVAL_EXPIRED" | "REJECTED";
+  phase?: string;
+  progress?: number;
+  event_seq?: number;
+  artifacts?: { artifact_id: string; name?: string; media_type?: string; size?: number }[];
+  pending_approvals?: CoworkApproval[];
+  error?: { code: string; message: string; retryable: boolean };
+};
+export type CoworkApproval = {
+  approval_id: string;
+  job_id?: string;
+  version: number;
+  tool_name?: string;
+  tool_input?: Record<string, unknown>;
+  created_at?: string;
 };
 
 // ApiError carries the daemon's structured reason_code (issue #45 F1) when
@@ -206,6 +228,16 @@ export const api = {
     req<{ messages: Message[] }>(`/api/conversations/${id}/messages`),
   conversationTurn: (id: number) =>
     req<{ turn: ChatTurn | null }>(`/api/conversations/${id}/turn`, { cache: "no-store" }),
+  coworkRun: (jobId: string) =>
+    req<CoworkRun>(`/api/cowork/run/${encodeURIComponent(jobId)}`),
+  cancelCoworkRun: (jobId: string) =>
+    req<{ cascaded_to?: string[] }>(`/api/cowork/run/${encodeURIComponent(jobId)}/cancel`, { method: "POST", body: "{}" }),
+  coworkApprovals: () =>
+    req<{ approvals: CoworkApproval[] }>("/api/cowork/approvals/pending"),
+  decideCoworkApproval: (id: string, decision: "approve" | "reject", expectedVersion: number, comment = "") =>
+    req<{ ok: boolean }>(`/api/cowork/approvals/${encodeURIComponent(id)}`, {
+      method: "POST", body: JSON.stringify({ decision, comment, expected_version: expectedVersion }),
+    }),
   deleteConversation: (id: number) =>
     req<{ ok: boolean }>(`/api/conversations/${id}`, { method: "DELETE" }),
   renameConversation: (id: number, title: string) =>
@@ -1074,7 +1106,58 @@ export type ChatTurn = {
   truncated?: boolean;
 };
 
-// streamPOST performs a POST that yields SSE "data:" JSON events.
+export type SSEFrame = { id: string; event: string; data: string };
+
+// Parse exactly one complete frame. Comments are ignored and multiline data
+// is joined with LF per the SSE protocol.
+export function parseSSEFrame(input: string): ({ consumed: number; event: SSEFrame }) | null {
+  const match = input.match(/\r?\n\r?\n/);
+  if (!match || match.index === undefined) return null;
+  const raw = input.slice(0, match.index);
+  let id = "", event = "message";
+  const data: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.startsWith(":")) continue;
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "id") id = value;
+    else if (field === "event") event = value;
+    else if (field === "data") data.push(value);
+  }
+  const consumed = match.index + match[0].length;
+  return { consumed, event: { id, event, data: data.join("\n") } };
+}
+
+async function readSSEStream(res: Response, onFrame: (frame: SSEFrame) => void): Promise<void> {
+  if (!res.body) throw new ApiError(tl("服务器没有返回事件流"));
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      for (;;) {
+        const parsed = parseSSEFrame(buffer);
+        if (!parsed) break;
+        buffer = buffer.slice(parsed.consumed);
+        if (parsed.event.data) onFrame(parsed.event);
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function requireStream(res: Response) {
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("fc:logout"));
+    throw new Error("unauthorized");
+  }
+}
+
 export async function streamPOST(
   path: string,
   body: unknown,
@@ -1088,10 +1171,7 @@ export async function streamPOST(
     body: JSON.stringify(body),
     signal,
   });
-  if (res.status === 401) {
-    window.dispatchEvent(new Event("fc:logout"));
-    throw new Error("unauthorized");
-  }
+  requireStream(res);
   if (!res.ok || !res.body) {
     let body: { error?: string; reason_code?: string; hint?: string } | null = null;
     try {
@@ -1101,23 +1181,80 @@ export async function streamPOST(
     }
     throw toApiError(res.status, body);
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split("\n\n");
-    buf = parts.pop() ?? "";
-    for (const part of parts) {
-      const line = part.split("\n").find((l) => l.startsWith("data: "));
-      if (!line) continue;
-      try {
-        onEvent(JSON.parse(line.slice(6)));
-      } catch (err) {
-        console.error("bad SSE payload", err);
-      }
+  await readSSEStream(res, (frame) => {
+    try {
+      onEvent(JSON.parse(frame.data));
+    } catch (err) {
+      console.error("bad SSE payload", err);
     }
+  });
+}
+
+// GET is safe to reconnect. POST chat dispatch never enters this helper:
+// dispatch retries must come from the server's recorded turn instead.
+export async function streamCoworkRun(
+  jobId: string,
+  onEvent: (event: Omit<SSEFrame, "data"> & { data: Record<string, unknown> }) => void,
+  options: {
+    lastEventID?: string;
+    signal?: AbortSignal;
+    onState?: (state: "connecting" | "connected" | "reconnecting" | "failed") => void;
+    retryDelay?: (failures: number) => number;
+    maxReconnects?: number;
+  } = {},
+): Promise<void> {
+  let lastEventID = options.lastEventID ?? "";
+  const seenEventIDs = new Set<string>();
+  let failures = 0;
+  const maxReconnects = options.maxReconnects ?? 40;
+  for (;;) {
+    if (options.signal?.aborted) return;
+    options.onState?.(failures ? "reconnecting" : "connecting");
+    try {
+      const headers: Record<string, string> = { Accept: "text/event-stream" };
+      if (lastEventID) headers["Last-Event-ID"] = lastEventID;
+      const res = await fetch(`/api/cowork/run/${encodeURIComponent(jobId)}/events`, {
+        credentials: "same-origin", headers, signal: options.signal, cache: "no-store",
+      });
+      requireStream(res);
+      if (!res.ok || !res.body) {
+        let body: { error?: string; reason_code?: string; hint?: string } | null = null;
+        try { body = await res.json(); } catch { /* keep default */ }
+        throw toApiError(res.status, body);
+      }
+      options.onState?.("connected");
+      let terminal = false;
+      await readSSEStream(res, (frame) => {
+        if (frame.id && seenEventIDs.has(frame.id)) return;
+        if (frame.id) {
+          seenEventIDs.add(frame.id);
+          lastEventID = frame.id;
+        }
+        const data = JSON.parse(frame.data) as Record<string, unknown>;
+        onEvent({ ...frame, data });
+        if (["SUCCEEDED", "SUCCEEDED_DEGRADED", "FAILED", "CANCELLED", "APPROVAL_EXPIRED", "REJECTED"].includes(String(data.run_state))) terminal = true;
+      });
+      if (terminal) return;
+      failures++;
+    } catch (err) {
+      if (options.signal?.aborted) return;
+      if (!(err instanceof TypeError)) {
+        options.onState?.("failed");
+        throw err;
+      }
+      failures++;
+    }
+    if (failures > maxReconnects) {
+      options.onState?.("failed");
+      throw new ApiError(tl("任务事件流断开，重连次数已达上限"));
+    }
+    const delay = options.retryDelay ? options.retryDelay(failures) : Math.min(2000 * failures, 10000);
+    if (delay > 0) await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, delay);
+      options.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
   }
 }

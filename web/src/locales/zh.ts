@@ -48,6 +48,7 @@ export const ZH: Record<string, string> = {
   "Copy": "复制",
   "Copy and save this key now — it is shown only once (the console keeps its copy in the OS keychain).": "现在复制保存这把 key——它只显示这一次（console 在系统钥匙串里留了一份）。",
   "Copy card details": "复制卡片详情",
+  "Cowork run": "Cowork 运行",
   "Create API key": "创建 API key",
   "Create team": "创建团队",
   "Creating...": "创建中…",

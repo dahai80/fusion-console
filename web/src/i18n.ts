@@ -13,6 +13,8 @@ const STORAGE_KEY = "fc-lang";
 const CJK = /[㐀-鿿]/;
 
 function readPref(): LangPref {
+  // Node's optional localStorage getter warns unless a file is configured.
+  if (typeof window === "undefined" || typeof globalThis.localStorage === "undefined") return "system";
   try {
     const v = localStorage.getItem(STORAGE_KEY);
     if (v === "zh" || v === "en") return v;

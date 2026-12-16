@@ -25,8 +25,8 @@ import {
 } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, streamPOST, ApiError, type AgentInfo, type ChatTurn, type Conversation, type DispatchRun, type Provider, type WorkerSettings, type WorkerStatus } from "../api";
-import { applyAgentEvent, applyChatEvent, approvalAfter, createPacer, emptyTurn, followDelay, FOLLOW_MAX_FAILURES, isNetworkError, newTurnId, replayTurn, type TurnKind, type TurnView } from "../chatTurn";
+import { api, streamPOST, ApiError, streamCoworkRun, type AgentInfo, type ChatTurn, type Conversation, type CoworkRun, type DispatchRun, type Provider, type WorkerSettings, type WorkerStatus } from "../api";
+import { applyAgentEvent, applyChatEvent, approvalAfter, createPacer, emptyTurn, followDelay, FOLLOW_MAX_FAILURES, isNetworkError, messageEntry, newTurnId, replayTurn, type ChatEntry, type TurnKind, type TurnView } from "../chatTurn";
 import { mergeEntries, sameRows, settleLocal, supersedeWith } from "../chatTimeline";
 import { useStudio, StudioStatusCard } from "../StudioBootstrap";
 import { notifyFeedbackError, notifyFeedbackSuggestion } from "../feedbackBus";
@@ -79,7 +79,7 @@ export default function WorkPage(props: ChatPageProps) {
 
 // local: a row this browser added that the server has not confirmed yet
 // (see chatTimeline.supersedeWith) — "failed" rows offer a retry.
-type ChatEntry = { role: string; content: string; meta?: string; local?: "sending" | "failed" };
+const activeRunState = (run?: CoworkRun) => run && !["SUCCEEDED", "SUCCEEDED_DEGRADED", "FAILED", "CANCELLED", "APPROVAL_EXPIRED", "REJECTED"].includes(run.run_state);
 
 // The open conversation survives a remount (switching to Pipeline and back)
 // and a reload (phones reload backgrounded tabs): without it the page came
@@ -136,7 +136,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   const [queued, setQueued] = useState<{ conv: number | null; text: string; at: number }[]>([]);
   // The pending tool approval, bound to the conversation whose turn asked:
   // the bar only shows there, never on another conversation's screen.
-  const [approval, setApproval] = useState<{ id: string; detail: string; conv: number } | null>(null);
+  const [approval, setApproval] = useState<{ id: string; detail: string; conv: number; jobID?: string; version?: number } | null>(null);
   // Budget meter (issue #66): live conversation token spend from the harness
   // pre_llm/post_llm gate events.
   const [budget, setBudget] = useState<{ spent: number; limit: number } | null>(null);
@@ -169,6 +169,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   // Live stream abort handle for the screen-off resume watchdog (null unless
   // a chat / agent stream is in flight in this page).
   const streamCtl = useRef<AbortController | null>(null);
+  const coworkStreamCtl = useRef<{ conv: number; ctl: AbortController } | null>(null);
   const hiddenAt = useRef(0);
   const [unread, setUnread] = useState<Record<string, number>>({});
   // H5 (mobile) drawers: the conversation rail and the dispatch rail are
@@ -188,14 +189,36 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   const [runDrawerTask, setRunDrawerTask] = useState<string | null>(null);
   const [teamRunsHidden, setTeamRunsHidden] = useState(false);
 
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const resolveApproval = async (ok: boolean) => {
-    if (!approval) return;
+    if (!approval || approvalBusy) return;
+    setApprovalBusy(true);
     try {
-      await api.approve(approval.id, ok);
-    } catch {
-      /* gate also resolves via timeout */
+      if (approval.jobID) {
+        await api.decideCoworkApproval(approval.id, ok ? "approve" : "reject", approval.version ?? 0);
+        setApproval(null);
+      } else {
+        try {
+          await api.approve(approval.id, ok);
+        } catch {
+          /* gate also resolves via timeout */
+        }
+        setApproval(null);
+      }
+    } catch (ex) {
+      const error = ex as ApiError;
+      setErr(error.message);
+      if (error.status === 409) {
+        const pending = await api.coworkApprovals().catch((refreshError) => {
+          setErr((refreshError as Error).message);
+          return null;
+        });
+        const next = pending?.approvals.find((item) => item.approval_id === approval.id);
+        setApproval(next ? { id: next.approval_id, version: next.version, jobID: next.job_id ?? approval.jobID, detail: next.tool_name || next.approval_id, conv: approval.conv } : null);
+      }
+    } finally {
+      setApprovalBusy(false);
     }
-    setApproval(null);
   };
 
 
@@ -283,7 +306,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
         if (active && !busy) {
           const mr = await api.messages(active.ID);
           if (stop) return;
-          const fresh = (mr.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
+          const fresh = (mr.messages ?? []).map(messageEntry);
           const latest = fresh.at(-1);
           const receipt = latest?.meta && JSON.parse(latest.meta).background_run;
           // issue #100 N1: the server list is authoritative; a refresh that
@@ -333,6 +356,13 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
   // Leaving a conversation stops following its turn there (the server keeps
   // running it; coming back picks it up again).
   useEffect(() => {
+    const stream = coworkStreamCtl.current;
+    if (stream && stream.conv !== active?.ID) {
+      stream.ctl.abort();
+      if (coworkStreamCtl.current === stream) coworkStreamCtl.current = null;
+      setResumeNote("");
+      setBusy(false);
+    }
     if (followingConv.current !== null && followingConv.current !== active?.ID) {
       followTok.current++;
       followingConv.current = null;
@@ -346,9 +376,62 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     const i = e.length - 1;
     if (i < 0 || e[i].role !== "assistant") return e;
     const copy = e.slice();
-    copy[i] = { ...copy[i], content: view.content, meta: view.meta };
+    copy[i] = { ...copy[i], content: view.content, meta: view.meta, jobID: view.jobID, run: view.run };
     return copy;
   });
+
+  const applyCoworkRun = (conv: number, run: CoworkRun) => {
+    if (activeRef.current?.ID !== conv) return;
+    if (!run.job_id || !run.run_state) return;
+    setEntries((rows) => rows.map((row) => row.jobID === run.job_id ? { ...row, run } : row));
+    const pending = run.run_state === "WAITING_HUMAN_APPROVAL" ? run.pending_approvals?.[0] : null;
+    setApproval((current) => {
+      if (pending) return { id: pending.approval_id, version: pending.version, jobID: run.job_id, detail: pending.tool_name || pending.approval_id, conv };
+      // A late snapshot must not erase a newer pending approval from SSE.
+      return current?.jobID === run.job_id && current.conv === conv ? null : current;
+    });
+  };
+
+  const followCoworkRun = async (conv: number, initial: CoworkRun) => {
+    const ctl = new AbortController();
+    const previous = coworkStreamCtl.current;
+    if (previous && previous.conv !== conv) previous.ctl.abort();
+    coworkStreamCtl.current = { conv, ctl };
+    setBusy(true);
+    let lastEventID = initial.event_seq ? String(initial.event_seq) : "";
+    try {
+      await streamCoworkRun(initial.job_id, ({ data }) => {
+        const run = data as unknown as CoworkRun;
+        lastEventID = run.event_seq ? String(run.event_seq) : lastEventID;
+        applyCoworkRun(conv, run);
+      }, {
+        lastEventID, signal: ctl.signal,
+        onState: (state) => {
+          if (activeRef.current?.ID !== conv || coworkStreamCtl.current?.ctl !== ctl) return;
+          if (state === "reconnecting") setResumeNote(tl(RESUME_RECONNECTING));
+          if (state === "connected") setResumeNote("");
+        },
+      });
+    } catch (ex) {
+      if (activeRef.current?.ID === conv && coworkStreamCtl.current?.ctl === ctl) setErr((ex as Error).message);
+    } finally {
+      if (coworkStreamCtl.current?.ctl === ctl) {
+        coworkStreamCtl.current = null;
+        setResumeNote("");
+        setBusy(false);
+      }
+    }
+  };
+
+  const cancelCoworkRun = async (jobID: string) => {
+    try {
+      await api.cancelCoworkRun(jobID);
+      const run = await api.coworkRun(jobID);
+      if (active) applyCoworkRun(active.ID, run);
+    } catch (ex) {
+      setErr((ex as Error).message);
+    }
+  };
 
   // followTurn keeps showing a turn the server runs on after its stream broke,
   // or one that was already running when the conversation was opened. It
@@ -382,7 +465,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
           // No turn of ours on the server: show what it kept.
           const r = await api.messages(f.conv).catch(() => null);
           if (r && mine()) {
-            const fresh = (r.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
+            const fresh = (r.messages ?? []).map(messageEntry);
             const lost = f.sent !== null && fresh.filter((m) => m.role === "user").at(-1)?.content !== f.sent;
             // A message that never arrived goes back into the composer
             // instead of staying on screen as a pending row.
@@ -443,6 +526,16 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
       if (!gone || Date.now() - gone < SCREEN_OFF_MIN_MS) return;
       const conv = activeRef.current;
       if (!conv) return;
+      const cowork = coworkStreamCtl.current;
+      if (cowork?.conv === conv.ID) {
+        cowork.ctl.abort();
+        void (async () => {
+          const messages = await api.messages(conv.ID).catch(() => null);
+          const activeMessage = [...(messages?.messages ?? [])].reverse().find((m) => m.job_id && activeRunState(m.Run));
+          if (activeRef.current?.ID === conv.ID && activeMessage?.Run) void followCoworkRun(conv.ID, activeMessage.Run);
+        })();
+        return;
+      }
       if (streamCtl.current !== null) {
         streamCtl.current.abort();
         return;
@@ -463,7 +556,7 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
         const r2 = await api.messages(conv.ID).catch(() => null);
         if (!activeRef.current || activeRef.current.ID !== conv.ID) return;
         if (r2) {
-          const fresh = (r2.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
+          const fresh = (r2.messages ?? []).map(messageEntry);
           setEntries((cur) => supersedeWith(cur, fresh));
         }
         setBusy(false);
@@ -483,12 +576,17 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     const r = await api.messages(c.ID);
     // A quicker click on another conversation already took over the view.
     if (activeRef.current?.ID !== c.ID) return;
-    setEntries((r.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta })));
+    setEntries((r.messages ?? []).map(messageEntry));
+    const pending = [...(r.messages ?? [])].reverse().find((m) => m.Run?.run_state === "WAITING_HUMAN_APPROVAL" && m.Run.pending_approvals?.length);
+    const pendingApproval = pending?.Run?.pending_approvals?.[0];
+    setApproval(pending && pendingApproval ? { id: pendingApproval.approval_id, version: pendingApproval.version, jobID: pending.job_id ?? pendingApproval.job_id ?? "", detail: pendingApproval.tool_name || pendingApproval.approval_id, conv: c.ID } : null);
+    const activeMessage = [...(r.messages ?? [])].reverse().find((m) => m.job_id && activeRunState(m.Run));
     setTeamTyped([]);
     if (unread[c.ID] > 0) {
       api.ackDispatches(c.ID).then(() => setUnread((u) => ({ ...u, [c.ID]: 0 }))).catch(() => {});
     }
-    if (c.Kind !== "team" && !busy) void resumeRunningTurn(c);
+    if (activeMessage?.Run) void followCoworkRun(c.ID, activeMessage.Run);
+    if (c.Kind !== "team" && !busy && !activeMessage) void resumeRunningTurn(c);
   };
 
   // Live teams polling for the Teams sidebar tab (studio status comes from
@@ -851,7 +949,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
     }
     const r = await api.messages(conv).catch(() => null);
     if (!r || activeRef.current?.ID !== conv) return;
-    const fresh = (r.messages ?? []).map((m) => ({ role: m.Role, content: m.Content, meta: m.Meta }));
+    const fresh = (r.messages ?? []).map(messageEntry);
     setEntries((cur) => settleLocal(cur, fresh));
   };
 
@@ -959,7 +1057,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         }
         view = applyChatEvent(view, ev);
         reveal.tick();
-        if (ev.type === "approval" || ev.type === "tool") {
+        if (ev.type === "approval" || ev.type === "tool" || ev.type === "cowork_run") {
           setApproval((cur) => {
             const next = approvalAfter(cur && cur.conv === idx ? cur : null, ev);
             if (next) return { ...next, conv: idx };
@@ -1216,6 +1314,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
   const others = convs.filter((c) => c.ID !== active?.ID);
   const elsewhere = others.some((c) => convLive(c.ID)?.state === "wait") ? "wait"
     : others.some((c) => unread[c.ID] > 0 || convLive(c.ID)) ? "news" : null;
+
+  const activeCoworkJob = [...entries].reverse().find((m) => m.jobID && activeRunState(m.run))?.jobID;
 
   return (
     <div className="chat-layout flex h-full">
@@ -1626,13 +1726,20 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
         <TurnRail turns={railTurns} listRef={messageListRef} />
         </div>
 
+        {activeCoworkJob && (
+          <div className="flex items-center justify-between gap-3 border-t border-indigo-500/20 bg-indigo-500/5 px-4 py-2 text-xs text-zinc-600 dark:text-zinc-300">
+            <span>{tl("Cowork run")}: {activeCoworkJob} · {[...entries].reverse().find((m) => m.jobID === activeCoworkJob)?.run?.run_state}</span>
+            <Button variant="outline" className="h-8 px-3" onClick={() => cancelCoworkRun(activeCoworkJob)}>{tl("Cancel task")}</Button>
+          </div>
+        )}
+
         {approval && approval.conv === active?.ID && (
           <div className="flex flex-wrap items-center gap-3 border-t border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm">
             <span className="flex-1 min-w-40 text-zinc-700 dark:text-zinc-300">
               {tl("Awaiting approval:")} <strong>{approval.detail}</strong>
             </span>
-            <Button onClick={() => resolveApproval(true)}>{tl("Approve")}</Button>
-            <Button variant="outline" onClick={() => resolveApproval(false)}>{tl("Deny")}</Button>
+            <Button disabled={approvalBusy} onClick={() => resolveApproval(true)}>{tl("Approve")}</Button>
+            <Button variant="outline" disabled={approvalBusy} onClick={() => resolveApproval(false)}>{tl("Deny")}</Button>
           </div>
         )}
 

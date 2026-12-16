@@ -7,9 +7,11 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -129,10 +131,17 @@ type coworkDispatchResult struct {
 // dispatch submits one async workflow to cowork.
 func (c *coworkClient) dispatch(workflowID string, params, traceContext map[string]any) (coworkDispatchResult, error) {
 	var res coworkDispatchResult
-	err := c.call("cowork.dispatch", coworkDispatchParams{
-		WorkflowID: workflowID, Params: params, TraceContext: traceContext,
-	}, &res)
+	err := c.dispatchContext(context.Background(), workflowID, params, traceContext, &res)
 	return res, err
+}
+
+func (c *coworkClient) dispatchContext(ctx context.Context, workflowID string, params, traceContext map[string]any, result *coworkDispatchResult) error {
+	if strings.TrimSpace(workflowID) == "" {
+		return fmt.Errorf("cowork workflow_id is required")
+	}
+	return c.doHTTP(ctx, http.MethodPost, "/api/cowork/dispatch", coworkDispatchParams{
+		WorkflowID: workflowID, Params: params, TraceContext: traceContext,
+	}, result)
 }
 
 // coworkStatusResult is the wire shape for cowork.status reply.

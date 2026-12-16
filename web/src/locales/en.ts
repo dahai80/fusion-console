@@ -212,6 +212,7 @@ export const EN: Record<string, string> = {
   "任务出错了": "A task failed",
   "任务因唤醒超时被取消，如需重试请重新设置唤醒。": "The task was cancelled because its wake-up timed out; set a new wake-up to retry.",
   "任务状态暂时无法刷新": "Task status can't be refreshed right now",
+  "任务事件流断开，重连次数已达上限": "Task event stream disconnected; reconnect limit reached",
   "任务状态等待刷新": "Task status pending refresh",
   "任务账单": "Task bill",
   "任务账单 ·": "Task bill ·",
