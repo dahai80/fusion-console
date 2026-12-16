@@ -384,6 +384,10 @@ type CoworkConfig struct {
 	// no implicit default: enabling cowork_dispatch requires an explicit,
 	// cowork-confirmed workflow instead of a guess that could fail at runtime.
 	ChatWorkflowID string `json:"chat_workflow_id"`
+	// TeamSessionWorkflowID is the cowork workflow dispatched when a team
+	// message is delivered (spec: execution belongs to cowork, state to
+	// agent-studio). Explicit only — empty means no execution dispatch.
+	TeamSessionWorkflowID string `json:"team_session_workflow_id"`
 }
 
 // DefaultCoworkSocketPath is the fallback socket when no config is present.

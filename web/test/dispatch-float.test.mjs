@@ -224,15 +224,15 @@ test("desktop: all 5 states, mixed gradient + dual badges, hover quick-peek, dra
   const paneLeftOpen = await pane.boundingBox();
   const openBox = await btn.boundingBox();
   assert.ok(paneLeftOpen && openBox);
-  assert.ok(openBox.x < paneLeftOpen.x, "open left-docked bubble should tuck partly past left edge");
-  assert.ok(openBox.x + openBox.width > paneLeftOpen.x + 20, "open left-docked bubble should keep a tappable edge visible");
+  assert.ok(openBox.x < 0, "open left-docked bubble should tuck partly past the page edge");
+  assert.ok(openBox.x + openBox.width > 20, "open left-docked bubble should keep a tappable edge visible");
   await shot(page, "09-desktop-open-left-tucked");
 
   // Drag tucked bubble from its visible half to the right edge while rail stays open
-  const dragStartX = paneLeftOpen.x + 14;
+  const dragStartX = 8;
   await page.mouse.move(dragStartX, openBox.y + openBox.height / 2);
   await page.mouse.down();
-  await page.mouse.move(paneLeftOpen.x + paneLeftOpen.width - 20, openBox.y + 80, { steps: 12 });
+  await page.mouse.move(1420, openBox.y + 80, { steps: 12 });
   await page.mouse.up();
   await page.waitForTimeout(440);
   assert.equal(await wrap.getAttribute("data-side"), "right");
@@ -240,12 +240,12 @@ test("desktop: all 5 states, mixed gradient + dual badges, hover quick-peek, dra
 
   const openRightBox = await btn.boundingBox();
   assert.ok(openRightBox);
-  assert.ok(openRightBox.x + openRightBox.width > paneLeftOpen.x + paneLeftOpen.width, "open right-docked bubble should tuck partly past right edge");
-  assert.ok(openRightBox.x < paneLeftOpen.x + paneLeftOpen.width - 20, "open right-docked bubble should keep a tappable edge visible");
+  assert.ok(openRightBox.x + openRightBox.width > 1440, "open right-docked bubble should tuck partly past the page edge");
+  assert.ok(openRightBox.x < 1420, "open right-docked bubble should keep a tappable edge visible");
   await shot(page, "09b-desktop-open-right-tucked");
 
   // Click visible peeking half of the same bubble to collapse rail -> bubble slides back fully inside pane
-  await page.mouse.click(paneLeftOpen.x + paneLeftOpen.width - 14, openRightBox.y + openRightBox.height / 2);
+  await page.mouse.click(1426, openRightBox.y + openRightBox.height / 2);
   await page.waitForFunction(() => document.getElementById("dispatch-rail")?.hasAttribute("hidden"));
   await page.waitForTimeout(440);
   assert.equal(await btn.isVisible(), true);

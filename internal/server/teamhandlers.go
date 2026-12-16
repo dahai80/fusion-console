@@ -438,3 +438,47 @@ func (s *Server) teamInbox(team, member string) ([]map[string]any, error) {
 	}
 	return out, nil
 }
+
+// handleTeamSend serves POST /api/team/send (form-triggered manual RPC, not
+// an LLM tool): one TeamMessage into the team mailbox via agent-studio
+// (teams.send), then — when features.cowork_dispatch is on and
+// cowork.team_session_workflow_id is explicitly configured — an execution
+// dispatch to cowork's team_session workflow. Delivery and execution are
+// separate failures: a dispatch error rides the response body and never
+// undoes the mailbox delivery.
+func (s *Server) handleTeamSend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Team     string   `json:"team"`
+		From     string   `json:"from"`
+		To       string   `json:"to"`
+		Body     string   `json:"body"`
+		Type     string   `json:"type"`
+		ReplyTo  string   `json:"reply_to"`
+		Mentions []string `json:"mentions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	msgID, to, err := s.teamSend(req.Team, req.From, req.To, req.Body, req.Type, req.ReplyTo, req.Mentions)
+	if err != nil {
+		log.Printf("server: team send failed team=%s from=%s to=%s: %v", req.Team, req.From, req.To, err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	out := map[string]any{"msg_id": msgID, "to": to, "dispatched": false}
+	if s.cfg.Features.CoworkDispatch && s.cfg.Cowork.TeamSessionWorkflowID != "" {
+		res, derr := s.cowork.dispatch(s.cfg.Cowork.TeamSessionWorkflowID, map[string]any{
+			"team": req.Team, "msg_id": msgID, "from": req.From, "to": to, "body": req.Body,
+		}, nil)
+		if derr != nil {
+			log.Printf("server: team_session dispatch failed team=%s msg=%s: %v", req.Team, msgID, derr)
+			out["dispatch_error"] = derr.Error()
+		} else {
+			out["dispatched"] = true
+			out["run_id"] = res.JobID
+			out["run_state"] = res.RunState
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}

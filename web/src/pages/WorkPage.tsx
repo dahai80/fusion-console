@@ -7,6 +7,7 @@ import {
   CirclePause,
   Clock,
   Download,
+  FileBox,
   FileText,
   Gauge,
   Loader2,
@@ -80,6 +81,21 @@ export default function WorkPage(props: ChatPageProps) {
 // local: a row this browser added that the server has not confirmed yet
 // (see chatTimeline.supersedeWith) — "failed" rows offer a retry.
 const activeRunState = (run?: CoworkRun) => run && !["SUCCEEDED", "SUCCEEDED_DEGRADED", "FAILED", "CANCELLED", "APPROVAL_EXPIRED", "REJECTED"].includes(run.run_state);
+
+// runStateLabel: every cowork RunState value gets a human-readable label;
+// unknown values fall back to the raw state so nothing ever renders empty.
+const runStateLabels: Record<string, string> = {
+  QUEUED: "排队中",
+  RUNNING: "运行中",
+  WAITING_HUMAN_APPROVAL: "等待人工审批",
+  SUCCEEDED: "已成功",
+  SUCCEEDED_DEGRADED: "已成功（有降级）",
+  FAILED: "已失败",
+  CANCELLED: "已取消",
+  APPROVAL_EXPIRED: "审批超时",
+  REJECTED: "已拒绝",
+};
+const runStateLabel = (run?: CoworkRun) => (run ? tl(runStateLabels[run.run_state] ?? run.run_state) : "");
 
 // The open conversation survives a remount (switching to Pipeline and back)
 // and a reload (phones reload backgrounded tabs): without it the page came
@@ -1667,6 +1683,21 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
                     </div>
                   );
                 })()}
+                {m.role !== "user" && m.run?.artifacts?.length ? (() => {
+                  const arts = m.run.artifacts;
+                  return (
+                    <div className="mt-2 flex flex-wrap gap-1.5 border-t border-zinc-100 pt-2 dark:border-zinc-800">
+                      <span className="text-xs text-zinc-400">{tl("产物")}:</span>
+                      {arts.map((a) => (
+                        <span key={a.artifact_id} title={a.artifact_id}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200">
+                          <FileBox size={12} className="shrink-0 text-indigo-500" />
+                          <span className="truncate">{a.name || a.artifact_id}{a.size ? ` · ${(a.size / 1024).toFixed(1)} KB` : ""}</span>
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })() : null}
                 {m.meta && (() => {
                   try {
                     const j = JSON.parse(m.meta);
@@ -1728,7 +1759,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
 
         {activeCoworkJob && (
           <div className="flex items-center justify-between gap-3 border-t border-indigo-500/20 bg-indigo-500/5 px-4 py-2 text-xs text-zinc-600 dark:text-zinc-300">
-            <span>{tl("Cowork run")}: {activeCoworkJob} · {[...entries].reverse().find((m) => m.jobID === activeCoworkJob)?.run?.run_state}</span>
+            <span>{tl("Cowork run")}: {activeCoworkJob} · {runStateLabel([...entries].reverse().find((m) => m.jobID === activeCoworkJob)?.run)}</span>
             <Button variant="outline" className="h-8 px-3" onClick={() => cancelCoworkRun(activeCoworkJob)}>{tl("Cancel task")}</Button>
           </div>
         )}

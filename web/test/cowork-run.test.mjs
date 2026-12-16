@@ -161,3 +161,59 @@ test("work page visibly reconnects and resumes the last cowork event", async (t)
   assert.equal(eventAttempts, 2);
   assert.deepEqual(errors, []);
 });
+
+test("run bar labels the run state and shows run artifacts", async (t) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+  const page = await context.newPage();
+  t.after(() => context.close());
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const run = {
+    job_id: "job-1", run_state: "WAITING_HUMAN_APPROVAL", event_seq: 1, pending_approvals: [],
+    artifacts: [{ artifact_id: "a-1", name: "report.md", media_type: "text/markdown", size: 12 }],
+  };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
+    if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/conversations") return route.fulfill({ json: { conversations: [{ ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" }] } });
+    if (path === "/api/conversations/1/messages") return route.fulfill({ json: { messages: [{ ID: 1, ConvID: 1, Role: "assistant", Content: "Working", Meta: "{}", CreatedAt: "", job_id: "job-1", artifact_ids: [], Run: run }] } });
+    if (path === "/api/conversations/1/turn") return route.fulfill({ json: { turn: null } });
+    if (path === "/api/cowork/run/job-1/events") {
+      return route.fulfill({ status: 200, headers: { "Content-Type": "text/event-stream" }, body: `id: 1\nevent: job_state\ndata: ${JSON.stringify(run)}\n\n` });
+    }
+    return route.fulfill({ json: {} });
+  });
+  const { address, port } = vite.httpServer.address();
+  await page.goto(`http://${address}:${port}/`);
+  await page.getByText("Cowork", { exact: true }).click();
+  await page.getByText("Waiting for approval", { exact: false }).waitFor();
+  await page.getByText("report.md", { exact: false }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("cowork stream failure fails visible instead of spinning forever", async (t) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+  const page = await context.newPage();
+  t.after(() => context.close());
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const run = { job_id: "job-1", run_state: "RUNNING", event_seq: 1, pending_approvals: [] };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
+    if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/conversations") return route.fulfill({ json: { conversations: [{ ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" }] } });
+    if (path === "/api/conversations/1/messages") return route.fulfill({ json: { messages: [{ ID: 1, ConvID: 1, Role: "assistant", Content: "Working", Meta: "{}", CreatedAt: "", job_id: "job-1", artifact_ids: [], Run: run }] } });
+    if (path === "/api/conversations/1/turn") return route.fulfill({ json: { turn: null } });
+    if (path === "/api/cowork/run/job-1/events") return route.fulfill({ status: 502, json: { error: "cowork daemon unreachable" } });
+    return route.fulfill({ json: {} });
+  });
+  const { address, port } = vite.httpServer.address();
+  await page.goto(`http://${address}:${port}/`);
+  await page.getByText("Cowork", { exact: true }).click();
+  await page.getByText("cowork daemon unreachable", { exact: false }).waitFor();
+  assert.deepEqual(errors, []);
+});
