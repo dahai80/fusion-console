@@ -891,8 +891,11 @@ func toolDetail(call chat.ToolCall) string {
 		if args.Repo != "" {
 			detail += " @ " + filepath.Base(args.Repo)
 		}
-		if len(args.Task) > 120 {
-			return detail + ": " + args.Task[:120] + "..."
+		// rune-safe truncation: byte-slicing splits multi-byte characters
+		// and writes invalid UTF-8 into the log (2026-11-23 incident)
+		t := []rune(args.Task)
+		if len(t) > 120 {
+			return detail + ": " + string(t[:120]) + "..."
 		}
 		return detail + ": " + args.Task
 	case "read_artifact":
