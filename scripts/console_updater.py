@@ -23,7 +23,7 @@ import zipfile
 REPO = "dahai80/fusion-console"
 INTERVAL = 600
 SHA = re.compile(r"[a-f0-9]{40}")
-FILES = ("fusion-console", "sidecar/harnessd.py")
+FILES = ("fusion-console",)
 # A download is only cut off when it stops making progress, so a slow link still
 # finishes; the ceiling just bounds a transfer that trickles forever.
 STALL = 60
@@ -172,13 +172,12 @@ class Updater:
             if "sha256:" + digest.hexdigest() != artifact["digest"]:
                 raise RuntimeError("上游构建的 SHA-256 校验失败")
             package = Path(tmp) / "package"
-            (package / "sidecar").mkdir(parents=True)
+            package.mkdir(parents=True)
             with zipfile.ZipFile(archive) as z:
-                for member, dest in [(name, FILES[0]), (FILES[1], FILES[1])]:
-                    if member not in z.namelist():
-                        raise RuntimeError("上游构建缺少 Console 或配套的 sidecar")
-                    with z.open(member) as src, (package / dest).open("wb") as target:
-                        shutil.copyfileobj(src, target)
+                if name not in z.namelist():
+                    raise RuntimeError("release archive is missing the Console binary")
+                with z.open(name) as src, (package / FILES[0]).open("wb") as target:
+                    shutil.copyfileobj(src, target)
             (package / FILES[0]).chmod(0o755)
             (package / "revision").write_text(sha)
             if ready.exists():

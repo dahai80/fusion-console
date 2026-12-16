@@ -1,0 +1,169 @@
+package harness
+
+// Tests for the shared fusion-harness UDS client (v1.6 spec 5.4): the
+// console dials the shared service socket read-only for usage.query /
+// gates.query and managed tool_admit. A fake newline-delimited JSON-RPC
+// server on a temp unix socket stands in for the real daemon.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// startFakeHarness serves one client connection at a time. handler returns
+// the result object (or an error map); a nil result sends {"result":null}.
+func startFakeHarness(t *testing.T, delay time.Duration, handler func(method string, params map[string]any) (any, *RPCError)) (string, func()) {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "fhsock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "harness.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var req struct {
+			ID     int            `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.NewDecoder(conn).Decode(&req); err != nil {
+			return
+		}
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		resp := map[string]any{"id": req.ID}
+		if req.Method == "hello" {
+			resp["result"] = map[string]any{"protocol_version": protocolVersion, "kernel_version": "test"}
+		} else if res, rpcErr := handler(req.Method, req.Params); rpcErr != nil {
+			resp["error"] = map[string]string{"code": rpcErr.Code, "message": rpcErr.Message}
+		} else {
+			resp["result"] = res
+		}
+		_ = json.NewEncoder(conn).Encode(resp)
+	}()
+	return sock, func() { ln.Close(); <-done }
+}
+
+func TestUsageQueryReturnsRows(t *testing.T) {
+	sock, stop := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
+		if method != "usage.query" {
+			t.Errorf("method = %q", method)
+		}
+		if params["group_by"] != "raw" {
+			t.Errorf("group_by = %v", params["group_by"])
+		}
+		return map[string]any{"rows": []map[string]any{
+			{"ts": 1765000000, "session_id": "conv-1", "trace_id": "run-9", "source": "agent:coder",
+				"model": "glm-5", "tokens_in": 100, "tokens_out": 20, "cost_usd": 0.5, "measured": true},
+		}}, nil
+	})
+	defer stop()
+	c := New(sock)
+	rows, err := c.UsageQuery(context.Background(), UsageQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	r := rows[0]
+	if r.Source != "agent:coder" || r.TokensIn != 100 || r.TokensOut != 20 || r.CostUSD != 0.5 || !r.Measured {
+		t.Fatalf("wrong row: %+v", r)
+	}
+}
+
+func TestGatesQueryReturnsStates(t *testing.T) {
+	sock, stop := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
+		if method != "gates.query" {
+			t.Errorf("method = %q", method)
+		}
+		return map[string]any{"gates": []map[string]any{
+			{"name": "budget", "state": "pass", "updated_at": 1765000000},
+			{"name": "L2-write", "state": "pending_approval", "updated_at": 1765000100},
+		}}, nil
+	})
+	defer stop()
+	c := New(sock)
+	gates, err := c.GatesQuery(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gates) != 2 || gates[0].Name != "budget" || gates[0].State != "pass" || gates[1].State != "pending_approval" {
+		t.Fatalf("wrong gates: %+v", gates)
+	}
+}
+
+func TestToolAdmitVerdict(t *testing.T) {
+	sock, stop := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
+		if method != "tool_admit" {
+			t.Errorf("method = %q", method)
+		}
+		return map[string]any{"allowed": false, "reason": "write outside sandbox", "blocked_by": "L2"}, nil
+	})
+	defer stop()
+	c := New(sock)
+	admit, err := c.ToolAdmit(context.Background(), "sess-1", "admin", "write_file", map[string]any{"path": "/etc/hosts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admit.Allowed || admit.Reason != "write outside sandbox" || admit.BlockedBy != "L2" {
+		t.Fatalf("wrong admit: %+v", admit)
+	}
+}
+
+func TestToolAdmitTimeoutDenies(t *testing.T) {
+	sock, stop := startFakeHarness(t, 300*time.Millisecond, func(string, map[string]any) (any, *RPCError) {
+		return map[string]any{"allowed": true}, nil
+	})
+	defer stop()
+	c := New(sock)
+	c.timeout = 50 * time.Millisecond
+	admit, err := c.ToolAdmit(context.Background(), "sess-1", "admin", "shell", nil)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	// Fail-closed: a timed-out admission must never read as allowed.
+	if admit.Allowed {
+		t.Fatalf("timeout must deny, got %+v", admit)
+	}
+}
+
+func TestSocketMissingFailsClosed(t *testing.T) {
+	c := New(filepath.Join(t.TempDir(), "absent.sock"))
+	if _, err := c.UsageQuery(context.Background(), UsageQuery{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	if _, err := c.ToolAdmit(context.Background(), "s", "u", "shell", nil); err == nil {
+		t.Fatal("admit must fail closed when the socket is absent")
+	}
+}
+
+func TestErrorEnvelopeSurfacesTyped(t *testing.T) {
+	sock, stop := startFakeHarness(t, 0, func(string, map[string]any) (any, *RPCError) {
+		return nil, &RPCError{Code: "internal", Message: "usage db locked"}
+	})
+	defer stop()
+	c := New(sock)
+	_, err := c.GatesQuery(context.Background())
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != "internal" {
+		t.Fatalf("err = %v, want typed RPCError", err)
+	}
+}

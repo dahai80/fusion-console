@@ -23,7 +23,6 @@ class UpdaterTest(unittest.TestCase):
         self.archive = io.BytesIO()
         with zipfile.ZipFile(self.archive, "w") as z:
             z.writestr("fusion-console-darwin-arm64", b"binary")
-            z.writestr("sidecar/harnessd.py", b"sidecar")
             z.writestr("../unrequested", b"extra")
         self.data = self.archive.getvalue()
         self.artifact = dict(name="fusion-console-darwin-arm64", expired=False,
@@ -39,7 +38,6 @@ class UpdaterTest(unittest.TestCase):
     def test_matching_digest_and_exact_files(self):
         stage = self.stage()
         self.assertEqual((stage / "fusion-console").read_bytes(), b"binary")
-        self.assertEqual((stage / "sidecar/harnessd.py").read_bytes(), b"sidecar")
         self.assertFalse((self.root / "unrequested").exists())
 
     def test_invalid_digest_leaves_installed_files_alone(self):

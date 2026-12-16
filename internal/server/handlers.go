@@ -17,6 +17,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/agent"
 	"github.com/dahai80/fusion-console/internal/chat"
 	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/harness"
 )
 
 func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request) {
@@ -351,29 +352,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		chatMsgs = append(chatMsgs, chat.Message{Role: m.Role, Content: m.Content})
 	}
 
-	// fusion-harness guard: budget gate + compaction before every LLM call.
-	// Sidecar missing = unguarded chat (logged at startup), never a failure.
-	var budgetSpent, budgetLimit = -1, 0
-	if s.cfg.Harness.Enabled {
-		pre, err := s.harness.PreLLM(req.ConversationID, s.cfg.Harness.BudgetTokens, model, chatMsgs)
-		if err != nil {
-			// Fail-closed (issue #110): a broken guard denies the call, it
-			// never becomes unguarded chat.
-			log.Printf("server: harness pre_llm unavailable, failing closed: %v", err)
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "harness guard unavailable: " + err.Error()})
-			return
-		}
-		{
-			budgetSpent, budgetLimit = pre.Spent, pre.Limit
-			if !pre.Proceed {
-				log.Printf("server: harness denied llm call conv=%d: %s", req.ConversationID, pre.Reason)
-				writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "conversation token budget exceeded: " + pre.Reason})
-				return
-			} else if len(pre.Messages) > 0 {
-				chatMsgs = pre.Messages
-			}
-		}
-	}
+	// v1.6: pre_llm (budget gate + compaction) is fusion-gateway's intercept —
+	// the console keeps no private chat-path guards.
 
 	// From here the turn belongs to the conversation, not to this request:
 	// a dropped stream leaves it running and the browser reconnects to it.
@@ -383,10 +363,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	user := s.auth.User(r)
-	// Budget meter seed (issue #66): the pre_llm gate's spent/limit snapshot.
-	if budgetSpent >= 0 {
-		send(map[string]any{"type": "budget", "spent": budgetSpent, "limit": budgetLimit})
-	}
 	if fallbackNotice != "" {
 		send(map[string]any{"type": "notice", "text": fallbackNotice})
 	}
@@ -463,13 +439,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		})
 		_, _ = s.store.AppendMessage(req.ConversationID, "assistant", full, string(meta))
 		// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
-	}
-	if s.cfg.Harness.Enabled {
-		if spent, _, err := s.harness.PostLLM(req.ConversationID, s.cfg.Harness.BudgetTokens, usage.TokensIn+usage.TokensOut); err != nil {
-			log.Printf("server: harness post_llm unavailable: %v", err)
-		} else {
-			send(map[string]any{"type": "budget", "spent": spent, "limit": s.cfg.Harness.BudgetTokens})
-		}
 	}
 	send(map[string]any{"type": "done"})
 }
@@ -1129,13 +1098,22 @@ func modelBaseURL(p *config.Provider) string {
 	}
 }
 
+// handleCosts serves the cost report from the shared fusion-harness ledger
+// (usage.query over UDS, v1.6 spec 5.4). The console keeps no private cost
+// store. Harness down -> offline envelope (HTTP 200, source "offline"); the
+// frontend shows an offline badge instead of demo data.
 func (s *Server) handleCosts(w http.ResponseWriter, r *http.Request) {
-	report, err := s.store.CostReport(s.auth.User(r))
-	if err != nil {
-		serverError(w, err, http.StatusInternalServerError)
+	tz, ok := viewerTZ(w, r)
+	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"report": report})
+	rows, err := s.harness.UsageQuery(r.Context(), harness.UsageQuery{TzOffsetMin: tz})
+	if err != nil {
+		log.Printf("server: costs offline — harness usage.query failed: %v", err)
+		writeJSON(w, http.StatusOK, map[string]any{"source": "offline", "report": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"source": "harness", "report": usageCostReport(rows, tz)})
 }
 
 // handleDashboard serves brain-vs-worker token/cost series for the home
@@ -1149,12 +1127,13 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.store.UsageDashboard(s.auth.User(r), rangeID, tz, s.workerNames()...)
+	rows, err := s.harness.UsageQuery(r.Context(), harness.UsageQuery{TzOffsetMin: tz})
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		log.Printf("server: dashboard offline — harness usage.query failed: %v", err)
+		writeJSON(w, http.StatusOK, map[string]any{"source": "offline", "range": rangeID})
 		return
 	}
-	writeJSON(w, http.StatusOK, data)
+	writeJSON(w, http.StatusOK, usageDashboardView(rows, tz, rangeID, s.workerNames()))
 }
 
 // handleDashboardSeries serves the year of per-day, per-participant token
@@ -1165,12 +1144,13 @@ func (s *Server) handleDashboardSeries(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.store.UsageSeries(s.auth.User(r), tz, s.workerNames()...)
+	rows, err := s.harness.UsageQuery(r.Context(), harness.UsageQuery{TzOffsetMin: tz})
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		log.Printf("server: dashboard series offline — harness usage.query failed: %v", err)
+		writeJSON(w, http.StatusOK, map[string]any{"source": "offline"})
 		return
 	}
-	writeJSON(w, http.StatusOK, data)
+	writeJSON(w, http.StatusOK, usageSeriesView(rows, tz))
 }
 
 // viewerTZ reads the viewer's UTC offset in minutes from ?tz= (JS:
@@ -1208,12 +1188,14 @@ func (s *Server) workerNames() []string {
 // worker with its runtime-detected agent availability plus lifetime spend
 // (source "agent:<name>" in the cost log).
 func (s *Server) handleWorkersStatus(w http.ResponseWriter, r *http.Request) {
-	user := s.auth.User(r)
-	spend, err := s.store.WorkerSpend(user)
+	// Lifetime worker spend comes from the shared harness ledger (v1.6);
+	// harness down leaves the zeros — the tab still shows runtime state.
+	rows, err := s.harness.UsageQuery(r.Context(), harness.UsageQuery{})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		log.Printf("server: worker spend offline — harness usage.query failed: %v", err)
+		rows = nil
 	}
+	spend := usageWorkerSpend(rows)
 	out := []map[string]any{}
 	// Detect() spawns a `--version` subprocess per call; with one CLI shared
 	// by dozens of workers that dominated the request latency. Cache per

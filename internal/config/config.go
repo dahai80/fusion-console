@@ -247,11 +247,16 @@ type ServerConfig struct {
 	DataDir string `json:"data_dir"`
 }
 
-// HarnessConfig controls the fusion-harness sidecar guarding the chat
-// pipeline (compaction + per-conversation token budget).
+// HarnessConfig points at the shared fusion-harness service (v1.6 spec 5.4):
+// the console spawns no sidecar — dashboard reads go to usage.query /
+// gates.query over the service UDS, and managed tool admission uses
+// tool_admit. An empty SocketPath resolves FUSION_HARNESS_SOCKET then
+// $FUSION_HOME/run/harness.sock. Chat-path pre/post-LLM guards belong to
+// fusion-gateway; BudgetTokens is legacy (kept for config round-trip).
 type HarnessConfig struct {
-	Enabled      bool `json:"enabled"`
-	BudgetTokens int  `json:"budget_tokens"` // per conversation; 0 = unlimited
+	Enabled      bool   `json:"enabled"`
+	BudgetTokens int    `json:"budget_tokens"` // legacy; accounting moved to the harness service
+	SocketPath   string `json:"socket_path"`
 }
 
 // RagConfig is the optional fusion-rag knowledge base integration. Nothing

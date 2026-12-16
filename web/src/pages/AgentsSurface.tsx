@@ -7,15 +7,18 @@ import { tl } from "../i18n";
 
 // One compact figure: today's spend. GET /api/costs returns per-day rows with
 // no server-side today aggregate, so bucket client-side. The server buckets
-// `day` by UTC (substr on SQLite CURRENT_TIMESTAMP), so match that here —
-// using the local-day string would show $0.00 for early-morning UTC+8 use.
+// `day` in the viewer's time zone (tz param), so compare the local day string.
 function TodayCost() {
   const [usd, setUsd] = useState<number | null>(null);
   useEffect(() => {
     let stopped = false;
     const load = () => api.costs().then((r) => {
       if (stopped) return;
-      const today = new Date().toISOString().slice(0, 10);
+      // Shared harness offline (v1.6): show "—", never a fake $0.00.
+      if (r.source === "offline") { setUsd(null); return; }
+      // /api/costs buckets days in the viewer's time zone (tz param), so
+      // compare against the local calendar day, not UTC.
+      const today = new Date().toLocaleDateString("sv");
       const rows = (r.report ?? []) as { day?: string; cost_usd?: number }[];
       setUsd(rows.filter((c) => c.day === today).reduce((s, c) => s + (c.cost_usd ?? 0), 0));
     }).catch(() => { if (!stopped) setUsd(null); });

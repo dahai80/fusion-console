@@ -3,10 +3,10 @@
 #
 # One command does the whole release; every step fails loudly:
 #   1. Preflight: clean tree, webdist fresh, gh authed
-#   2. Package:   scripts/package.sh (console+gateway, startup, sidecar, DMG)
+#   2. Package:   scripts/package.sh (console+gateway, startup, DMG)
 #   3. Verify:    every archive must contain the console, the gateway binary,
-#                 a startup launcher, the sidecar and config.yaml — refuse to
-#                 publish anything else
+#                 a startup launcher and config.yaml — refuse to publish
+#                 anything else
 #   4. Publish:   git tag + gh release create, upload every dist artifact,
 #                 then verify uploaded sizes byte-match local files
 #
@@ -76,7 +76,6 @@ verify_archive() {
         echo "$listing" | grep -qE "/(fusion-console|fusion-console\.exe)$" || die "$archive: console binary missing"
         echo "$listing" | grep -qE "/(fusion-gateway|fusion-gateway\.exe)$" || die "$archive: gateway binary missing"
         echo "$listing" | grep -qE "/(startup\.sh|startup\.cmd)$" || die "$archive: startup launcher missing"
-        echo "$listing" | grep -q "harnessd.py" || die "$archive: sidecar/harnessd.py missing"
         echo "$listing" | grep -q "config.yaml" || die "$archive: gateway config.yaml missing"
     fi
     log "verified $(basename "$archive")"

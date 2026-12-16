@@ -25,7 +25,16 @@ export function useTokenUsage(range: UsageRange, enabled = true) {
       loading = true;
       try {
         const result = await api.dashboard(range);
-        if (active) { setReply(result); setFailure(undefined); }
+        if (active) {
+          // Shared harness offline (v1.6): show the offline note, never zeros.
+          if (result.source === "offline") {
+            setReply(undefined);
+            setFailure({ range, message: tl("用量数据离线 — harness 服务不可达") });
+          } else {
+            setReply(result);
+            setFailure(undefined);
+          }
+        }
       } catch (e) {
         if (active) setFailure({ range, message: (e as Error).message });
       } finally { loading = false; }

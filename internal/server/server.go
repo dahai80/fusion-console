@@ -31,7 +31,7 @@ type Server struct {
 	agentSema        chan struct{}                // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
 	approvals        sync.Map                     // confirm-mode dispatch gates: id -> chan bool
 	turns            chatTurnRegistry             // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
-	harness          *harness.Client              // fusion-harness sidecar (chat guards)
+	harness          *harness.Client              // shared fusion-harness service client (usage.query / gates.query / tool_admit)
 	lookupGatewayKey func(string) (string, error) // test seam over config.GetAPIKey (#147)
 	autoToken        string                       // one-time auto-login token for --open; empty = disabled
 	ragInstall       ragInstallState              // background fusion-rag install job (zero value = idle)
@@ -79,7 +79,7 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 		models:      chat.NewModelList(),
 		agents:      map[string]agent.Adapter{},
 		agentSema:   make(chan struct{}, maxConcurrentAgentRuns),
-		harness:     harness.New(),
+		harness:     harness.New(cfg.Harness.SocketPath),
 		verLast:     map[string]string{},
 		verCache:    map[string]verCacheEntry{},
 		dispatchTok: dispatchToken(cfgDir),
@@ -118,7 +118,6 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/health", s.handleHealth)
 	s.consoleUpdateRoutes(m)
 	m.HandleFunc("GET /api/memory/status", s.handleMemoryStatus)
-	m.HandleFunc("GET /api/harness/report", s.auth.Require(s.handleHarnessReport))
 	m.HandleFunc("GET /api/mlx/status", s.handleMLXStatus)
 	m.HandleFunc("POST /api/mlx/op", s.handleMLXOp)
 	m.HandleFunc("POST /api/login", s.handleLogin)

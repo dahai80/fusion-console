@@ -286,7 +286,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ provider_id: provider }),
     }),
-  costs: () => req<{ report: Record<string, unknown>[] }>("/api/costs"),
+  costs: () =>
+    req<{ source?: string; report: Record<string, unknown>[] }>(
+      `/api/costs?tz=${-new Date().getTimezoneOffset()}`,
+    ),
   // Today / 7 / 30 days are the viewer's calendar days, not UTC's.
   dashboard: (range: UsageRange) =>
     req<DashboardData>(`/api/dashboard?range=${encodeURIComponent(range)}&tz=${-new Date().getTimezoneOffset()}`),
@@ -1042,6 +1045,7 @@ export type UsageParticipant = {
   role: "brain" | "worker"; name: string; records: number; measured: number; tokens_in: number; tokens_out: number;
 };
 export type UsageSeriesData = {
+  source?: string;
   tz_offset_min: number;
   today: string;
   start: string;
@@ -1051,6 +1055,7 @@ export type UsageSeriesData = {
   hours: { today: number[]; yesterday: number[] };
 };
 export type DashboardData = {
+  source?: string;
   start: string;
   end: string;
   daily: { day: string; tokens: number; measured: number }[];

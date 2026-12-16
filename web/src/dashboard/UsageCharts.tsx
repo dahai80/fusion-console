@@ -27,7 +27,15 @@ export function useUsageSeries(enabled: boolean) {
       loading = true;
       try {
         const reply = await api.dashboardSeries();
-        if (alive) { setData(reply); setError(""); }
+        if (alive) {
+          if (reply.source === "offline") {
+            setData(undefined);
+            setError(tl("用量数据离线 — harness 服务不可达"));
+          } else {
+            setData(reply);
+            setError("");
+          }
+        }
       } catch (e) {
         if (alive) setError((e as Error).message);
       } finally { loading = false; }

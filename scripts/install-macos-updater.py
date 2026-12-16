@@ -46,8 +46,6 @@ def check_existing_job(job, binary, url, port):
     with urllib.request.urlopen(url + "/api/health", timeout=4) as r:
         if not update.SHA.fullmatch(json.load(r).get("revision", "")):
             raise RuntimeError("Install an updater-capable Console build, then restart the job and rerun this command.")
-    if not (binary.parent / update.FILES[1]).is_file():
-        raise RuntimeError("Install the matching sidecar/harnessd.py alongside the Console executable.")
 
 
 def install(console_plist):
