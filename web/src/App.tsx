@@ -156,8 +156,8 @@ function Shell() {
   }, [page, user]);
 
   useEffect(() => {
-    // One-time auto-login token (console launched with --open puts it in the
-    // URL); redeem it, then strip it from the address bar.
+    // Auto-login: --open now uses /api/autologin/exchange (server-side redirect
+    // sets HttpOnly cookie). Legacy ?fc_token= still works for old bookmarks.
     const params = new URLSearchParams(window.location.search);
     const token = params.get("fc_token");
     const stripToken = () => {

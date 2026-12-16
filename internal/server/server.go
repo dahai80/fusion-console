@@ -125,6 +125,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/mlx/op", s.handleMLXOp)
 	m.HandleFunc("POST /api/login", s.handleLogin)
 	m.HandleFunc("POST /api/autologin", s.handleAutoLogin)
+	m.HandleFunc("GET /api/autologin/exchange", s.handleAutoLoginExchange)
 	m.HandleFunc("POST /api/logout", s.handleLogout)
 	m.HandleFunc("GET /api/me", s.auth.Require(s.handleMe))
 	m.HandleFunc("GET /api/gateway/status", s.auth.Require(s.handleGatewayStatus))
@@ -370,6 +371,31 @@ func (s *Server) handleAutoLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("server: auto-login ok user=%s (one-time token)", u.Name)
 	writeJSON(w, http.StatusOK, map[string]any{"user": u.Name})
+}
+
+// handleAutoLoginExchange redeems the one-time token via a GET redirect.
+// The browser opens /api/autologin/exchange?code=<token>; the server
+// validates the code, sets the session cookie (HttpOnly), and 302-redirects
+// to /. The token never touches JavaScript and the redirect clears the URL.
+func (s *Server) handleAutoLoginExchange(w http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("code")
+	if code == "" || s.autoToken == "" || code != s.autoToken {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	if len(s.cfg.Users) == 0 {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	u := s.cfg.Users[0]
+	s.autoToken = "" // one-time use
+	if err := s.auth.LoginHash(w, r, u.Name); err != nil {
+		log.Printf("server: auto-login exchange failed: %v", err)
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	log.Printf("server: auto-login exchange ok user=%s (one-time token, redirect)", u.Name)
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

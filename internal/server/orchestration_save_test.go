@@ -24,7 +24,7 @@ func saveOrchestration(t *testing.T, s *Server, body string) *httptest.ResponseR
 // orchestration save once the chosen agent was disabled).
 func TestSaveOrchestrationBrainAgentPinned(t *testing.T) {
 	s := &Server{
-		cfg:    &config.Config{Orchestrator: config.DefaultOrchestrator()},
+		cfg:    &config.Config{Orchestrator: config.DefaultOrchestrator(), Features: config.FeaturesConfig{ManagedAgent: true}},
 		cfgDir: t.TempDir(),
 		// claude disabled in Agent tools: only codex is registered.
 		agents: map[string]agent.Adapter{"codex": agent.NewFor("codex", "", "codex")},
@@ -49,7 +49,7 @@ func TestSaveOrchestrationBrainAgentPinned(t *testing.T) {
 // agent brain and stored verbatim.
 func TestSaveOrchestrationBrainAgentFusionCode(t *testing.T) {
 	s := &Server{
-		cfg:    &config.Config{Orchestrator: config.DefaultOrchestrator()},
+		cfg:    &config.Config{Orchestrator: config.DefaultOrchestrator(), Features: config.FeaturesConfig{ManagedAgent: true}},
 		cfgDir: t.TempDir(),
 		agents: map[string]agent.Adapter{"fusion-code": agent.NewFor("fusion-code", "", "fusion-code")},
 	}
@@ -63,7 +63,7 @@ func TestSaveOrchestrationBrainAgentFusionCode(t *testing.T) {
 }
 
 func TestSaveOrchestrationBrainModeValidated(t *testing.T) {
-	s := &Server{cfg: &config.Config{Orchestrator: config.DefaultOrchestrator()}, cfgDir: t.TempDir(), agents: map[string]agent.Adapter{}}
+	s := &Server{cfg: &config.Config{Orchestrator: config.DefaultOrchestrator(), Features: config.FeaturesConfig{ManagedAgent: true}}, cfgDir: t.TempDir(), agents: map[string]agent.Adapter{}}
 	for _, mode := range []string{"", "chat", "agent"} {
 		if rec := saveOrchestration(t, s, `{"mode":"confirm","brain_mode":"`+mode+`"}`); rec.Code != http.StatusOK {
 			t.Fatalf("brain_mode %q: status = %d, body %s", mode, rec.Code, rec.Body.String())

@@ -91,7 +91,7 @@ func main() {
 		if err != nil {
 			log.Printf("console: auto-login setup failed: %v", err)
 		} else {
-			url = fmt.Sprintf("http://%s/?fc_token=%s", addr, url)
+			url = fmt.Sprintf("http://%s/api/autologin/exchange?code=%s", addr, url)
 			if !hasEnabledProvider(cfg) {
 				// First run: land directly in the guided setup wizard.
 				url += "&onboard=1"
