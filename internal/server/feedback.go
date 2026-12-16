@@ -23,7 +23,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/dahai80/fusion-console/internal/chat"
@@ -51,9 +50,7 @@ type feedbackDraft struct {
 	Component string `json:"component"`
 }
 
-// feedbackLastDrafts keeps the newest brain draft per conversation so the
 // chat suggestion card can pick it up (draft path).
-var feedbackLastDrafts sync.Map
 
 func feedbackComponentRepo(c string) string {
 	if repo, ok := feedbackRepos[c]; ok {
@@ -204,20 +201,6 @@ func parseFeedbackDraft(reply, rough, component string) (feedbackDraft, error) {
 		return feedbackDraft{Title: reply, Steps: "n/a", Expect: "n/a", Actual: rough, Component: component}, nil
 	}
 	return feedbackDraft{}, fmt.Errorf("brain reply was not a valid draft — try again")
-}
-
-// handleFeedbackDraftLatest returns the newest drafted feedback issue for a
-// conversation (the chat suggestion card fetches it after the tool fires).
-func (s *Server) handleFeedbackDraftLatest(w http.ResponseWriter, r *http.Request) {
-	var convID int64
-	if v := r.URL.Query().Get("conversation_id"); v != "" {
-		fmt.Sscanf(v, "%d", &convID)
-	}
-	if d, ok := feedbackLastDrafts.Load(convID); ok {
-		writeJSON(w, http.StatusOK, d.(feedbackDraft))
-		return
-	}
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no draft for this conversation"})
 }
 
 // handleFeedbackSubmit files the issue with the gh CLI. Fail visible: gh

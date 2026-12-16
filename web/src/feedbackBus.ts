@@ -43,9 +43,3 @@ export function notifyFeedbackError(message: string) {
     markSeen(sig);
     window.dispatchEvent(new CustomEvent("fc:feedback-error", { detail: { text } }));
 }
-
-// notifyFeedbackSuggestion fires after the brain's suggest_feedback tool ran
-// (trigger path 3); the toast host offers the fetched draft on the page.
-export function notifyFeedbackSuggestion(draft: { title: string; steps: string; expect: string; actual: string; extra: string; component: string }) {
-    window.dispatchEvent(new CustomEvent("fc:feedback-suggest", { detail: { draft } }));
-}

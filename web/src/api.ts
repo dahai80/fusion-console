@@ -296,11 +296,6 @@ export const api = {
   // Year of per-day, per-participant tokens bucketed in the viewer's time zone.
   dashboardSeries: () =>
     req<UsageSeriesData>(`/api/dashboard/series?tz=${-new Date().getTimezoneOffset()}`),
-  approve: (id: string, approve: boolean) =>
-    req<{ ok: boolean }>(`/api/approvals/${encodeURIComponent(id)}`, {
-      method: "POST",
-      body: JSON.stringify({ approve }),
-    }),
   gatewayStatus: () =>
     req<{
       base_url: string;
@@ -407,8 +402,6 @@ export const api = {
   feedbackEnv: () => req<Record<string, string>>("/api/feedback/env"),
   feedbackDraft: (rough: string, component: string) =>
     req<FeedbackDraft>("/api/feedback/draft", { method: "POST", body: JSON.stringify({ rough, component }) }),
-  feedbackDraftLatest: (conversationId: number) =>
-    req<FeedbackDraft>(`/api/feedback/draft_latest?conversation_id=${conversationId}`),
   feedbackSubmit: (component: string, title: string, body: string) =>
     req<{ url: string; repo: string }>("/api/feedback/submit", { method: "POST", body: JSON.stringify({ component, title, body }) }),
   marketRegistry: () => req<MarketRegistry>("/api/market/registry"),

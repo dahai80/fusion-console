@@ -40,18 +40,6 @@ func TestFreshInstallHasNoCostTables(t *testing.T) {
 			t.Fatalf("fresh install created %s", name)
 		}
 	}
-	if _, err := s.UsageDashboard("admin", "all", 0); err != nil {
-		t.Fatalf("UsageDashboard without legacy table: %v", err)
-	}
-	if _, err := s.UsageSeries("admin", 0); err != nil {
-		t.Fatalf("UsageSeries without legacy table: %v", err)
-	}
-	if got, err := s.CostReport("admin"); err != nil || len(got) != 0 {
-		t.Fatalf("CostReport without legacy table: %+v %v", got, err)
-	}
-	if got, err := s.WorkerSpend("admin"); err != nil || len(got) != 0 {
-		t.Fatalf("WorkerSpend without legacy table: %+v %v", got, err)
-	}
 	if got, err := s.WeeklyReport("admin", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), nil); err != nil || len(got) != 0 {
 		t.Fatalf("WeeklyReport without legacy table: %+v %v", got, err)
 	}
@@ -89,9 +77,19 @@ func TestCostLedgerUpgradeRetiresAfterThirtyDays(t *testing.T) {
 	if costTableExists(t, s, "cost_log") || !costTableExists(t, s, "cost_legacy_ro") {
 		t.Fatal("upgrade did not rename cost_log to cost_legacy_ro")
 	}
-	rows, err := s.CostReport("admin")
-	if err != nil || len(rows) != 1 || rows[0]["tokens_in"].(int64) != 100 {
-		t.Fatalf("upgraded ledger unreadable: %+v %v", rows, err)
+	rows, err := s.queryLegacyCost(`SELECT tokens_in FROM cost_legacy_ro`)
+	if err != nil {
+		t.Fatalf("upgraded ledger unreadable: %v", err)
+	}
+	var tokens int
+	for rows.Next() {
+		if err := rows.Scan(&tokens); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows.Close()
+	if tokens != 100 {
+		t.Fatalf("upgraded ledger unreadable: tokens=%d", tokens)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -115,8 +113,12 @@ func TestCostLedgerUpgradeRetiresAfterThirtyDays(t *testing.T) {
 	if costTableExists(t, s, "cost_legacy_ro") {
 		t.Fatal("legacy ledger survived its 30-day retirement")
 	}
-	if got, err := s.CostReport("admin"); err != nil || len(got) != 0 {
-		t.Fatalf("expired CostReport: %+v %v", got, err)
+	// queryLegacyCost yields nil rows (no error) once cost_legacy_ro is gone.
+	if rows2, err := s.queryLegacyCost(`SELECT 1 FROM cost_legacy_ro`); rows2 != nil || err != nil {
+		if rows2 != nil {
+			rows2.Close()
+		}
+		t.Fatalf("expected nil rows after retirement: rows=%v err=%v", rows2, err)
 	}
 }
 

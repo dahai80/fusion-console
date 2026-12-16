@@ -30,7 +30,7 @@ import { api, streamPOST, ApiError, streamCoworkRun, type AgentInfo, type ChatTu
 import { applyAgentEvent, applyChatEvent, approvalAfter, createPacer, emptyTurn, followDelay, FOLLOW_MAX_FAILURES, isNetworkError, messageEntry, newTurnId, replayTurn, type ChatEntry, type TurnKind, type TurnView } from "../chatTurn";
 import { mergeEntries, sameRows, settleLocal, supersedeWith } from "../chatTimeline";
 import { useStudio, StudioStatusCard } from "../StudioBootstrap";
-import { notifyFeedbackError, notifyFeedbackSuggestion } from "../feedbackBus";
+import { notifyFeedbackError } from "../feedbackBus";
 import { Button, ConfirmDialog, Input, PromptDialog, Select, Textarea, type ConfirmRequest, type PromptRequest } from "../components/ui";
 import RunDrawer from "../components/RunDrawer";
 import DispatchPanel from "../components/DispatchPanel";
@@ -210,17 +210,8 @@ const composerRef = useRef<HTMLTextAreaElement>(null);
     if (!approval || approvalBusy) return;
     setApprovalBusy(true);
     try {
-      if (approval.jobID) {
-        await api.decideCoworkApproval(approval.id, ok ? "approve" : "reject", approval.version ?? 0);
-        setApproval(null);
-      } else {
-        try {
-          await api.approve(approval.id, ok);
-        } catch {
-          /* gate also resolves via timeout */
-        }
-        setApproval(null);
-      }
+      await api.decideCoworkApproval(approval.id, ok ? "approve" : "reject", approval.version ?? 0);
+      setApproval(null);
     } catch (ex) {
       const error = ex as ApiError;
       setErr(error.message);
@@ -1081,12 +1072,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           });
         }
         if (ev.type === "budget") setBudget({ spent: (ev.spent as number) ?? 0, limit: (ev.limit as number) ?? 0 });
-        // Feedback trigger paths: stream errors offer to draft an issue; the
-        // suggest_feedback tool fetches the stashed brain draft for the card.
+        // Feedback trigger path: stream errors offer to draft an issue.
         if (ev.type === "error") { sawError = true; notifyFeedbackError(String(ev.text ?? "")); }
-        if (ev.type === "tool" && ev.tool === "suggest_feedback") {
-          api.feedbackDraftLatest(idx).then((d) => notifyFeedbackSuggestion(d)).catch(() => {});
-        }
       }, ctl.signal);
       reveal.flushNow();
       await settleSent(idx, sawError);

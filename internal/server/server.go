@@ -235,7 +235,6 @@ func (s *Server) routes() {
 	// toasts, and the feedback draft suggestion card all land here).
 	m.HandleFunc("GET /api/feedback/env", s.auth.Require(s.handleFeedbackEnv))
 	m.HandleFunc("POST /api/feedback/draft", s.auth.Require(s.handleFeedbackDraft))
-	m.HandleFunc("GET /api/feedback/draft_latest", s.auth.Require(s.handleFeedbackDraftLatest))
 	m.HandleFunc("POST /api/feedback/submit", s.auth.Require(s.handleFeedbackSubmit))
 	// Skills Market: fusion-skills registry consumer (Agents -> Skills -> Market).
 	m.HandleFunc("GET /api/market/registry", s.auth.Require(s.handleMarketRegistry))

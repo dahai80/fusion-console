@@ -51,8 +51,6 @@ async function openConsole(t, { chatEvent, respondToDraft }) {
       case "/api/feedback/draft":
         drafts.push(request.postDataJSON());
         return route.fulfill(await respondToDraft(drafts.length));
-      case "/api/feedback/draft_latest":
-        return route.fulfill({ json: draft });
       case "/api/feedback/submit":
         submissions.push(request.postDataJSON());
         return route.fulfill({ json: { repo: "dahai80/fusion-console", url: "https://example.test/issues/1" } });
@@ -142,13 +140,12 @@ test("an automatic draft error keeps the context for retry and submitting still 
   assert.ok(submissions[0].body.includes(errorText));
 });
 
-test("opening a brain suggestion shows the draft without generating it again", async (t) => {
-  const { page, drafts, submissions } = await openConsole(t, {
+test("a suggest_feedback tool event no longer opens a suggestion card (brain tools removed in v1.6)", async (t) => {
+  const { page } = await openConsole(t, {
     chatEvent: { type: "tool", tool: "suggest_feedback", status: "progress" },
     respondToDraft: () => ({ json: draft }),
   });
-  await page.getByRole("button", { name: "查看并提交" }).click();
-  assert.equal(await issueTitle(page).inputValue(), draft.title);
-  assert.deepEqual(drafts, []);
-  assert.deepEqual(submissions, []);
+  await page.getByRole("button", { name: "查看并提交" }).waitFor({ state: "hidden", timeout: 1500 }).catch(() => {
+    throw new Error("suggestion card appeared for a removed brain tool");
+  });
 });

@@ -4,8 +4,7 @@ import { api, type FeedbackDraft } from "./api";
 
 import { tl } from "./i18n";
 export type FeedbackEntry =
-    | { kind: "error"; text: string }
-    | { kind: "suggestion"; draft: FeedbackDraft };
+    | { kind: "error"; text: string };
 
 const COMPONENTS = [
     { id: "console", get label() { return tl("fusion-console（本控制台）"); } },
@@ -31,6 +30,12 @@ const KINDS: { id: FbKind; label: string; desc: string; icon: typeof Bug }[] = [
 ];
 
 const EMPTY: FeedbackDraft = { title: "", steps: "", expect: "", actual: "", extra: "", component: "console" };
+
+// Feedback drafts can name any console-managed component; an unknown id
+// (e.g. from an older stored draft) falls back to this console.
+function withValidComponent(draft: FeedbackDraft): FeedbackDraft {
+    return COMPONENTS.some((c) => c.id === draft.component) ? draft : { ...draft, component: EMPTY.component };
+}
 const HISTORY_KEY = "fc-feedback-history";
 
 type HistoryRow = { title: string; repo: string; url?: string; when: number; state: "submitted" | "draft" };
@@ -43,15 +48,11 @@ function loadHistory(): HistoryRow[] {
     }
 }
 
-function withValidComponent(draft: FeedbackDraft): FeedbackDraft {
-    return COMPONENTS.some((c) => c.id === draft.component) ? draft : { ...draft, component: EMPTY.component };
-}
-
 export default function FeedbackPage({ entry, onClose }: { entry?: FeedbackEntry; onClose?: () => void }) {
     const [kind, setKind] = useState<FbKind>("bug");
     const initialError = entry?.kind === "error" ? entry.text : "";
     const [rough, setRough] = useState(initialError);
-    const [draft, setDraft] = useState<FeedbackDraft>(() => entry?.kind === "suggestion" ? withValidComponent(entry.draft) : EMPTY);
+    const [draft, setDraft] = useState<FeedbackDraft>(EMPTY);
     const [env, setEnv] = useState<Record<string, string>>({});
     const [filling, setFilling] = useState(false);
     const [submitting, setSubmitting] = useState(false);
