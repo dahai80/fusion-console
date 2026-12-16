@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,33 +24,11 @@ import (
 // generated files are removed when the run's context ends.
 
 // claudeSettingsOverride writes a settings file with an env block carrying
-// the ANTHROPIC_* overrides from env (plus the FUSION_* credential family
-// for fusion-code, which reads FUSION_CLIENT_KEY / FUSION_AUTH_TOKEN /
-// FUSION_BASE_URL instead of ANTHROPIC_*). Returns the path ("" = no
-// override) and a cleanup func that is always safe to call.
+// the ANTHROPIC_*/FUSION_* provider overrides. Thin wrapper over
+// claudeRunSettings (which also carries managed hooks); returns the path
+// ("" = no override) and a cleanup func that is always safe to call.
 func claudeSettingsOverride(env map[string]string) (string, func(), error) {
-	noop := func() {}
-	if env == nil || env["ANTHROPIC_BASE_URL"] == "" {
-		return "", noop, nil
-	}
-	overrides := map[string]string{}
-	for k, v := range env {
-		if strings.HasPrefix(k, "ANTHROPIC_") ||
-			k == "FUSION_BASE_URL" || k == "FUSION_AUTH_TOKEN" || k == "FUSION_CLIENT_KEY" {
-			overrides[k] = v
-		}
-	}
-	f, err := os.CreateTemp("", "fc-claude-settings-*.json")
-	if err != nil {
-		return "", noop, fmt.Errorf("claude settings temp file: %w", err)
-	}
-	err = json.NewEncoder(f).Encode(map[string]any{"env": overrides})
-	closeErr := f.Close()
-	if err != nil || closeErr != nil {
-		os.Remove(f.Name())
-		return "", noop, fmt.Errorf("claude settings write: %v", err)
-	}
-	return f.Name(), func() { os.Remove(f.Name()) }, nil
+	return claudeRunSettings(env, nil)
 }
 
 // codexHomeOverride writes a per-run CODEX_HOME whose config.toml pins the

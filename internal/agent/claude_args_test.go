@@ -3,7 +3,10 @@ package agent
 import "testing"
 
 func TestClaudeArgsAppendSystemPrompt(t *testing.T) {
-	args := claudeArgs("claude", RunOpts{Task: "do work", AppendSystemPrompt: "CAVEMAN MODE ACTIVE"})
+	args, err := claudeArgs("claude", RunOpts{Task: "do work", AppendSystemPrompt: "CAVEMAN MODE ACTIVE"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	found := false
 	for i, a := range args {
 		if a == "--append-system-prompt" {
@@ -22,7 +25,10 @@ func TestClaudeArgsAppendSystemPrompt(t *testing.T) {
 }
 
 func TestClaudeArgsNoSystemPromptByDefault(t *testing.T) {
-	args := claudeArgs("claude", RunOpts{Task: "do work"})
+	args, err := claudeArgs("claude", RunOpts{Task: "do work"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, a := range args {
 		if a == "--append-system-prompt" {
 			t.Errorf("flag must be absent without AppendSystemPrompt: %v", args)
@@ -31,10 +37,13 @@ func TestClaudeArgsNoSystemPromptByDefault(t *testing.T) {
 }
 
 func TestClaudeArgsFullComposition(t *testing.T) {
-	args := claudeArgs("fusion-code", RunOpts{
+	args, err := claudeArgs("fusion-code", RunOpts{
 		Task: "t", PermissionMode: "bypassPermissions", Model: "glm-5",
 		AppendSystemPrompt: "rules",
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"-p", "t", "--output-format", "stream-json", "--verbose",
 		"--permission-mode", "bypassPermissions", "--model", "glm-5",
 		"--append-system-prompt", "rules"}
@@ -49,9 +58,12 @@ func TestClaudeArgsFullComposition(t *testing.T) {
 }
 
 func TestClaudeArgsResume(t *testing.T) {
-	args := claudeArgs("claude", RunOpts{
+	args, err := claudeArgs("claude", RunOpts{
 		Task: "t", PermissionMode: "bypassPermissions", ResumeSessionID: "abc-123",
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"-p", "t", "--output-format", "stream-json", "--verbose",
 		"--resume", "abc-123", "--permission-mode", "bypassPermissions"}
 	if len(args) != len(want) {

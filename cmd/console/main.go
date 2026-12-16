@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"flag"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/dahai80/fusion-console/internal/auth"
 	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/harness"
 	"github.com/dahai80/fusion-console/internal/server"
 	"github.com/dahai80/fusion-console/internal/store"
 )
@@ -27,6 +29,14 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 
 	log.SetOutput(os.Stdout)
+
+	// tooladmit subcommand: the managed PreToolUse hook executable (v1.6
+	// spec 5.3). claude-family CLIs run it synchronously before every tool
+	// call; the exit code is the verdict (0 allow, 2 deny).
+	if len(os.Args) > 1 && os.Args[1] == "tooladmit" {
+		runToolAdmitCmd(os.Args[2:])
+		return
+	}
 
 	openBrowser := flag.Bool("open", true, "open the default browser with one-time auto-login after start (use -open=false on headless hosts)")
 	flag.Parse()
@@ -254,4 +264,21 @@ func ensureFirstAdmin(cfg *config.Config, dir string) error {
 	log.Printf("console: FIRST RUN: created user 'admin' with %s password", source)
 	log.Printf("console: change it after first login (see README)")
 	return nil
+}
+
+// runToolAdmitCmd implements the managed PreToolUse hook: hook JSON on
+// stdin, verdict as the exit code (0 allow, 2 deny), denial reason on
+// stderr. Fail-closed: any error denies (timeout default deny, spec 5.3).
+func runToolAdmitCmd(args []string) {
+	fs := flag.NewFlagSet("tooladmit", flag.ContinueOnError)
+	socket := fs.String("socket", "", "fusion-harness service UDS socket (empty = default resolution)")
+	wait := fs.Int("timeout", 60, "pending-approval wait cap in seconds (timeout denies)")
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintln(os.Stderr, "fusion-console tooladmit:", err)
+		os.Exit(2)
+	}
+	c := harness.New(*socket)
+	c.Deadline = time.Duration(*wait) * time.Second
+	code := harness.RunToolAdmitHook(context.Background(), c, "", "dispatch", os.Stdin, os.Stderr)
+	os.Exit(code)
 }

@@ -26,11 +26,15 @@ func (a ClaudeCompatAdapter) Detect() bool { return detect(a.Command) }
 // Run implements Adapter.
 func (a ClaudeCompatAdapter) Run(ctx context.Context, opts RunOpts) (<-chan Event, error) {
 	command := orCommand(opts.Command, a.Command)
-	args := claudeArgs(a.Name(), opts)
-	// Provider override: the user's ~/.claude/settings.json env block outranks
-	// the process env, so forced ANTHROPIC_* bindings must ride a --settings
-	// file (higher precedence, per-invocation) instead of the env alone.
-	if settingsPath, cleanup, err := claudeSettingsOverride(opts.Env); err != nil {
+	args, err := claudeArgs(a.Name(), opts)
+	if err != nil {
+		return nil, err
+	}
+	// Per-invocation settings file: the ANTHROPIC_*/FUSION_* provider env
+	// block (the user's ~/.claude/settings.json outranks the process env)
+	// merged with the managed PreToolUse hook when features.managed_agent
+	// routes this run through the harness tool_admit gate.
+	if settingsPath, cleanup, err := claudeRunSettings(opts.Env, opts.Managed); err != nil {
 		return nil, err
 	} else if settingsPath != "" {
 		args = append(args, "--settings", settingsPath)
@@ -43,8 +47,16 @@ func (a ClaudeCompatAdapter) Run(ctx context.Context, opts RunOpts) (<-chan Even
 
 // claudeArgs builds the headless CLI argument list for one run. Split from
 // Run so arg composition (permission mode, provider override, appended
-// system prompt) is unit-testable without spawning a process.
-func claudeArgs(agentName string, opts RunOpts) []string {
+// system prompt) is unit-testable without spawning a process. A managed run
+// rejects bypass flags and pins --permission-mode default (spec 5.3).
+func claudeArgs(agentName string, opts RunOpts) ([]string, error) {
+	mode := opts.PermissionMode
+	if opts.Managed != nil {
+		if err := validateManaged(opts); err != nil {
+			return nil, err
+		}
+		mode = "default"
+	}
 	args := []string{
 		"-p", opts.Task,
 		"--output-format", "stream-json",
@@ -55,8 +67,8 @@ func claudeArgs(agentName string, opts RunOpts) []string {
 		// mode and model flags still apply to the resumed process.
 		args = append(args, "--resume", opts.ResumeSessionID)
 	}
-	if opts.PermissionMode != "" {
-		args = append(args, "--permission-mode", opts.PermissionMode)
+	if mode != "" {
+		args = append(args, "--permission-mode", mode)
 	}
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
@@ -65,7 +77,7 @@ func claudeArgs(agentName string, opts RunOpts) []string {
 		log.Printf("agent: %s: appending system prompt (%d bytes)", agentName, len(opts.AppendSystemPrompt))
 		args = append(args, "--append-system-prompt", opts.AppendSystemPrompt)
 	}
-	return args
+	return args, nil
 }
 
 // parseClaudeJSON parses claude-stream-json lines:

@@ -603,6 +603,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		MaxBudgetTokens: settings.MaxBudgetTokens,
 		Command:         settings.Command,
 		Env:             pEnv,
+		Managed:         s.managedOpts(),
 	}
 	evCh, err := adapter.Run(ctx, opts)
 	if err != nil {

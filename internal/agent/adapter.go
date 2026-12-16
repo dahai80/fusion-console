@@ -127,6 +127,10 @@ type RunOpts struct {
 	// process — a session started in another mode can be resumed into
 	// bypass/plan. claude-family only; other adapters ignore it.
 	ResumeSessionID string
+	// Managed wires the v1.6 managed runner (spec 5.3): every tool call
+	// passes the fusion-harness tool_admit gate via a generated PreToolUse
+	// hook settings file; bypass flags are rejected. Nil = unmanaged.
+	Managed *ManagedOpts
 }
 
 // Adapter is one coding-agent CLI integration.

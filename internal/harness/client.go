@@ -89,6 +89,11 @@ type Admit struct {
 type Client struct {
 	socket  string
 	timeout time.Duration
+	// Hook tuning (tests + the tooladmit subcommand): pollInterval spaces
+	// pending-approval retries; deadline caps the whole hook wait (0 = no
+	// hook-level cap, the caller's context rules).
+	PollInterval time.Duration
+	Deadline     time.Duration
 }
 
 // New returns a client for the socket path ("" resolves the spec default:
@@ -98,7 +103,7 @@ func New(socket string) *Client {
 	if socket == "" {
 		socket = ResolveSocket()
 	}
-	return &Client{socket: socket, timeout: 2 * time.Second}
+	return &Client{socket: socket, timeout: 2 * time.Second, PollInterval: 2 * time.Second}
 }
 
 // Socket reports the configured socket path (test/diagnostics seam).

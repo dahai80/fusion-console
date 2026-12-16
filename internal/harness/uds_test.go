@@ -32,33 +32,40 @@ func startFakeHarness(t *testing.T, delay time.Duration, handler func(method str
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		conn, err := ln.Accept()
-		if err != nil {
-			return
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveConn(conn, t, delay, handler)
 		}
-		defer conn.Close()
-		var req struct {
-			ID     int            `json:"id"`
-			Method string         `json:"method"`
-			Params map[string]any `json:"params"`
-		}
-		if err := json.NewDecoder(conn).Decode(&req); err != nil {
-			return
-		}
-		if delay > 0 {
-			time.Sleep(delay)
-		}
-		resp := map[string]any{"id": req.ID}
-		if req.Method == "hello" {
-			resp["result"] = map[string]any{"protocol_version": protocolVersion, "kernel_version": "test"}
-		} else if res, rpcErr := handler(req.Method, req.Params); rpcErr != nil {
-			resp["error"] = map[string]string{"code": rpcErr.Code, "message": rpcErr.Message}
-		} else {
-			resp["result"] = res
-		}
-		_ = json.NewEncoder(conn).Encode(resp)
 	}()
 	return sock, func() { ln.Close(); <-done }
+}
+
+// serveConn handles one JSON-RPC request on one connection.
+func serveConn(conn net.Conn, t *testing.T, delay time.Duration, handler func(string, map[string]any) (any, *RPCError)) {
+	defer conn.Close()
+	var req struct {
+		ID     int            `json:"id"`
+		Method string         `json:"method"`
+		Params map[string]any `json:"params"`
+	}
+	if err := json.NewDecoder(conn).Decode(&req); err != nil {
+		return
+	}
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	resp := map[string]any{"id": req.ID}
+	if req.Method == "hello" {
+		resp["result"] = map[string]any{"protocol_version": protocolVersion, "kernel_version": "test"}
+	} else if res, rpcErr := handler(req.Method, req.Params); rpcErr != nil {
+		resp["error"] = map[string]string{"code": rpcErr.Code, "message": rpcErr.Message}
+	} else {
+		resp["result"] = res
+	}
+	_ = json.NewEncoder(conn).Encode(resp)
 }
 
 func TestUsageQueryReturnsRows(t *testing.T) {

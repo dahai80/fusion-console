@@ -556,6 +556,31 @@ func (s *Server) dispatchTimeout() time.Duration {
 	return 48 * time.Hour
 }
 
+// managedAdmitWait is the pending-approval wait cap for managed runs
+// (spec 5.3: approval timeout defaults to deny).
+const managedAdmitWait = 60 * time.Second
+
+// managedOpts builds the harness admission wiring for dispatched runs when
+// features.managed_agent is on (v1.6 spec 5.3): every tool call of the
+// claude-family subprocess passes the shared harness tool_admit gate via a
+// generated PreToolUse hook. Off (default) = legacy unmanaged runs.
+func (s *Server) managedOpts() *agent.ManagedOpts {
+	if !s.cfg.Features.ManagedAgent {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		log.Printf("server: managed agent disabled — cannot resolve console binary: %v", err)
+		return nil
+	}
+	socket := s.cfg.Harness.SocketPath
+	return &agent.ManagedOpts{
+		AdmitSocket:  socket,
+		AdmitTimeout: managedAdmitWait,
+		HookCommand:  fmt.Sprintf("%s tooladmit -socket %s -timeout %d", exe, socket, int(managedAdmitWait.Seconds())),
+	}
+}
+
 // maybeAutoContinue is the post-run hook for background runs reporting into
 // a conversation. v1.6: the private brain wake paths are gone — the run
 // receipt (already persisted by the caller) is the last word, and the next
@@ -711,6 +736,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		MaxBudgetTokens: settings.MaxBudgetTokens,
 		Command:         settings.Command,
 		Env:             pEnv,
+		Managed:         s.managedOpts(),
 	}
 	// Caveman default (issue #30): claude-family CLIs get the activation
 	// ruleset as an appended system prompt; other families ride the task.
