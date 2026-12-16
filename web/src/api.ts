@@ -358,15 +358,15 @@ export const api = {
     req<{ enabled: boolean }>("/api/rag/enabled", { method: "POST", body: JSON.stringify({ enabled }) }),
   workersStatus: () => req<{ workers: WorkerStatus[] }>("/api/workers/status"),
   uploadAttachment: (file: File) =>
-    req<{ name: string; size: number; stored: string; path: string }>("/api/attachments", {
+    req<{ name: string; size: number; artifact_id: string }>("/api/attachments", {
       method: "POST",
       body: (() => { const f = new FormData(); f.append("file", file); return f; })(),
     }),
-  readAttachment: (stored: string, offset: number, maxBytes: number) =>
+  readAttachment: (artifactId: string, offset: number, maxBytes: number) =>
     req<{
       stored: string; total: number; offset: number; bytes_read: number;
       next_offset: number; encoding: string; content: string; eof: boolean;
-    }>(`/api/attachments/read?stored=${encodeURIComponent(stored)}&offset=${offset}&max_bytes=${maxBytes}`),
+    }>(`/api/attachments/read?artifact_id=${encodeURIComponent(artifactId)}&offset=${offset}&max_bytes=${maxBytes}`),
   dispatches: () => req<{ dispatches: DispatchRun[]; unread_by_conv: Record<string, number> }>("/api/dispatches"),
   ackDispatches: (conversationId: number) =>
     req<{ ok: boolean }>("/api/dispatches/ack", { method: "POST", body: JSON.stringify({ conversation_id: conversationId }) }),

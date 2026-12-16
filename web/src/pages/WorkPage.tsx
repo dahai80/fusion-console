@@ -120,7 +120,7 @@ function ChatPage({ convs, setConvs, refreshConvs, intent, onIntentDone }: ChatP
   const [providers, setProviders] = useState<Provider[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [input, setInput] = useState("");
-  const [attachments, setAttachments] = useState<{ name: string; size: number; stored: string; path: string }[]>([]);
+  const [attachments, setAttachments] = useState<{ name: string; size: number; artifact_id: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [listening, setListening] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -962,7 +962,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
   };
 
   const withAttachments = (text: string) => text + attachments.map((a) =>
-    `\n\n[attachment: ${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB) — GET /api/attachments/read?stored=${a.stored}&offset=0&max_bytes=65536; follow next_offset until eof, do not read the whole file at once]`).join("");
+    `\n\n[attachment: ${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB) — GET /api/attachments/read?artifact_id=${a.artifact_id}&offset=0&max_bytes=65536; follow next_offset until eof, do not read the whole file at once]`).join("");
 
   // send posts the composer text, or `retry` — a message that was not
   // delivered, re-sent from its bubble (the composer is left alone then).
@@ -986,8 +986,8 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
       await sendSteer(text);
       return;
     }
-    // Attachments pass the stored file path, never the content: the model
-    // pulls segments through the read API (byte-range with continuation
+    // Attachments pass the artifact_id reference, never the content: the
+    // model pulls segments through the read API (byte-range with continuation
     // metadata), so a single call can never push a whole large document into
     // the context and the chat bubble stays small.
     const full = retry === undefined ? withAttachments(text) : text;
@@ -1780,7 +1780,7 @@ const respondTyped = async (messageId: string, decision: "approve" | "reject") =
           {attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {attachments.map((a, i) => (
-                <span key={a.stored + i} className="flex items-center gap-1 rounded-lg bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                <span key={a.artifact_id + i} className="flex items-center gap-1 rounded-lg bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                   <Paperclip size={10} /> {a.name}
                   <button className="ml-0.5 text-zinc-400 hover:text-red-500"
                     onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}>×</button>

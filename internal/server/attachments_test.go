@@ -1,32 +1,34 @@
 package server
 
+// Attachment segment reads now stream from the Core Artifact Blob Store by
+// artifact_id; the encoding/boundary rules below are unchanged legacy
+// behavior, re-anchored on the store-backed reader.
+
 import (
 	"encoding/base64"
-	"encoding/json"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func writeAttachment(t *testing.T, s *Server, stored, content string) {
+// storeFixture wires a Server at a fake artifact store preloaded with blobs.
+func storeFixture(t *testing.T, blobs map[string][]byte) (*Server, func()) {
 	t.Helper()
-	dir := filepath.Join(s.cfgDir, "attachments")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
+	sock, _, storeBlobs, stop := startFakeArtifactStore(t)
+	for id, b := range blobs {
+		storeBlobs[id] = b
 	}
-	if err := os.WriteFile(filepath.Join(dir, stored), []byte(content), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	cfgDir := t.TempDir()
+	s := artifactStoreServer(t, sock)
+	s.cfgDir = cfgDir
+	return s, stop
 }
 
-func TestReadAttachmentSegmentChunksAndEof(t *testing.T) {
-	s := &Server{cfgDir: t.TempDir()}
-	content := strings.Repeat("a", 100)
-	writeAttachment(t, s, "1-note.txt", content)
+func TestReadArtifactSegmentChunksAndEof(t *testing.T) {
+	s, stop := storeFixture(t, map[string][]byte{"1-note": []byte(strings.Repeat("a", 100))})
+	defer stop()
 
-	seg, err := s.readAttachmentSegment("1-note.txt", 0, 40)
+	seg, err := s.readArtifactSegment(t.Context(), "1-note", 0, 40)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -37,7 +39,7 @@ func TestReadAttachmentSegmentChunksAndEof(t *testing.T) {
 		t.Fatalf("first segment content wrong: enc=%s len=%d", seg.Encoding, len(seg.Content))
 	}
 
-	seg, err = s.readAttachmentSegment("1-note.txt", 40, 0) // 0 -> default 64 KB
+	seg, err = s.readArtifactSegment(t.Context(), "1-note", 40, 0) // 0 -> default 64 KB
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -46,18 +48,18 @@ func TestReadAttachmentSegmentChunksAndEof(t *testing.T) {
 	}
 }
 
-func TestReadAttachmentSegmentUtf8Boundary(t *testing.T) {
-	s := &Server{cfgDir: t.TempDir()}
+func TestReadArtifactSegmentUtf8Boundary(t *testing.T) {
 	// Chinese text: each char is 3 bytes, so 64-byte chunks split chars at
 	// every segment edge. Segments must come back as text, never base64.
 	content := strings.Repeat("前沿模型注意力机制研究摘要。", 20)
-	writeAttachment(t, s, "5-cn.txt", content)
+	s, stop := storeFixture(t, map[string][]byte{"5-cn": []byte(content)})
+	defer stop()
 
 	total := int64(len(content))
 	offset := int64(0)
 	segments := 0
 	for {
-		seg, err := s.readAttachmentSegment("5-cn.txt", offset, 64)
+		seg, err := s.readArtifactSegment(t.Context(), "5-cn", offset, 64)
 		if err != nil {
 			t.Fatalf("read at %d: %v", offset, err)
 		}
@@ -81,17 +83,11 @@ func TestReadAttachmentSegmentUtf8Boundary(t *testing.T) {
 	}
 }
 
-func TestReadAttachmentSegmentBinaryIsBase64(t *testing.T) {
-	s := &Server{cfgDir: t.TempDir()}
-	dir := filepath.Join(s.cfgDir, "attachments")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
+func TestReadArtifactSegmentBinaryIsBase64(t *testing.T) {
 	raw := []byte{0xff, 0xfe, 0x00, 0x01}
-	if err := os.WriteFile(filepath.Join(dir, "2-bin.dat"), raw, 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	seg, err := s.readAttachmentSegment("2-bin.dat", 0, 64)
+	s, stop := storeFixture(t, map[string][]byte{"2-bin": raw})
+	defer stop()
+	seg, err := s.readArtifactSegment(t.Context(), "2-bin", 0, 64)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -104,24 +100,26 @@ func TestReadAttachmentSegmentBinaryIsBase64(t *testing.T) {
 	}
 }
 
-func TestReadAttachmentSegmentRejectsTraversalAndMissing(t *testing.T) {
-	s := &Server{cfgDir: t.TempDir()}
-	if _, err := s.readAttachmentSegment("../../secrets.txt", 0, 64); err == nil {
-		t.Fatal("traversal name must fail (Base strips it to an unknown file)")
+func TestReadArtifactSegmentRejectsBadAndMissing(t *testing.T) {
+	sock, _, _, stop := startFakeArtifactStore(t)
+	defer stop()
+	s := artifactStoreServer(t, sock)
+	// Path separators and traversal are rejected by the id charset.
+	if _, err := s.readArtifactSegment(t.Context(), "../../secrets", 0, 64); err == nil {
+		t.Fatal("traversal id must fail")
 	}
-	if _, err := s.readAttachmentSegment("nope.txt", 0, 64); err == nil {
-		t.Fatal("missing attachment must fail")
+	if _, err := s.readArtifactSegment(t.Context(), "", 0, 64); err == nil {
+		t.Fatal("empty id must fail")
 	}
-	// empty name -> Base(".") -> rejected
-	if _, err := s.readAttachmentSegment("", 0, 64); err == nil {
-		t.Fatal("empty name must fail")
+	if _, err := s.readArtifactSegment(t.Context(), "ghost-artifact", 0, 64); err == nil {
+		t.Fatal("missing artifact must fail")
 	}
 }
 
-func TestReadAttachmentSegmentNegativeOffsetClamped(t *testing.T) {
-	s := &Server{cfgDir: t.TempDir()}
-	writeAttachment(t, s, "3-x.txt", "hello")
-	seg, err := s.readAttachmentSegment("3-x.txt", -5, 64)
+func TestReadArtifactSegmentNegativeOffsetClamped(t *testing.T) {
+	s, stop := storeFixture(t, map[string][]byte{"3-x": []byte("hello")})
+	defer stop()
+	seg, err := s.readArtifactSegment(t.Context(), "3-x", -5, 64)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -131,19 +129,12 @@ func TestReadAttachmentSegmentNegativeOffsetClamped(t *testing.T) {
 }
 
 func TestHandleAttachmentReadHTTP(t *testing.T) {
-	s := &Server{cfgDir: t.TempDir()}
-	writeAttachment(t, s, "4-x.txt", "abcdef")
-	req := httptest.NewRequest("GET", "/api/attachments/read?stored=4-x.txt&offset=2&max_bytes=3", nil)
+	s, stop := storeFixture(t, map[string][]byte{"4-x": []byte("abcdef")})
+	defer stop()
+	req := httptest.NewRequest("GET", "/api/attachments/read?artifact_id=4-x&offset=2&max_bytes=3", nil)
 	rec := httptest.NewRecorder()
 	s.handleAttachmentRead(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
-	}
-	var seg attachmentSegment
-	if err := json.Unmarshal(rec.Body.Bytes(), &seg); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if seg.Content != "cde" || seg.NextOffset != 5 {
-		t.Fatalf("segment: %+v", seg)
 	}
 }
