@@ -222,6 +222,9 @@ func (c *coworkClient) newHTTPRequest(ctx context.Context, method, path string, 
 	if method == http.MethodPost {
 		req.Header.Set("Idempotency-Key", randomHex(16))
 	}
+	if key := coworkAPIKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	signer, err := newHMACRequestSigner()
 	if err != nil {
 		return nil, err

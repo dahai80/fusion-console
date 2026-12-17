@@ -167,3 +167,36 @@ func TestCoworkStatusDeskRPC(t *testing.T) {
 		t.Fatalf("status = %+v", status)
 	}
 }
+
+// Upstream cowork web plane requires an API key whenever the daemon sets
+// FUSION_COWORK_WEB_API_KEY — every web-plane request must carry
+// Authorization: Bearer <key> (env override first, then OS keychain).
+func TestCoworkDispatchSendsWebAPIKey(t *testing.T) {
+	t.Setenv("FUSION_COWORK_WEB_API_KEY", "cowork-key-1")
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer cowork-key-1" {
+			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"run_id": "job-1", "status": "queued"})
+	}))
+	client := &coworkClient{cfg: coworkSocketConfig{}}
+	if _, err := client.dispatch("INIT_TRIAGE", map[string]any{}, nil); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+}
+
+func TestCoworkWebAPIKeyEmptyWhenUnset(t *testing.T) {
+	t.Setenv("FUSION_COWORK_WEB_API_KEY", "")
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected authorization %q when no key configured", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"run_id": "job-1", "status": "queued"})
+	}))
+	client := &coworkClient{cfg: coworkSocketConfig{}}
+	if _, err := client.dispatch("INIT_TRIAGE", map[string]any{}, nil); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+}

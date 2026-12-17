@@ -52,6 +52,21 @@ func coworkWebURL(cfg interface{ CoworkWebURL() string }) string {
 	return config.DefaultCoworkWebURL
 }
 
+// coworkAPIKey resolves the cowork web-plane API key. The upstream daemon
+// rejects every /api and /v1 request when it runs with
+// FUSION_COWORK_WEB_API_KEY set, so the console carries the same credential:
+// env override first (same variable name as upstream), then the OS keychain
+// under id "cowork-web-key". Empty means upstream runs without web auth.
+func coworkAPIKey() string {
+	if k := strings.TrimSpace(os.Getenv("FUSION_COWORK_WEB_API_KEY")); k != "" {
+		return k
+	}
+	if k, err := config.GetAPIKey("cowork-web-key"); err == nil {
+		return strings.TrimSpace(k)
+	}
+	return ""
+}
+
 // coworkRPCError is a cowork JSON-RPC error response. Code carries the
 // numeric error.code from the wire; method is filled by call() for the
 // Error() line.

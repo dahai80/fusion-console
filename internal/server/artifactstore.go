@@ -44,6 +44,9 @@ func (a *artifactStore) upload(ctx context.Context, name string, r io.Reader) (s
 	}
 	req.Header.Set("X-Tenant-Id", artifactTenant)
 	req.Header.Set("X-Artifact-Name", name)
+	if key := coworkAPIKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := a.client().Do(req)
 	if err != nil {
@@ -76,6 +79,9 @@ func (a *artifactStore) download(ctx context.Context, id string) (*http.Response
 		return nil, err
 	}
 	req.Header.Set("X-Tenant-Id", artifactTenant)
+	if key := coworkAPIKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	resp, err := a.client().Do(req)
 	if err != nil {
 		return nil, err
