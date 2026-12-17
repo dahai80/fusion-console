@@ -75,14 +75,22 @@ binary must be rebuilt after `make web` or it serves stale assets.
 The private planner, RAG brain and agent brain are gone (v1.6 spec): chat is
 plain model chat, and orchestration/execution belongs to fusion-cowork. With
 `features.cowork_dispatch` on and an explicit `cowork.chat_workflow_id`
-(no guessed workflow — enabling without one is a config error path), a chat
-turn dispatches a cowork run instead of a local planner; run state streams
-back over cowork SSE (`internal/server/coworkrun.go`, `GET
-/api/cowork/run/{job}/events` with Last-Event-ID resume). Cowork routes are
-fail-visible: daemon RPC errors surface (502 with the daemon message), never
-an offline demo envelope. Approvals are cowork HITL only:
-`POST /api/cowork/approvals/{approval_id}` with `expected_version` (409
-version_conflict on a stale decision).
+(no guessed workflow — enabling without one is a config error path, and the
+id must be a real upstream template: builtins or a JSON file under
+`~/.fusion-cowork/templates/`; the old INIT_TRIAGE placeholder is not
+registered upstream), a chat turn dispatches a cowork run instead of a local
+planner. The console talks to the cowork **web plane** (TCP REST,
+`cowork.web_url`, default `http://127.0.0.1:11461`, env
+`FUSION_COWORK_WEB_URL`): `POST /api/dispatch`, `GET /api/runs/{id}`,
+`POST /api/runs/{id}/cancel`, SSE `GET /api/runs/{id}/events` (frames
+`{event, run: record}`; upstream opens every connection with a fresh
+snapshot and ignores Last-Event-ID, so reconnects self-heal). Upstream
+statuses map queued/running/paused/success/failed/cancelled to the console
+vocabulary; unknown states fail visible. Cowork routes are fail-visible:
+daemon errors surface (502 with the daemon message), never an offline demo
+envelope. Upstream exposes no approval CAS endpoint for workflow runs (HITL
+pauses via interrupt/resolve): `GET /api/cowork/approvals/pending` returns
+`[]` with a log line and `POST /api/cowork/approvals/{id}` answers 502.
 
 fusion-harness is a shared service, not a sidecar (spec 5.4):
 `internal/harness/client.go` dials its UDS (newline-delimited JSON-RPC;
@@ -102,12 +110,14 @@ long-polls tool_admit until the deadline then denies). Bypass flags
 rejected and the permission mode is pinned to `default`; the child is a
 process-group leader killed as a group.
 
-**Artifacts** (spec: Core Artifact Blob Store, owned by cowork): attachment
-uploads stream into the store over its UDS HTTP API
-(`internal/server/artifactstore.go`, provisional `POST /v1/artifacts` /
-`GET /v1/artifacts/{id}` with Range) and the console persists only
-`artifact_id` references — no local blob copy. Attachment reads walk the
-blob in 64 KiB segments via `GET /api/attachments/read?artifact_id=…`.
+**Artifacts** (spec: Core Artifact Blob Store, upstream #833): attachment
+uploads stream into the store on the cowork web plane
+(`internal/server/artifactstore.go`, `POST /v1/artifacts` 201 stream upload /
+`GET /v1/artifacts/{id}` full-body download with `X-Tenant-Id` required) and
+the console persists only `artifact_id` references — no local blob copy.
+Upstream honors no Range header: attachment reads slice locally
+(`GET /api/attachments/read?artifact_id=…` streams and discards the skipped
+prefix, never buffering the whole blob).
 
 ## Teams (agent-studio integration)
 

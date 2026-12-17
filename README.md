@@ -193,15 +193,18 @@ gates and the authoritative usage ledger live in the shared
 fusion-gateway :11432.
 
 **Chat dispatch (opt-in).** With `features.cowork_dispatch` enabled and an
-explicit `cowork.chat_workflow_id` in `config.json`, a chat turn dispatches a
-cowork run instead of a plain completion. Run state streams back over
-cowork SSE with automatic reconnect (`Last-Event-ID` resume), and the run bar
-labels every cowork run state (queued, running, waiting for approval,
-succeeded, succeeded with warnings, failed, cancelled, approval expired,
-rejected). Human-in-the-loop approvals are cowork approvals: deciding with a
-stale version returns `409 version_conflict` and the UI asks you to decide
-again on the fresh snapshot. Cowork routes fail visible: when the daemon is
-down you see the error, never fake data.
+explicit `cowork.chat_workflow_id` in `config.json` (a real upstream
+template id — builtins or a JSON file under `~/.fusion-cowork/templates/`),
+a chat turn dispatches a cowork run over the cowork web plane
+(`cowork.web_url`, default `http://127.0.0.1:11461`). Run state streams back
+over cowork SSE; upstream reopens every connection with a fresh snapshot, so
+reconnects self-heal. The run bar labels every cowork run state (queued,
+running, waiting for approval, succeeded, succeeded with warnings, failed,
+cancelled, approval expired, rejected). The upstream daemon does not yet
+expose an approval decision endpoint for workflow runs: the pending-approval
+list returns empty and a decide call answers `502` until that gap lands
+upstream. Cowork routes fail visible: when the daemon is down you see the
+error, never fake data.
 
 **Workers.** Each worker is an agent CLI plus a workspace, in one of three
 modes:

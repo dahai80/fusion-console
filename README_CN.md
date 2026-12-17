@@ -127,7 +127,7 @@ fusion-console 从不开放公网端口。在办公室外使用：
 
 v1.6 把编排从 console 移出：对话就是纯粹的模型对话；运行、HITL 审批和团队执行归 [fusion-cowork](../fusion-cowork)；团队和 Worker 状态归 [fusion-agent-studio](../fusion-agent-studio)；预算闸门和权威用量账本归共享的 [fusion-harness](../fusion-harness) 服务；所有推理都走 fusion-gateway :11432。
 
-**对话派工（opt-in）。** `config.json` 里打开 `features.cowork_dispatch` 并显式配置 `cowork.chat_workflow_id` 后，对话轮次改为派发 cowork 运行。运行状态通过 cowork SSE 流回对话（带 `Last-Event-ID` 断线续传），运行条会显示每个 cowork 运行状态的人话标签（排队中、运行中、等待人工审批、已成功、已成功（有降级）、已失败、已取消、审批超时、已拒绝）。人工审批是 cowork HITL 审批：拿旧版本号决定会返回 `409 version_conflict`，界面要求你在新快照上重新决定。cowork 路由全部 fail visible：守护进程挂了就报错，绝不用假数据顶上。
+**对话派工（opt-in）。** `config.json` 里打开 `features.cowork_dispatch` 并显式配置 `cowork.chat_workflow_id`（必须是上游真实模板 id：内置模板或 `~/.fusion-cowork/templates/` 下的 JSON 文件）后，对话轮次通过 cowork web 平面（`cowork.web_url`，默认 `http://127.0.0.1:11461`）派发 cowork 运行。运行状态通过 cowork SSE 流回对话；上游每次重连都会先推一份新快照，断线自动自愈。运行条会显示每个 cowork 运行状态的人话标签（排队中、运行中、等待人工审批、已成功、已成功（有降级）、已失败、已取消、审批超时、已拒绝）。上游守护进程暂未提供工作流运行的审批决定接口：待审批列表返回空，决定调用返回 `502`，等上游补齐后自动可用。cowork 路由全部 fail visible：守护进程挂了就报错，绝不用假数据顶上。
 
 **Worker。** 每个 Worker = 一个 Agent 命令行 + 一个工作区，三种模式：
 
