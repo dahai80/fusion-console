@@ -379,7 +379,10 @@ type FactoryAIConfig struct {
 // Empty means cowork dispatch is disabled (the Features.CoworkDispatch flag
 // must also be true for routing to activate).
 type CoworkConfig struct {
-	SocketPath string `json:"socket_path"` // default /tmp/fusion-cowork.sock
+	SocketPath string `json:"socket_path"` // default /tmp/fusion-cowork.sock (desk RPC: cowork.status)
+	// WebURL is the cowork web plane (REST dispatch/runs/SSE + /v1 artifacts),
+	// port-registry fusion-cowork-web. Default http://127.0.0.1:11461.
+	WebURL string `json:"web_url"`
 	// ChatWorkflowID is the registered natural-language entry workflow. It has
 	// no implicit default: enabling cowork_dispatch requires an explicit,
 	// cowork-confirmed workflow instead of a guess that could fail at runtime.
@@ -399,6 +402,20 @@ func (c *Config) CoworkSocket() string {
 		return c.Cowork.SocketPath
 	}
 	return DefaultCoworkSocketPath
+}
+
+// DefaultCoworkWebURL is the fusion-cowork web plane base URL (REST dispatch,
+// run status/cancel/SSE and the /v1 artifact store live there, port-registry
+// fusion-cowork-web).
+const DefaultCoworkWebURL = "http://127.0.0.1:11461"
+
+// CoworkWebURL returns the configured cowork web-plane base URL, or the
+// registered default.
+func (c *Config) CoworkWebURL() string {
+	if c.Cowork.WebURL != "" {
+		return c.Cowork.WebURL
+	}
+	return DefaultCoworkWebURL
 }
 
 // IssuedInvite is a member invite code minted from the Pipeline 邀请 tab.

@@ -8,21 +8,43 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 const coworkHTTPBodyLimit = 1 << 20
 
+// Console-side run-state vocabulary (upstream cowork reports lowercase
+// statuses; mapCoworkUpstreamState translates).
 var coworkRunStates = map[string]struct{}{
 	"QUEUED": {}, "RUNNING": {}, "WAITING_HUMAN_APPROVAL": {},
 	"SUCCEEDED": {}, "SUCCEEDED_DEGRADED": {}, "FAILED": {},
 	"CANCELLED": {}, "APPROVAL_EXPIRED": {}, "REJECTED": {},
+}
+
+// mapCoworkUpstreamState translates the cowork web-plane run status into the
+// console vocabulary. Unknown statuses fail visible (invalid run_state).
+func mapCoworkUpstreamState(status string) (string, error) {
+	switch status {
+	case "queued":
+		return "QUEUED", nil
+	case "running":
+		return "RUNNING", nil
+	case "paused":
+		return "WAITING_HUMAN_APPROVAL", nil
+	case "success":
+		return "SUCCEEDED", nil
+	case "failed":
+		return "FAILED", nil
+	case "cancelled":
+		return "CANCELLED", nil
+	default:
+		return "", fmt.Errorf("cowork run invalid run_state %q", status)
+	}
 }
 
 type coworkHTTPError struct {
@@ -74,6 +96,21 @@ type coworkRun struct {
 	FinalArtifactID  string              `json:"final_artifact_id,omitempty"`
 	DegradationFlags []string            `json:"degradation_flags,omitempty"`
 	Error            *coworkRunError     `json:"error,omitempty"`
+
+	// steps are the upstream node summaries, in order; they feed the text
+	// stream (upstream has no text-delta events). Not serialized.
+	steps []coworkRunStep
+}
+
+// Steps reports how many node steps the upstream record carried.
+func (r *coworkRun) Steps() int { return len(r.steps) }
+
+// Step returns the summary of step i ("" when out of range or empty).
+func (r *coworkRun) Step(i int) string {
+	if i < 0 || i >= len(r.steps) {
+		return ""
+	}
+	return r.steps[i].Summary
 }
 
 type coworkRunError struct {
@@ -102,20 +139,64 @@ type coworkApprovalDecision struct {
 	ExpectedVersion int64  `json:"expected_version"`
 }
 
+// coworkRunStep is one node step of an upstream run record. Summaries feed
+// the console text stream (upstream has no text-delta events).
+type coworkRunStep struct {
+	NodeID  string `json:"node_id"`
+	Name    string `json:"node_name"`
+	Status  string `json:"status"`
+	Summary string `json:"summary"`
+}
+
+// mapCoworkRecord decodes an upstream web-plane run record ({run_id, status,
+// steps[], artifacts[], error} — cowork _public shape) into the console
+// coworkRun envelope.
+func mapCoworkRecord(data []byte) (coworkRun, error) {
+	var rec struct {
+		RunID     string           `json:"run_id"`
+		Status    string           `json:"status"`
+		Steps     []coworkRunStep  `json:"steps"`
+		Artifacts []coworkArtifact `json:"artifacts"`
+		Error     any              `json:"error"`
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return coworkRun{}, fmt.Errorf("decode cowork run record: %w", err)
+	}
+	state, err := mapCoworkUpstreamState(rec.Status)
+	if err != nil {
+		return coworkRun{}, err
+	}
+	run := coworkRun{JobID: rec.RunID, RunState: state, steps: rec.Steps}
+	if len(rec.Artifacts) > 0 {
+		run.Artifacts = rec.Artifacts
+	}
+	switch v := rec.Error.(type) {
+	case string:
+		if v != "" {
+			run.Error = &coworkRunError{Message: v}
+		}
+	case map[string]any:
+		msg, _ := v["message"].(string)
+		code, _ := v["code"].(string)
+		if msg != "" || code != "" {
+			run.Error = &coworkRunError{Code: code, Message: msg}
+		}
+	}
+	if err := run.validate(); err != nil {
+		return coworkRun{}, err
+	}
+	return run, nil
+}
+
 func (c *coworkClient) httpClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			dialer := net.Dialer{Timeout: coworkDialTimeout}
-			return dialer.DialContext(ctx, "unix", coworkSocketPath(c.cfg))
-		},
-	}}
+	return &http.Client{}
 }
 
 func (c *coworkClient) newHTTPRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
 	if c.baseURL == "" {
-		c.baseURL = "http://cowork.local"
+		c.baseURL = coworkWebURL(c.cfg)
 	}
-	if !strings.HasPrefix(path, "/api/cowork/") {
+	if !strings.HasPrefix(path, "/api/") {
 		return nil, fmt.Errorf("invalid cowork path %q", path)
 	}
 	var reader io.Reader
@@ -160,11 +241,19 @@ func decodeCoworkHTTPError(resp *http.Response) error {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
+		Detail *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"detail"`
 	}
 	_ = json.Unmarshal(body, &payload)
 	if payload.Error != nil {
 		payload.Code = payload.Error.Code
 		payload.Message = payload.Error.Message
+	}
+	if payload.Detail != nil && payload.Code == "" {
+		payload.Code = payload.Detail.Code
+		payload.Message = payload.Detail.Message
 	}
 	if payload.Message == "" {
 		payload.Message = strings.TrimSpace(string(body))
@@ -204,11 +293,23 @@ func (c *coworkClient) runStatus(ctx context.Context, jobID string) (coworkRun, 
 	if strings.TrimSpace(jobID) == "" || strings.Contains(jobID, "/") {
 		return run, errors.New("invalid cowork job_id")
 	}
-	err := c.doHTTP(ctx, http.MethodGet, "/api/cowork/run/"+url.PathEscape(jobID), nil, &run)
-	if err == nil {
-		err = run.validate()
+	req, err := c.newHTTPRequest(ctx, http.MethodGet, "/api/runs/"+url.PathEscape(jobID), nil)
+	if err != nil {
+		return run, err
 	}
-	return run, err
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return run, fmt.Errorf("cowork GET /api/runs/%s: %w", jobID, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return run, decodeCoworkHTTPError(resp)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, coworkHTTPBodyLimit))
+	if err != nil {
+		return run, fmt.Errorf("read cowork run record: %w", err)
+	}
+	return mapCoworkRecord(body)
 }
 
 func (c *coworkClient) cancelRun(ctx context.Context, jobID string) (coworkCancelResult, error) {
@@ -216,45 +317,24 @@ func (c *coworkClient) cancelRun(ctx context.Context, jobID string) (coworkCance
 	if strings.TrimSpace(jobID) == "" || strings.Contains(jobID, "/") {
 		return result, errors.New("invalid cowork job_id")
 	}
-	err := c.doHTTP(ctx, http.MethodPost, "/api/cowork/run/"+url.PathEscape(jobID)+"/cancel", map[string]any{}, &result)
+	// Upstream returns {"status":"cancelling","run_id":...}; the console
+	// envelope keeps cascaded_to empty (no cascade concept upstream).
+	err := c.doHTTP(ctx, http.MethodPost, "/api/runs/"+url.PathEscape(jobID)+"/cancel", map[string]any{}, &result)
 	return result, err
 }
 
+// pendingApprovals: upstream cowork exposes no approval list for workflow
+// runs (HITL is pause + interrupt/resolve, a different product shape), so
+// the console reports none. Visible in the run bar via the state map.
 func (c *coworkClient) pendingApprovals(ctx context.Context) ([]coworkApproval, error) {
-	var result struct {
-		Approvals []coworkApproval `json:"approvals"`
-	}
-	if err := c.doHTTP(ctx, http.MethodGet, "/api/cowork/approvals/pending", nil, &result); err != nil {
-		return nil, err
-	}
-	return result.Approvals, nil
+	log.Printf("server: cowork approvals — upstream exposes no approval list; returning none")
+	return []coworkApproval{}, nil
 }
 
+// decideApproval fails visible: there is no upstream approval decision
+// endpoint to proxy to.
 func (c *coworkClient) decideApproval(ctx context.Context, approvalID string, decision coworkApprovalDecision) error {
-	if strings.TrimSpace(approvalID) == "" || strings.Contains(approvalID, "/") {
-		return errors.New("invalid cowork approval_id")
-	}
-	if decision.Decision != "approve" && decision.Decision != "reject" {
-		return fmt.Errorf("invalid approval decision %q", decision.Decision)
-	}
-	if decision.ExpectedVersion < 1 {
-		return errors.New("expected_version must be positive")
-	}
-	req, err := c.newHTTPRequest(ctx, http.MethodPost, "/api/cowork/approvals/"+url.PathEscape(approvalID), decision)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Idempotency-Key", fmt.Sprintf("console-%d", time.Now().UnixNano()))
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return fmt.Errorf("cowork approval decision: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return decodeCoworkHTTPError(resp)
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, coworkHTTPBodyLimit))
-	return nil
+	return errors.New("cowork upstream exposes no approval decision endpoint (HITL runs pause via interrupt/resolve)")
 }
 
 type coworkEvent struct {
@@ -270,25 +350,28 @@ type coworkEvent struct {
 }
 
 type coworkEventStream struct {
-	client      *coworkClient
-	jobID       string
-	body        io.ReadCloser
-	reader      *bufio.Reader
+	client *coworkClient
+	jobID  string
+	body   io.ReadCloser
+	reader *bufio.Reader
+	// textEmitted counts step summaries already streamed as text events;
+	// pendingRun holds the state event owed after the next text flush.
+	textEmitted int
+	pendingRun  *coworkRun
 	lastEventID string
 	mu          sync.Mutex
 	closed      bool
 }
 
 func (c *coworkClient) openEventStream(ctx context.Context, jobID, lastEventID string) (*http.Response, error) {
-	path := "/api/cowork/run/" + url.PathEscape(jobID) + "/events"
+	// Upstream ignores Last-Event-ID and always opens with a fresh snapshot,
+	// so reconnects self-heal without a replay cursor.
+	path := "/api/runs/" + url.PathEscape(jobID) + "/events"
 	req, err := c.newHTTPRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	if lastEventID != "" {
-		req.Header.Set("Last-Event-ID", lastEventID)
-	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cowork event stream: %w", err)
@@ -356,7 +439,15 @@ func (s *coworkEventStream) Close() error {
 	return nil
 }
 
+// Next returns the next console event. Upstream SSE frames carry
+// {event, run: record}; step summaries surface as text events before the
+// run-state event of the same frame.
 func (s *coworkEventStream) Next() (coworkEvent, error) {
+	if s.pendingRun != nil {
+		run := *s.pendingRun
+		s.pendingRun = nil
+		return s.stateEvent(run), nil
+	}
 	for {
 		frame, err := readSSEFrame(s.reader)
 		if err != nil {
@@ -365,7 +456,7 @@ func (s *coworkEventStream) Next() (coworkEvent, error) {
 			}
 			return coworkEvent{}, err
 		}
-		if frame.name == "" || len(frame.data) == 0 {
+		if frame.name == "" || frame.name == "ping" || len(frame.data) == 0 {
 			continue
 		}
 		if frame.name == "replay_lost" {
@@ -378,25 +469,51 @@ func (s *coworkEventStream) Next() (coworkEvent, error) {
 			}
 			return s.snapshotEvent(run), nil
 		}
-		event := coworkEvent{ID: frame.id, Event: frame.name}
-		if err := json.Unmarshal(frame.data, &event); err != nil {
+		var payload struct {
+			Event string          `json:"event"`
+			Run   json.RawMessage `json:"run"`
+		}
+		if err := json.Unmarshal(frame.data, &payload); err != nil {
 			return coworkEvent{}, fmt.Errorf("decode cowork %s event: %w", frame.name, err)
 		}
-		if event.Event == "" {
-			event.Event = frame.name
+		if len(payload.Run) == 0 {
+			continue
 		}
-		if event.Event == "job_state" || event.Event == "snapshot" || event.RunState != "" {
-			var run coworkRun
-			if err := json.Unmarshal(frame.data, &run); err != nil {
-				return coworkEvent{}, fmt.Errorf("decode cowork job_state: %w", err)
-			}
-			if err := run.validate(); err != nil {
-				return coworkEvent{}, err
-			}
-			event.Run = &run
+		run, err := mapCoworkRecord(payload.Run)
+		if err != nil {
+			return coworkEvent{}, err
 		}
-		return s.acceptEvent(event)
+		if text, ok := s.nextStepText(run); ok {
+			s.pendingRun = &run
+			return coworkEvent{Event: "text_delta", JobID: run.JobID, Text: text}, nil
+		}
+		return s.stateEvent(run), nil
 	}
+}
+
+// nextStepText returns the next unseen step summary, if any.
+func (s *coworkEventStream) nextStepText(run coworkRun) (string, bool) {
+	for i := s.textEmitted; i < run.Steps(); i++ {
+		step := run.Step(i)
+		if step != "" {
+			s.textEmitted = i + 1
+			return step, true
+		}
+		s.textEmitted = i + 1
+	}
+	return "", false
+}
+
+func (s *coworkEventStream) stateEvent(run coworkRun) coworkEvent {
+	event := coworkEvent{
+		Event: "job_state", JobID: run.JobID, RunState: run.RunState, Run: &run,
+	}
+	if run.EventSeq > 0 {
+		event.ID = strconv.FormatInt(run.EventSeq, 10)
+		event.EventSeq = run.EventSeq
+	}
+	s.setLastEventID(event.ID)
+	return event
 }
 
 func (s *coworkEventStream) snapshotEvent(run coworkRun) coworkEvent {
@@ -409,20 +526,6 @@ func (s *coworkEventStream) snapshotEvent(run coworkRun) coworkEvent {
 	}
 	s.setLastEventID(event.ID)
 	return event
-}
-
-func (s *coworkEventStream) acceptEvent(event coworkEvent) (coworkEvent, error) {
-	if event.EventSeq > 0 {
-		expectedID := strconv.FormatInt(event.EventSeq, 10)
-		if event.ID != "" && event.ID != expectedID {
-			return coworkEvent{}, fmt.Errorf("cowork event id %q does not match event_seq %d", event.ID, event.EventSeq)
-		}
-		event.ID = expectedID
-	}
-	if event.ID != "" {
-		s.setLastEventID(event.ID)
-	}
-	return event, nil
 }
 
 func (s *coworkEventStream) setLastEventID(id string) {

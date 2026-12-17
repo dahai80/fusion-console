@@ -21,13 +21,14 @@ func TestTeamSendDispatchesCoworkTeamSession(t *testing.T) {
 	var mu sync.Mutex
 	var dispatches []map[string]any
 	fx := startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/api/cowork/dispatch" {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/dispatch" {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			mu.Lock()
 			dispatches = append(dispatches, body)
 			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{"job_id": "job-team-1", "run_state": "QUEUED"})
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"run_id": "job-team-1", "status": "queued", "events_url": "/api/runs/job-team-1/events"})
 			return
 		}
 		http.NotFound(w, r)

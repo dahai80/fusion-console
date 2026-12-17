@@ -12,10 +12,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dahai80/fusion-console/internal/config"
 )
 
 const (
@@ -24,12 +27,29 @@ const (
 	defaultCoworkSocket = "/tmp/fusion-cowork.sock"
 )
 
-// coworkClient issues per-call RPCs at the cowork orchestrator. Calls are
-// serialized: the daemon handles one connection at a time.
+// coworkClient issues per-call RPCs at the cowork orchestrator (desk UDS
+// JSON-RPC) and HTTP calls at its web plane (REST dispatch/runs/SSE).
 type coworkClient struct {
-	mu      sync.Mutex
-	cfg     interface{ CoworkSocket() string }
+	mu  sync.Mutex
+	cfg interface {
+		CoworkSocket() string
+		CoworkWebURL() string
+	}
 	baseURL string
+}
+
+// coworkWebURL resolves the web-plane base URL: FUSION_COWORK_WEB_URL env
+// first, then config, then the port-registry default.
+func coworkWebURL(cfg interface{ CoworkWebURL() string }) string {
+	if u := strings.TrimSpace(os.Getenv("FUSION_COWORK_WEB_URL")); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	if cfg != nil {
+		if u := strings.TrimSpace(cfg.CoworkWebURL()); u != "" {
+			return strings.TrimRight(u, "/")
+		}
+	}
+	return config.DefaultCoworkWebURL
 }
 
 // coworkRPCError is a cowork JSON-RPC error response. Code carries the
@@ -45,7 +65,7 @@ func (e *coworkRPCError) Error() string {
 	return fmt.Sprintf("cowork rpc %s: code %d: %s", e.method, e.Code, e.Message)
 }
 
-// coworkSocketPath resolves the daemon socket: FUSION_COWORK_SOCKET env
+// coworkSocketPath resolves the desk RPC socket: FUSION_COWORK_SOCKET env
 // first, then the config value, then the daemon's default layout.
 func coworkSocketPath(cfg interface{ CoworkSocket() string }) string {
 	if p := strings.TrimSpace(os.Getenv("FUSION_COWORK_SOCKET")); p != "" {
@@ -108,17 +128,16 @@ func (c *coworkClient) call(method string, params any, result any) error {
 	return nil
 }
 
-// coworkDispatchParams follows the sealed async dispatch contract. The
-// workflow id and params are supplied by the handler; trace context carries
-// the correlation metadata rather than ad-hoc top-level fields.
+// coworkDispatchParams is the upstream POST /api/dispatch body (issue #827:
+// registry workflow_id + params + trace_context, bounded to 8KB upstream).
 type coworkDispatchParams struct {
 	WorkflowID   string         `json:"workflow_id"`
 	Params       map[string]any `json:"params"`
 	TraceContext map[string]any `json:"trace_context"`
 }
 
-// coworkDispatchResult is the accepted async job envelope from the sealed
-// contract. Event streaming is a separate connection, not this RPC response.
+// coworkDispatchResult is the console dispatch envelope, mapped from the
+// upstream run record ({run_id, status, events_url, ...}).
 type coworkDispatchResult struct {
 	JobID     string `json:"job_id"`
 	RunState  string `json:"run_state"`
@@ -139,9 +158,33 @@ func (c *coworkClient) dispatchContext(ctx context.Context, workflowID string, p
 	if strings.TrimSpace(workflowID) == "" {
 		return fmt.Errorf("cowork workflow_id is required")
 	}
-	return c.doHTTP(ctx, http.MethodPost, "/api/cowork/dispatch", coworkDispatchParams{
+	var record struct {
+		RunID     string `json:"run_id"`
+		Status    string `json:"status"`
+		EventsURL string `json:"events_url"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := c.doHTTP(ctx, http.MethodPost, "/api/dispatch", coworkDispatchParams{
 		WorkflowID: workflowID, Params: params, TraceContext: traceContext,
-	}, result)
+	}, &record); err != nil {
+		return err
+	}
+	state, err := mapCoworkUpstreamState(record.Status)
+	if err != nil {
+		return err
+	}
+	if record.RunID == "" {
+		return fmt.Errorf("cowork dispatch response missing run_id")
+	}
+	*result = coworkDispatchResult{
+		JobID:     record.RunID,
+		RunState:  state,
+		EventsURL: record.EventsURL,
+		StatusURL: "/api/runs/" + url.PathEscape(record.RunID),
+		CancelURL: "/api/runs/" + url.PathEscape(record.RunID) + "/cancel",
+		CreatedAt: record.CreatedAt,
+	}
+	return nil
 }
 
 // coworkStatusResult is the wire shape for cowork.status reply.

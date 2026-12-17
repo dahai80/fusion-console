@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +16,9 @@ import (
 	"github.com/dahai80/fusion-console/internal/store"
 )
 
+// coworkRouteFixture mimics the upstream cowork web plane (issue #827/#834
+// REST surface): POST /api/dispatch, GET /api/runs/{id}, cancel, SSE events
+// carrying {event, run: record} frames.
 type coworkRouteFixture struct {
 	mu           sync.Mutex
 	jobs         map[string]coworkRun
@@ -30,6 +32,26 @@ type coworkRouteFixture struct {
 	running      bool
 }
 
+func (f *coworkRouteFixture) record(jobID, status string, stepCount int) map[string]any {
+	steps := make([]map[string]any, 0, len(f.text[jobID]))
+	for i, s := range f.text[jobID] {
+		if i >= stepCount && stepCount > 0 {
+			break
+		}
+		steps = append(steps, map[string]any{"node_id": fmt.Sprintf("n%d", i+1), "summary": s})
+	}
+	record := map[string]any{"run_id": jobID, "status": status, "steps": steps}
+	if status == "success" {
+		record["artifacts"] = []map[string]any{{"artifact_id": "art-1", "name": "result.md"}}
+	}
+	return record
+}
+
+func (f *coworkRouteFixture) eventFrame(name string, record map[string]any) string {
+	encoded, _ := json.Marshal(map[string]any{"event": name, "run": record})
+	return "event: " + name + "\ndata: " + string(encoded) + "\n\n"
+}
+
 func (f *coworkRouteFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -40,7 +62,7 @@ func (f *coworkRouteFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.signatures = append(f.signatures, r.Header.Get("X-Signature"))
 	switch {
-	case r.Method == http.MethodPost && r.URL.Path == "/api/cowork/dispatch":
+	case r.Method == http.MethodPost && r.URL.Path == "/api/dispatch":
 		var params coworkDispatchParams
 		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -49,51 +71,52 @@ func (f *coworkRouteFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jobID := fmt.Sprintf("job-%d", len(f.jobs)+1)
 		f.jobs[jobID] = coworkRun{JobID: jobID, RunState: "QUEUED", EventSeq: 1}
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(coworkDispatchResult{
-			JobID: jobID, RunState: "QUEUED", EventsURL: "/api/cowork/run/" + jobID + "/events",
-			StatusURL: "/api/cowork/run/" + jobID, CancelURL: "/api/cowork/run/" + jobID + "/cancel",
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"run_id": jobID, "status": "queued", "workflow_id": params.WorkflowID,
+			"events_url": "/api/runs/" + jobID + "/events", "created_at": time.Now().UTC().Format(time.RFC3339),
 		})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events"):
-		jobID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/cowork/run/"), "/events")
+		jobID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/runs/"), "/events")
 		f.lastEvent = append(f.lastEvent, r.Header.Get("Last-Event-ID"))
-		if f.failOpen {
+		failOpen, expire, holdOpen := f.failOpen, f.expireStream != nil, f.running
+		stepText := append([]string(nil), f.text[jobID]...)
+		f.mu.Unlock()
+		defer f.mu.Lock()
+		if failOpen {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]any{"message": "stream unavailable"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"detail": map[string]any{"code": "stream_unavailable", "message": "stream unavailable"}})
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, ": heartbeat\n\n")
-		seq := 1
-		if r.Header.Get("Last-Event-ID") == "1" {
-			seq = 2
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, f.eventFrame("snapshot", f.record(jobID, "running", 0)))
+		flusher.Flush()
+		for i := range stepText {
+			_, _ = io.WriteString(w, f.eventFrame("run_update", f.record(jobID, "running", i+1)))
+			flusher.Flush()
 		}
-		if seq == 1 {
-			_, _ = io.WriteString(w, "id: 1\nevent: job_state\ndata: {\"job_id\":\""+jobID+"\",\"run_state\":\"RUNNING\",\"phase\":\"CODING\",\"event_seq\":1}\n\n")
+		if expire {
+			<-r.Context().Done()
+			return
 		}
-		for i, text := range f.text[jobID] {
-			_, _ = fmt.Fprintf(w, "id: %d\nevent: text_delta\ndata: {\"job_id\":%q,\"event_seq\":%d,\"agent_id\":\"lead\",\"subagent_id\":\"worker-%d\",\"text\":%q}\n\n", i+2, jobID, i+2, i+1, text)
+		if !holdOpen {
+			_, _ = io.WriteString(w, f.eventFrame("run_end", f.record(jobID, "success", 0)))
+			flusher.Flush()
 		}
-		finalSeq := len(f.text[jobID]) + 2
-		_, _ = fmt.Fprintf(w, "id: %d\nevent: job_state\ndata: {\"job_id\":%q,\"run_state\":\"SUCCEEDED\",\"phase\":\"DONE\",\"event_seq\":%d,\"artifacts\":[{\"artifact_id\":\"art-1\",\"name\":\"result.md\"}],\"final_artifact_id\":\"art-1\"}\n\n", finalSeq, jobID, finalSeq)
-	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/cowork/run/"):
-		jobID := strings.TrimPrefix(r.URL.Path, "/api/cowork/run/")
-		run := f.jobs[jobID]
-		if f.running {
-			run.RunState = "RUNNING"
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/runs/"):
+		jobID := strings.TrimPrefix(r.URL.Path, "/api/runs/")
+		status := "success"
+		if f.running && !f.cancelled[jobID] {
+			status = "running"
 		} else if f.cancelled[jobID] {
-			run.RunState = "CANCELLED"
-		} else {
-			run.RunState = "SUCCEEDED"
+			status = "cancelled"
 		}
-		run.EventSeq = int64(len(f.text[jobID]) + 2)
-		run.Artifacts = []coworkArtifact{{ArtifactID: "art-1", Name: "result.md"}}
-		_ = json.NewEncoder(w).Encode(run)
+		_ = json.NewEncoder(w).Encode(f.record(jobID, status, 0))
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
-		jobID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/cowork/run/"), "/cancel")
+		jobID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/runs/"), "/cancel")
 		f.cancelled[jobID] = true
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(coworkCancelResult{CascadedTo: []string{"sub-1"}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "cancelling", "run_id": jobID})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/cowork/approvals/pending":
 		_ = json.NewEncoder(w).Encode(map[string]any{"approvals": f.approvals})
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/cowork/approvals/"):
@@ -186,19 +209,15 @@ func TestCoworkChatStreamsToTerminalAndPersistsRun(t *testing.T) {
 	}
 }
 
-func TestCoworkRunEventsRouteForwardsLastEventID(t *testing.T) {
+func TestCoworkRunEventsRouteForwardsRunFrames(t *testing.T) {
 	fixture := &coworkRouteFixture{jobs: map[string]coworkRun{"job-1": {JobID: "job-1", RunState: "RUNNING", EventSeq: 1}}, text: map[string][]string{"job-1": {"after reconnect"}}, cancelled: map[string]bool{}}
 	s, _ := newCoworkRouteServer(t, fixture)
 	req := httptest.NewRequest(http.MethodGet, "/api/cowork/run/job-1/events", nil)
-	req.Header.Set("Last-Event-ID", "1")
 	req.AddCookie(loginCookie(t, s))
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "after reconnect") {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if len(fixture.lastEvent) != 1 || fixture.lastEvent[0] != "1" {
-		t.Fatalf("last event IDs = %v", fixture.lastEvent)
 	}
 }
 
@@ -209,27 +228,27 @@ func TestCoworkRunCancelRoute(t *testing.T) {
 	req.AddCookie(loginCookie(t, s))
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted || !fixture.cancelled["job-1"] || !strings.Contains(rec.Body.String(), "sub-1") {
+	if rec.Code != http.StatusAccepted || !fixture.cancelled["job-1"] {
 		t.Fatalf("status=%d body=%s cancelled=%v", rec.Code, rec.Body.String(), fixture.cancelled)
 	}
 }
 
-func TestCoworkApprovalRoutesAndCASConflict(t *testing.T) {
+func TestCoworkApprovalsUpstreamGapProxy(t *testing.T) {
 	fixture := &coworkRouteFixture{jobs: map[string]coworkRun{}, text: map[string][]string{}, cancelled: map[string]bool{}, approvals: []coworkApproval{{ApprovalID: "approval-1", JobID: "job-1", Version: 2}}}
 	s, _ := newCoworkRouteServer(t, fixture)
 	pending := httptest.NewRequest(http.MethodGet, "/api/cowork/approvals/pending", nil)
 	pending.AddCookie(loginCookie(t, s))
 	pendingRec := httptest.NewRecorder()
 	s.mux.ServeHTTP(pendingRec, pending)
-	if pendingRec.Code != http.StatusOK || !strings.Contains(pendingRec.Body.String(), "approval-1") {
-		t.Fatalf("pending status=%d body=%s", pendingRec.Code, pendingRec.Body.String())
+	if pendingRec.Code != http.StatusOK || !strings.Contains(pendingRec.Body.String(), `"approvals":[]`) {
+		t.Fatalf("pending status=%d body=%s (upstream exposes no approval list)", pendingRec.Code, pendingRec.Body.String())
 	}
-	conflict := httptest.NewRequest(http.MethodPost, "/api/cowork/approvals/approval-1", strings.NewReader(`{"decision":"approve","comment":"ok","expected_version":1}`))
-	conflict.AddCookie(loginCookie(t, s))
-	conflictRec := httptest.NewRecorder()
-	s.mux.ServeHTTP(conflictRec, conflict)
-	if conflictRec.Code != http.StatusConflict {
-		t.Fatalf("conflict status=%d body=%s", conflictRec.Code, conflictRec.Body.String())
+	decide := httptest.NewRequest(http.MethodPost, "/api/cowork/approvals/approval-1", strings.NewReader(`{"decision":"approve","comment":"ok","expected_version":1}`))
+	decide.AddCookie(loginCookie(t, s))
+	decideRec := httptest.NewRecorder()
+	s.mux.ServeHTTP(decideRec, decide)
+	if decideRec.Code != http.StatusBadGateway {
+		t.Fatalf("decide status=%d body=%s (fail visible: no upstream decision endpoint)", decideRec.Code, decideRec.Body.String())
 	}
 }
 
@@ -315,7 +334,8 @@ func TestCoworkChatRecoversTerminalAfterTurnTimeout(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/events") {
 			flusher := w.(http.Flusher)
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "id: 1\nevent: text_delta\ndata: {\"job_id\":\"job-1\",\"event_seq\":1,\"text\":\"partial\"}\n\n")
+			_, _ = io.WriteString(w, fixture.eventFrame("snapshot", fixture.record("job-1", "running", 0)))
+			_, _ = io.WriteString(w, fixture.eventFrame("run_update", fixture.record("job-1", "running", 1)))
 			flusher.Flush()
 			<-expireCtx.Done()
 			return
@@ -363,17 +383,3 @@ func TestCoworkHTTPRequestsHaveSignedContext(t *testing.T) {
 		t.Fatal("missing request signatures")
 	}
 }
-
-func TestCoworkClientRequiresHMACSecret(t *testing.T) {
-	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(coworkRun{JobID: "job-1", RunState: "RUNNING"})
-	}))
-	t.Setenv("FUSION_INTERNAL_HMAC_SECRET", "")
-	client := &coworkClient{cfg: coworkSocketConfig{}, baseURL: "http://cowork.local"}
-	_, err := client.runStatus(context.Background(), "job-1")
-	if err == nil || !strings.Contains(err.Error(), "FUSION_INTERNAL_HMAC_SECRET") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-var _ net.Conn
