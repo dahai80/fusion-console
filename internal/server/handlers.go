@@ -594,6 +594,12 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	if brief := s.workerWorkspaceBrief(req.Agent, wk, workdir); brief != "" {
 		taskText = brief + "\n" + taskText
 	}
+	managed, err := s.managedOpts()
+	if err != nil {
+		// Fail visible (v1.6 spec 5.3): never downgrade to unmanaged silently.
+		send(map[string]any{"type": "error", "text": "managed gating unavailable: " + err.Error()})
+		return
+	}
 	opts := agent.RunOpts{
 		Timeout: s.dispatchTimeout(),
 		Task:    taskText, Workdir: workdir,
@@ -603,7 +609,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		MaxBudgetTokens: settings.MaxBudgetTokens,
 		Command:         settings.Command,
 		Env:             pEnv,
-		Managed:         s.managedOpts(),
+		Managed:         managed,
 	}
 	evCh, err := adapter.Run(ctx, opts)
 	if err != nil {

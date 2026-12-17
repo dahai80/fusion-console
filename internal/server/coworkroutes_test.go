@@ -268,7 +268,7 @@ func TestCoworkChatDoesNotPersistRunningSnapshotAsFinal(t *testing.T) {
 	s, conv := newCoworkRouteServer(t, &coworkRouteFixture{jobs: map[string]coworkRun{}, text: map[string][]string{"job-1": {"partial"}}, cancelled: map[string]bool{}, failOpen: true, running: true})
 	ctx := s.coworkContext(httptest.NewRequest(http.MethodPost, "/api/chat", nil))
 	var sent []map[string]any
-	s.runCoworkChatTurn(ctx, coworkChatRequest{ConversationID: conv}, "admin", "glm-5", func(event map[string]any) { sent = append(sent, event) })
+	s.runCoworkChatTurn(ctx, coworkChatRequest{ConversationID: conv}, "admin", "glm-5", 0, func(event map[string]any) { sent = append(sent, event) })
 	messages, err := s.store.ListMessagesForUser("admin", conv)
 	if err != nil {
 		t.Fatalf("messages: %v", err)
@@ -278,6 +278,30 @@ func TestCoworkChatDoesNotPersistRunningSnapshotAsFinal(t *testing.T) {
 	}
 	if len(sent) < 2 || sent[len(sent)-1]["type"] != "cowork_run" || sent[len(sent)-1]["run_state"] != "RUNNING" {
 		t.Fatalf("nonterminal recovery must stay visible: %+v", sent)
+	}
+}
+
+func TestCoworkChatPersistsJobIDAtDispatchTime(t *testing.T) {
+	s, conv := newCoworkRouteServer(t, &coworkRouteFixture{jobs: map[string]coworkRun{}, text: map[string][]string{}, cancelled: map[string]bool{}, failOpen: true, running: true})
+	events := serveCoworkChat(t, s, conv)
+	lastRun := map[string]any{}
+	for _, event := range events {
+		if event["type"] == "cowork_run" {
+			lastRun = event
+		}
+	}
+	if lastRun["run_state"] != "RUNNING" {
+		t.Fatalf("nonterminal run must stay visible: %+v", events)
+	}
+	messages, err := s.store.ListMessagesForUser("admin", conv)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	if len(messages) != 1 || messages[0].Role != "user" {
+		t.Fatalf("expected only the user row before terminal, got %+v", messages)
+	}
+	if messages[0].JobID != "job-1" {
+		t.Fatalf("user message must carry job_id at dispatch time: %+v", messages[0])
 	}
 }
 
@@ -315,7 +339,7 @@ func TestCoworkChatRecoversTerminalAfterTurnTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(s.coworkContext(httptest.NewRequest(http.MethodPost, "/api/chat", nil)))
 	defer cancel()
 	var sent []map[string]any
-	s.runCoworkChatTurn(ctx, coworkChatRequest{ConversationID: conv}, "admin", "glm-5", func(event map[string]any) {
+	s.runCoworkChatTurn(ctx, coworkChatRequest{ConversationID: conv}, "admin", "glm-5", 0, func(event map[string]any) {
 		sent = append(sent, event)
 		if event["type"] == "delta" {
 			expire()

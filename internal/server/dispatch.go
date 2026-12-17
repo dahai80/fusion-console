@@ -560,25 +560,32 @@ func (s *Server) dispatchTimeout() time.Duration {
 // (spec 5.3: approval timeout defaults to deny).
 const managedAdmitWait = 60 * time.Second
 
-// managedOpts builds the harness admission wiring for dispatched runs when
+// managedOptsFor builds the harness admission wiring for dispatched runs when
 // features.managed_agent is on (v1.6 spec 5.3): every tool call of the
 // claude-family subprocess passes the shared harness tool_admit gate via a
-// generated PreToolUse hook. Off (default) = legacy unmanaged runs.
-func (s *Server) managedOpts() *agent.ManagedOpts {
-	if !s.cfg.Features.ManagedAgent {
-		return nil
+// generated PreToolUse hook. Off (default) = legacy unmanaged runs. A gating
+// setup failure is an error, never a silent unmanaged downgrade.
+func managedOptsFor(exe string, cfg *config.Config) (*agent.ManagedOpts, error) {
+	if !cfg.Features.ManagedAgent {
+		return nil, nil
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		log.Printf("server: managed agent disabled — cannot resolve console binary: %v", err)
-		return nil
+	if strings.TrimSpace(exe) == "" {
+		return nil, fmt.Errorf("features.managed_agent is on but the console binary path cannot be resolved — refusing unmanaged dispatch")
 	}
-	socket := s.cfg.Harness.SocketPath
+	socket := cfg.Harness.SocketPath
 	return &agent.ManagedOpts{
 		AdmitSocket:  socket,
 		AdmitTimeout: managedAdmitWait,
 		HookCommand:  fmt.Sprintf("%s tooladmit -socket %s -timeout %d", exe, socket, int(managedAdmitWait.Seconds())),
+	}, nil
+}
+
+func (s *Server) managedOpts() (*agent.ManagedOpts, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("resolve console binary: %w", err)
 	}
+	return managedOptsFor(exe, s.cfg)
 }
 
 // maybeAutoContinue is the post-run hook for background runs reporting into
@@ -736,8 +743,14 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		MaxBudgetTokens: settings.MaxBudgetTokens,
 		Command:         settings.Command,
 		Env:             pEnv,
-		Managed:         s.managedOpts(),
 	}
+	// Fail visible (v1.6 spec 5.3): a managed-gating setup failure must never
+	// silently downgrade the run to unmanaged.
+	managed, err := s.managedOpts()
+	if err != nil {
+		return "", fmt.Errorf("managed gating unavailable: %w", err)
+	}
+	opts.Managed = managed
 	// Caveman default (issue #30): claude-family CLIs get the activation
 	// ruleset as an appended system prompt; other families ride the task.
 	claudeFamily := agent.ProtocolFor(cli, settings.Protocol) == agent.ProtocolClaudeStreamJSON

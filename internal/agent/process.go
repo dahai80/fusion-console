@@ -79,6 +79,14 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 		}
 	}
 	setProcessGroup(cmd)
+	// CommandContext's default Cancel kills only the direct child; route the
+	// timeout/cancel path through the group kill so spawned shells die too
+	// (spec 5.3). WaitDelay bounds the wait when an orphan holds the pipes.
+	cmd.Cancel = func() error {
+		killTree(cmd)
+		return nil
+	}
+	cmd.WaitDelay = 5 * time.Second
 
 	out := make(chan Event, 128)
 	h := &processHandle{cmd: cmd, cancel: cancel, budget: opts.MaxBudgetUSD, tokenBudget: opts.MaxBudgetTokens, parser: parser}

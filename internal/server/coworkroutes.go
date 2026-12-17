@@ -229,7 +229,7 @@ func coworkArtifactIDs(run *coworkRun) []string {
 	return ids
 }
 
-func (s *Server) runCoworkChatTurn(ctx context.Context, req coworkChatRequest, user, model string, send func(map[string]any)) {
+func (s *Server) runCoworkChatTurn(ctx context.Context, req coworkChatRequest, user, model string, userMsgID int64, send func(map[string]any)) {
 	traceID := serviceIdentityFromContext(ctx).TraceID
 	var result coworkDispatchResult
 	err := s.cowork.dispatchContext(ctx, strings.TrimSpace(s.cfg.Cowork.ChatWorkflowID), map[string]any{
@@ -244,6 +244,13 @@ func (s *Server) runCoworkChatTurn(ctx context.Context, req coworkChatRequest, u
 		return
 	}
 	log.Printf("server: cowork dispatch accepted conv=%d job=%s state=%s", req.ConversationID, result.JobID, result.RunState)
+	// Bind the job to the user message row immediately: a console restart
+	// mid-run must still find the in-flight run on hydration.
+	if userMsgID != 0 {
+		if err := s.store.UpdateMessageRun(userMsgID, result.JobID, nil); err != nil {
+			log.Printf("server: persist cowork job binding failed conv=%d msg=%d job=%s: %v", req.ConversationID, userMsgID, result.JobID, err)
+		}
+	}
 	send(map[string]any{"type": "cowork_job", "job_id": result.JobID, "run_state": result.RunState, "events_url": result.EventsURL, "status_url": result.StatusURL, "cancel_url": result.CancelURL})
 	stream, err := s.cowork.streamRunEvents(ctx, result.JobID, "")
 	if err != nil {
@@ -345,7 +352,8 @@ func (s *Server) handleCoworkChat(w http.ResponseWriter, r *http.Request, req co
 		return
 	}
 	defer s.turns.finish(turn)
-	if _, err := s.store.AppendMessage(req.ConversationID, "user", req.Content, "{}"); err != nil {
+	userMsgID, err := s.store.AppendMessage(req.ConversationID, "user", req.Content, "{}")
+	if err != nil {
 		serverError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -354,6 +362,6 @@ func (s *Server) handleCoworkChat(w http.ResponseWriter, r *http.Request, req co
 	send, stopStream := s.turnStream(w, turn)
 	defer stopStream()
 	log.Printf("server: cowork chat conv=%d user=%s model=%s", req.ConversationID, user, model)
-	s.runCoworkChatTurn(ctx, req, user, model, send)
+	s.runCoworkChatTurn(ctx, req, user, model, userMsgID, send)
 	send(map[string]any{"type": "done"})
 }
