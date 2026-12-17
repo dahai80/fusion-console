@@ -1,86 +1,83 @@
 package server
 
-// v1.6 spec (Core Artifact Blob Store): attachment bytes live in the shared
-// store behind the cowork UDS HTTP API (POST /v1/artifacts stream upload,
-// GET /v1/artifacts/{id} stream download, X-Tenant-Id). The console keeps
-// only artifact_id references — no bytes under the data dir.
+// v1.6 spec (Core Artifact Blob Store, issue #833): attachment bytes live in
+// the shared store served by cowork on the web plane (POST /v1/artifacts
+// stream upload, GET /v1/artifacts/{id} full-body stream, X-Tenant-Id
+// required). Upstream honors no Range header — segment reads slice locally.
+// The console keeps only artifact_id references — no bytes under the data dir.
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// startFakeArtifactStore serves the provisional artifact API on a unix
-// socket HTTP server. uploads records received bodies; blobs maps ids to
-// bytes served on download (Range honored).
-func startFakeArtifactStore(t *testing.T) (sock string, uploads *[]string, blobs map[string][]byte, stop func()) {
+// startFakeArtifactStore serves the upstream artifact API over TCP on the web
+// plane. uploads records received bodies; sawRange records any Range header
+// (upstream ignores it — the console must never rely on one).
+func startFakeArtifactStore(t *testing.T, blobs map[string][]byte) (uploads *[]string, sawRange *bool, stop func()) {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "artstore")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sock = filepath.Join(dir, "cowork.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var mu sync.Mutex
 	received := &[]string{}
-	blobs = map[string][]byte{"a-1": []byte("hello artifact store blob content")}
+	sawRangePtr := new(bool)
+	if blobs == nil {
+		blobs = map[string][]byte{"a-1": []byte("hello artifact store blob content")}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/artifacts", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Tenant-Id") == "" {
-			http.Error(w, "missing tenant", http.StatusUnauthorized)
+		if !validArtifactTenant(r.Header.Get("X-Tenant-Id")) {
+			http.Error(w, `{"detail":{"code":"bad_request","message":"X-Tenant-Id header is required"}}`, http.StatusBadRequest)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		*received = append(*received, string(body))
+		mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		fmt.Fprintf(w, `{"artifact_id":"a-1","size":%d}`, len(body))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"artifact_id": "a-1", "size": len(body),
+			"sha256": "deadbeef", "content_type": r.Header.Get("Content-Type"), "created_at": "2026-12-17T00:00:00Z",
+		})
 	})
 	mux.HandleFunc("GET /v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Tenant-Id") == "" {
-			http.Error(w, "missing tenant", http.StatusUnauthorized)
+		if !validArtifactTenant(r.Header.Get("X-Tenant-Id")) {
+			http.Error(w, `{"detail":{"code":"bad_request","message":"X-Tenant-Id header is required"}}`, http.StatusBadRequest)
 			return
+		}
+		if r.Header.Get("Range") != "" {
+			mu.Lock()
+			*sawRangePtr = true
+			mu.Unlock()
 		}
 		id := r.PathValue("id")
 		blob, ok := blobs[id]
 		if !ok {
-			http.Error(w, "no such artifact", http.StatusNotFound)
+			http.Error(w, `{"detail":{"code":"not_found","message":"artifact not found"}}`, http.StatusNotFound)
 			return
 		}
-		if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
-			var start, end int
-			if _, err := fmt.Sscanf(rng, "bytes=%d-%d", &start, &end); err == nil && start < len(blob) {
-				if end >= len(blob) {
-					end = len(blob) - 1
-				}
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(blob)))
-				w.WriteHeader(http.StatusPartialContent)
-				_, _ = w.Write(blob[start : end+1])
-				return
-			}
-		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(blob)))
 		_, _ = w.Write(blob)
 	})
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(ln)
-	return sock, received, blobs, func() { srv.Close(); ln.Close() }
+	srv := httptest.NewServer(mux)
+	t.Setenv("FUSION_COWORK_WEB_URL", srv.URL)
+	return received, sawRangePtr, func() { srv.Close() }
 }
 
-func artifactStoreServer(t *testing.T, sock string) *Server {
+func validArtifactTenant(tenant string) bool { return tenant == "console" }
+
+func artifactStoreServer(t *testing.T) *Server {
 	t.Helper()
 	cfg := &config.Config{}
-	cfg.Cowork = config.CoworkConfig{SocketPath: sock}
+	cfg.Cowork = config.CoworkConfig{}
 	s := &Server{cfg: cfg, cfgDir: t.TempDir()}
 	return s
 }
@@ -95,9 +92,9 @@ func uploadReq(t *testing.T, content string) *http.Request {
 }
 
 func TestAttachmentUploadStreamsToStore(t *testing.T) {
-	sock, uploads, _, stop := startFakeArtifactStore(t)
+	uploads, _, stop := startFakeArtifactStore(t, nil)
 	defer stop()
-	s := artifactStoreServer(t, sock)
+	s := artifactStoreServer(t)
 	rec := httptest.NewRecorder()
 	s.handleAttachmentUpload(rec, uploadReq(t, "artifact bytes here"))
 	if rec.Code != 200 {
@@ -127,7 +124,8 @@ func TestAttachmentUploadStreamsToStore(t *testing.T) {
 }
 
 func TestAttachmentUploadStoreDownFailsVisible(t *testing.T) {
-	s := artifactStoreServer(t, filepath.Join(t.TempDir(), "absent.sock"))
+	t.Setenv("FUSION_COWORK_WEB_URL", "http://127.0.0.1:1")
+	s := artifactStoreServer(t)
 	rec := httptest.NewRecorder()
 	s.handleAttachmentUpload(rec, uploadReq(t, "x"))
 	if rec.Code != 502 {
@@ -136,20 +134,21 @@ func TestAttachmentUploadStoreDownFailsVisible(t *testing.T) {
 }
 
 func TestAttachmentUploadTooLarge(t *testing.T) {
-	sock, _, _, stop := startFakeArtifactStore(t)
+	uploads, _, stop := startFakeArtifactStore(t, nil)
 	defer stop()
-	s := artifactStoreServer(t, sock)
+	s := artifactStoreServer(t)
 	rec := httptest.NewRecorder()
 	s.handleAttachmentUpload(rec, uploadReq(t, strings.Repeat("x", maxAttachmentSize+1024)))
 	if rec.Code != 400 {
 		t.Fatalf("code = %d, want 400", rec.Code)
 	}
+	_ = uploads
 }
 
 func TestAttachmentReadByArtifactID(t *testing.T) {
-	sock, _, _, stop := startFakeArtifactStore(t)
+	_, _, stop := startFakeArtifactStore(t, nil)
 	defer stop()
-	s := artifactStoreServer(t, sock)
+	s := artifactStoreServer(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/attachments/read?artifact_id=a-1&offset=0&max_bytes=64", nil)
 	s.handleAttachmentRead(rec, req)
@@ -168,10 +167,37 @@ func TestAttachmentReadByArtifactID(t *testing.T) {
 	}
 }
 
-func TestAttachmentReadInvalidID(t *testing.T) {
-	sock, _, _, stop := startFakeArtifactStore(t)
+// Upstream answers Range with a full 200 body — the console must slice
+// locally, never depend on 206.
+func TestAttachmentReadOffsetSlicesLocally(t *testing.T) {
+	_, sawRange, stop := startFakeArtifactStore(t, nil)
 	defer stop()
-	s := artifactStoreServer(t, sock)
+	s := artifactStoreServer(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/attachments/read?artifact_id=a-1&offset=6&max_bytes=5", nil)
+	s.handleAttachmentRead(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("code = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var seg attachmentSegment
+	if err := json.NewDecoder(rec.Body).Decode(&seg); err != nil {
+		t.Fatal(err)
+	}
+	if seg.Content != "artif" || seg.Offset != 6 || seg.NextOffset != 11 || seg.EOF {
+		t.Fatalf("segment = %+v", seg)
+	}
+	if seg.Total != int64(len("hello artifact store blob content")) {
+		t.Fatalf("total = %d", seg.Total)
+	}
+	if *sawRange {
+		t.Fatal("Range header sent upstream; upstream ignores it")
+	}
+}
+
+func TestAttachmentReadInvalidID(t *testing.T) {
+	_, _, stop := startFakeArtifactStore(t, nil)
+	defer stop()
+	s := artifactStoreServer(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/attachments/read?artifact_id=..%2Fetc%2Fpasswd&offset=0&max_bytes=64", nil)
 	s.handleAttachmentRead(rec, req)
@@ -181,9 +207,9 @@ func TestAttachmentReadInvalidID(t *testing.T) {
 }
 
 func TestAttachmentReadMissingArtifact(t *testing.T) {
-	sock, _, _, stop := startFakeArtifactStore(t)
+	_, _, stop := startFakeArtifactStore(t, nil)
 	defer stop()
-	s := artifactStoreServer(t, sock)
+	s := artifactStoreServer(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/attachments/read?artifact_id=ghost&offset=0&max_bytes=64", nil)
 	s.handleAttachmentRead(rec, req)

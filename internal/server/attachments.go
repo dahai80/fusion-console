@@ -86,27 +86,21 @@ func (s *Server) readArtifactSegment(ctx context.Context, id string, offset, max
 	if maxBytes > maxReadChunk {
 		maxBytes = maxReadChunk
 	}
-	store := newArtifactStore(s.cfg.Cowork.SocketPath)
-	rng := fmt.Sprintf("bytes=%d-%d", offset, offset+maxBytes-1)
-	resp, err := store.download(ctx, id, rng)
+	store := newArtifactStore(coworkWebURL(s.cfg))
+	resp, err := store.download(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	body := resp.Body
-	if resp.StatusCode == http.StatusOK && offset > 0 {
-		// Store ignored Range: stream-discard the skipped prefix.
+	if offset > 0 {
+		// Upstream serves the full blob with no Range support: stream-discard
+		// the skipped prefix instead of buffering it.
 		if _, err := io.CopyN(io.Discard, body, offset); err != nil {
 			return nil, fmt.Errorf("artifact %s: seek: %v", id, err)
 		}
 	}
 	total := resp.ContentLength
-	if cr := resp.Header.Get("Content-Range"); cr != "" {
-		var start, end, size int64
-		if _, err := fmt.Sscanf(cr, "bytes %d-%d/%d", &start, &end, &size); err == nil {
-			total = size
-		}
-	}
 	buf := make([]byte, maxBytes)
 	n, err := io.ReadFull(body, buf)
 	if err == io.ErrUnexpectedEOF || err == io.EOF {

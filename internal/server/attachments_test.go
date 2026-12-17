@@ -14,13 +14,8 @@ import (
 // storeFixture wires a Server at a fake artifact store preloaded with blobs.
 func storeFixture(t *testing.T, blobs map[string][]byte) (*Server, func()) {
 	t.Helper()
-	sock, _, storeBlobs, stop := startFakeArtifactStore(t)
-	for id, b := range blobs {
-		storeBlobs[id] = b
-	}
-	cfgDir := t.TempDir()
-	s := artifactStoreServer(t, sock)
-	s.cfgDir = cfgDir
+	_, _, stop := startFakeArtifactStore(t, blobs)
+	s := artifactStoreServer(t)
 	return s, stop
 }
 
@@ -101,9 +96,9 @@ func TestReadArtifactSegmentBinaryIsBase64(t *testing.T) {
 }
 
 func TestReadArtifactSegmentRejectsBadAndMissing(t *testing.T) {
-	sock, _, _, stop := startFakeArtifactStore(t)
+	_, _, stop := startFakeArtifactStore(t, nil)
 	defer stop()
-	s := artifactStoreServer(t, sock)
+	s := artifactStoreServer(t)
 	// Path separators and traversal are rejected by the id charset.
 	if _, err := s.readArtifactSegment(t.Context(), "../../secrets", 0, 64); err == nil {
 		t.Fatal("traversal id must fail")
