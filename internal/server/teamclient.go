@@ -207,14 +207,45 @@ func (s *Server) teamEnsureJWT() (string, error) {
 	if apikey == "" {
 		return "", fmt.Errorf("no agent-studio apikey (set FUSION_CONSOLE_APIKEY_%s or store it in the keychain)", keyID)
 	}
-	res, err := teamRPC(studioSocketPath(), "", "auth.login", map[string]any{"apikey": apikey})
-	if err != nil {
-		// A dead daemon dial surfaces as a raw unix-socket error otherwise;
-		// point the user at the Team-page bootstrap instead.
-		if strings.Contains(err.Error(), "connect:") {
-			return "", fmt.Errorf("agent-studio daemon is not running (socket %s) — start or install it from the Team page", studioSocketPath())
+	// loginWith tracks whether the key came from the keychain (a stale key
+	// against an isolated/re-initialized daemon must fall back to loopback
+	// bootstrap below) or from a previous loopback bootstrap (retrying would
+	// loop on the same rejected secret).
+	loginWith := func(key string) (map[string]any, string, error) {
+		res, err := teamRPC(studioSocketPath(), "", "auth.login", map[string]any{"apikey": key})
+		if err != nil {
+			// A dead daemon dial surfaces as a raw unix-socket error otherwise;
+			// point the user at the Team-page bootstrap instead.
+			if strings.Contains(err.Error(), "connect:") {
+				return nil, "", fmt.Errorf("agent-studio daemon is not running (socket %s) — start or install it from the Team page", studioSocketPath())
+			}
+			return nil, "", fmt.Errorf("auth.login: %v", err)
 		}
-		return "", fmt.Errorf("auth.login: %v", err)
+		return res, key, nil
+	}
+	res, _, err := loginWith(apikey)
+	if err != nil && strings.Contains(err.Error(), "rpc error 401") {
+		bootRes, bootErr := teamRPC(studioSocketPath(), "", "apikey.loopback_create", map[string]any{"name": "fusion-console"})
+		if bootErr == nil {
+			if sec, _ := bootRes["key_secret"].(string); sec != "" && sec != apikey {
+				log.Printf("server: studio rejected stored apikey, re-bootstrapping loopback key")
+				var retryErr error
+				res, _, retryErr = loginWith(sec)
+				if retryErr == nil {
+					apikey = sec
+					s.team.mu.Lock()
+					s.team.loopbackKey = sec
+					s.team.mu.Unlock()
+					if err := storeStudioAPIKey(keyID, sec); err != nil {
+						log.Printf("server: studio loopback key cached in memory (keychain unavailable): %v", err)
+					}
+					err = nil
+				}
+			}
+		}
+	}
+	if err != nil {
+		return "", err
 	}
 	jwt, _ = res["jwt"].(string)
 	if jwt == "" {

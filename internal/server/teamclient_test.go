@@ -67,6 +67,86 @@ func fakeStudio(t *testing.T, requireAuth bool) string {
 	return sock
 }
 
+// TestTeamEnsureJWTFallsBackToLoopbackOnRejectedKeychainKey verifies the
+// isolated-daemon failure mode: the keychain holds a key the daemon does not
+// know (fresh install, different FUSION_AGENT_STUDIO_HOME). auth.login must
+// not be the last word — the client re-bootstraps via apikey.loopback_create
+// and re-logs in instead of surfacing the 401.
+func TestTeamEnsureJWTFallsBackToLoopbackOnRejectedKeychainKey(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "fc-studio-auth-*")
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "studio.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var minted atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				sc := bufio.NewScanner(c)
+				for sc.Scan() {
+					var req struct {
+						ID     int64          `json:"id"`
+						Method string         `json:"method"`
+						Params map[string]any `json:"params"`
+					}
+					if json.Unmarshal(sc.Bytes(), &req) != nil {
+						continue
+					}
+					switch req.Method {
+					case "apikey.loopback_create":
+						minted.Add(1)
+						_ = json.NewEncoder(c).Encode(map[string]any{
+							"id": req.ID, "result": map[string]any{"key_id": "k1", "key_secret": "fk-loopback-secret"},
+						})
+					case "auth.login":
+						if req.Params["apikey"] != "fk-loopback-secret" {
+							_ = json.NewEncoder(c).Encode(map[string]any{
+								"id": req.ID, "error": map[string]any{"code": 401, "message": "invalid apikey: key_not_found"},
+							})
+							continue
+						}
+						_ = json.NewEncoder(c).Encode(map[string]any{
+							"id": req.ID, "result": map[string]any{"jwt": "jwt-loopback"},
+						})
+					default:
+						_ = json.NewEncoder(c).Encode(map[string]any{
+							"id": req.ID, "result": map[string]any{"ok": true},
+						})
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	t.Setenv("FUSION_STUDIO_SOCKET", sock)
+	// Keychain source: the env path of config.GetAPIKey supplies a stale key.
+	t.Setenv("FUSION_CONSOLE_APIKEY_TEST_STUDIO_KEY", "fk-stale-keychain-key")
+	cfg := &config.Config{
+		Server:      config.ServerConfig{DataDir: t.TempDir()},
+		AgentStudio: config.AgentStudioConfig{APIKeyID: "test-studio-key", Team: "default"},
+	}
+	s := New(cfg, t.TempDir(), nil)
+	res, err := s.teamCall("teams.list", map[string]any{})
+	if err != nil {
+		t.Fatalf("teamCall with rejected keychain key: %v", err)
+	}
+	if res["ok"] != true {
+		t.Fatalf("unexpected res: %v", res)
+	}
+	if minted.Load() != 1 {
+		t.Fatalf("loopback_create calls = %d, want 1 (fallback bootstrap)", minted.Load())
+	}
+}
+
 // TestTeamRPCUDSRoundTrip verifies the UDS wire format: newline-delimited
 // JSON-RPC, _auth injection, result decoding.
 func TestTeamRPCUDSRoundTrip(t *testing.T) {
