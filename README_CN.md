@@ -282,6 +282,18 @@ make vet fmt
 
 `internal/server/webdist` 是提交进仓库的构建产物：`go build` 之前先 `make web`，否则二进制里是旧界面。
 
+五核集成测试会启动隔离的 cowork、agent-studio（均使用主干代码）和 console 测试实例，使用专用测试端口：
+
+```bash
+./scripts/e2e5.sh             # mock 模型，不需要 GPU
+E2E5_PROVIDER_BASE_URL=http://127.0.0.1:11432/v1 \
+E2E5_PROVIDER_API_KEY=<网关客户端key> \
+E2E5_PROVIDER_MODEL=<已加载或可加载的模型> \
+./scripts/e2e5.sh             # 真实 gateway + MLX 对话验收
+```
+
+真实模型模式必须同时提供三个环境变量，并验证助手消息流式增量、done 帧和持久化的助手消息。cowork、agent-studio 默认刷新各自的 `origin/main`；仅在固定版本验证时设置 `E2E5_COWORK_REVISION` 或 `E2E5_STUDIO_SRC`。测试不修改运行中服务及其数据，成功后清理临时测试数据。
+
 ```
 cmd/console/        入口（服务、tooladmit 子命令）
 internal/server/    HTTP 路由、SSE、编排、派工、内嵌前端

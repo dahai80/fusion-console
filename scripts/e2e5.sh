@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Five-core end-to-end integration test (GPU-free).
+# Five-core end-to-end integration test.
 #
 # Covers the five core services from the v1.6 spec through a real console
-# instance, without touching the GPU: the LLM path runs against a local
-# mock OpenAI-compatible SSE server, the cowork path runs file-only
+# instance. By default the LLM path runs against a local mock
+# OpenAI-compatible SSE server, the cowork path runs file-only
 # workflows, teams CRUD never starts a lead loop, and the harness core is
 # exercised through its documented degrade paths.
+#
+# Provider acceptance override:
+#   E2E5_PROVIDER_BASE_URL, E2E5_PROVIDER_API_KEY, E2E5_PROVIDER_MODEL
+# When all three are set, C1 chat exercises the real provider (e.g.
+# fusion-gateway with fusion-mlx, or a remote OpenAI-compatible provider).
 #
 #   core 1 fusion-mlx/gateway  — LLM entry protocol via mock SSE upstream
 #   core 2 fusion-gateway      — provider surface the console dials
@@ -57,17 +62,22 @@ say "work dir: $WORK"
 
 # ── core 3/4 prerequisites: live cowork + studio daemons ──────────────
 # Boot an ISOLATED cowork web plane from origin/main (the operator's live
-# daemon may predate the #827 dispatch surface — 405s prove the gap). Local
-# clone into the work dir; the user's checkout is never touched.
+# daemon may predate the #827 dispatch surface — 405s prove the gap). Clone
+# an explicit remote revision; the user's checkout is never touched.
 COWORK_SRC="$HOME/fusion/fusion-cowork"
 COWORK_BASE="http://127.0.0.1:11471"
+COWORK_REVISION="${E2E5_COWORK_REVISION:-origin/main}"
+git -C "$COWORK_SRC" fetch -q origin main >>"$LOG" 2>&1 || { bad "cowork fetch origin/main"; exit 1; }
+COWORK_COMMIT="$(git -C "$COWORK_SRC" rev-parse "$COWORK_REVISION^{commit}")"
 # The e2e owns these ports — a stale daemon from a killed earlier run would
 # answer the health probe while its data home is gone (templates 404 later).
 for port in 11471 11485 11499; do
     lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null
 done
 sleep 1
-git clone -q "$COWORK_SRC" "$WORK/cowork" -b main 2>>"$LOG" || { bad "cowork clone"; exit 1; }
+git clone -q --no-checkout "$COWORK_SRC" "$WORK/cowork" 2>>"$LOG" || { bad "cowork clone"; exit 1; }
+git -C "$WORK/cowork" checkout -q --detach "$COWORK_COMMIT" 2>>"$LOG" || { bad "cowork checkout $COWORK_COMMIT"; exit 1; }
+say "cowork revision: $COWORK_COMMIT"
 FUSION_COWORK_WEB_DIR="$WORK/cowork-home/web" \
   PYTHONPATH="$WORK/cowork" HOME="$WORK/cowork-home" \
   nohup /Users/dahai/fusion/.venv/bin/python -m fusion_cowork.cli web serve     --port 11471 > "$WORK/cowork.log" 2>&1 &
@@ -75,18 +85,26 @@ COWORK_PID=$!
 for _ in $(seq 1 30); do curl -s -m 2 "$COWORK_BASE/health" | grep -q '"ok"' && break; sleep 1; done
 curl -s -m 2 "$COWORK_BASE/health" | grep -q '"ok"' && kill -0 "$COWORK_PID" 2>/dev/null \
     || { bad "isolated cowork did not come up"; tail -5 "$WORK/cowork.log"; exit 1; }
-ok "isolated cowork web plane :11471 (origin/main)"
+ok "isolated cowork web plane :11471 ($COWORK_REVISION)"
 # Boot an ISOLATED agent-studio instance (own socket + data home) — the
 # operator's live daemon is never touched and team CRUD cannot leak into it.
-STUDIO_SRC="$HOME/fusion/fusion-agent-studio"
-[ -d "$STUDIO_SRC/agent_runtime" ] || { bad "agent-studio checkout not found at $STUDIO_SRC"; exit 1; }
+# Use a trunk worktree (never the user's research checkout). The
+# worktree is created on demand and refreshed from origin/main.
+STUDIO_SRC="${E2E5_STUDIO_SRC:-/tmp/fas-trunk}"
+if [ ! -d "$STUDIO_SRC/agent_runtime" ]; then
+    git -C "$HOME/fusion/fusion-agent-studio" worktree add "$STUDIO_SRC" origin/main >>"$LOG" 2>&1         || { bad "agent-studio trunk worktree"; exit 1; }
+else
+    git -C "$STUDIO_SRC" fetch -q origin main
+    git -C "$STUDIO_SRC" reset --hard -q origin/main
+fi
+[ -d "$STUDIO_SRC/agent_runtime" ] || { bad "agent-studio trunk not found at $STUDIO_SRC"; exit 1; }
 # The daemon resolves its socket via FUSION_SOCKET_DIR (FUSION_STUDIO_SOCKET
 # is a console-side variable only) — file an upstream issue if that drifts.
 FUSION_SOCKET_DIR="$WORK/studio-sock"
 FUSION_STUDIO_SOCKET="$FUSION_SOCKET_DIR/fusion-studio.sock"
 FUSION_AGENT_STUDIO_HOME="$WORK/studio-home"
 mkdir -p "$FUSION_SOCKET_DIR" "$FUSION_AGENT_STUDIO_HOME"
-( cd "$STUDIO_SRC" && FUSION_AGENT_STUDIO_HOME="$FUSION_AGENT_STUDIO_HOME" FUSION_SOCKET_DIR="$FUSION_SOCKET_DIR" nohup "$STUDIO_SRC/.venv/bin/python" -m agent_runtime.daemon_server > "$WORK/studio.log" 2>&1 & echo $! > "$WORK/studio.pid" )
+( cd "$STUDIO_SRC" && FUSION_AGENT_STUDIO_HOME="$FUSION_AGENT_STUDIO_HOME" FUSION_SOCKET_DIR="$FUSION_SOCKET_DIR" nohup /Users/dahai/fusion/.venv/bin/python -m agent_runtime.daemon_server > "$WORK/studio.log" 2>&1 & echo $! > "$WORK/studio.pid" )
 STUDIO_PID="$(cat "$WORK/studio.pid")"
 studio_ready() {
     python3 - "$FUSION_STUDIO_SOCKET" <<'EOF'
@@ -221,6 +239,12 @@ export FUSION_AGENT_STUDIO_HOME
 export FUSION_CONSOLE_APIKEY_AGENT_STUDIO="$STUDIO_KEY"
 # Mock provider key via the env override (no keychain in e2e).
 export FUSION_CONSOLE_APIKEY_MOCK_KEY="e2e5-mock-key"
+REAL_PROVIDER=0
+if [ -n "${E2E5_PROVIDER_BASE_URL:-}" ] && [ -n "${E2E5_PROVIDER_API_KEY:-}" ] && [ -n "${E2E5_PROVIDER_MODEL:-}" ]; then
+    REAL_PROVIDER=1
+    export FUSION_CONSOLE_APIKEY_REAL_KEY="$E2E5_PROVIDER_API_KEY"
+    say "real provider acceptance: $E2E5_PROVIDER_BASE_URL model=$E2E5_PROVIDER_MODEL"
+fi
 export FUSION_COWORK_WEB_URL="$COWORK_BASE"
 export FUSION_INTERNAL_HMAC_SECRET="e2e5-secret"
 # First boot only writes the default config (the live console owns :11480);
@@ -245,6 +269,15 @@ c["providers"] = [{
     "api_key_id": "mock-key", "enabled": True,
 }]
 c["chat"] = {"default_provider_id": "mock", "default_model": "mock-1"}
+import os
+if os.environ.get("E2E5_PROVIDER_BASE_URL"):
+    c["providers"].append({
+        "id": "real", "name": "real", "type": "openai_compat",
+        "base_url": os.environ["E2E5_PROVIDER_BASE_URL"],
+        "model": os.environ["E2E5_PROVIDER_MODEL"],
+        "api_key_id": "real-key", "enabled": True,
+    })
+    c["chat"] = {"default_provider_id": "real", "default_model": os.environ["E2E5_PROVIDER_MODEL"]}
 json.dump(c, open(p, "w"), indent=2, ensure_ascii=False)
 EOF
 "$WORK/fusion-console" > "$WORK/console.log" 2>&1 &
@@ -263,18 +296,48 @@ CID=$(curl -s -b "$CJ" -X POST "$BASE/api/conversations" -H 'Content-Type: appli
     -d '{"title":"e2e5"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
 
 # ── core 1/2: plain chat streams through the provider surface ─────────
-curl -s -b "$CJ" -N -m 20 -X POST "$BASE/api/chat" -H 'Content-Type: application/json' \
-    -d "{\"conversation_id\":$CID,\"provider_id\":\"mock\",\"content\":\"hello core\"}" \
+PROVIDER_ID="mock"
+CHAT_TIMEOUT=20
+if [ "$REAL_PROVIDER" = "1" ]; then
+    PROVIDER_ID="real"
+    CHAT_TIMEOUT=90
+fi
+curl -s -b "$CJ" -N -m "$CHAT_TIMEOUT" -X POST "$BASE/api/chat" -H 'Content-Type: application/json' \
+    -d "{\"conversation_id\":$CID,\"provider_id\":\"$PROVIDER_ID\",\"content\":\"Reply with exactly: five-core real model ok\"}" \
     > "$WORK/chat_plain.sse"
-grep -q '"text":"mock ' "$WORK/chat_plain.sse" && grep -q '"text":"reply"' "$WORK/chat_plain.sse" \
-    && ok "C1 chat streams mock reply" || bad "C1 chat streaming"
-grep -q '"type":"done"' "$WORK/chat_plain.sse" && ok "C1 chat done frame" || bad "C1 done frame"
-curl -s -b "$CJ" "$BASE/api/conversations/$CID/messages" | grep -q '"mock reply"' \
-    && ok "C1 chat persisted" || bad "C1 chat persistence"
+if [ "$REAL_PROVIDER" = "1" ]; then
+    grep -q '"type":"done"' "$WORK/chat_plain.sse" && ok "C1 real provider done frame" || bad "C1 real provider done frame: $(tail -c 300 "$WORK/chat_plain.sse")"
+    curl -s -b "$CJ" "$BASE/api/conversations/$CID/messages" > "$WORK/messages.json"
+    python3 - "$WORK/chat_plain.sse" "$WORK/messages.json" <<'EOF'
+import json, sys
+text = ""
+for line in open(sys.argv[1]):
+    if not line.startswith("data: "):
+        continue
+    event = json.loads(line[6:])
+    if event.get("type") in ("text", "delta"):
+        text += event.get("text", "")
+if not text.strip():
+    raise SystemExit("assistant stream contained no text")
+messages = json.load(open(sys.argv[2]))
+if isinstance(messages, dict):
+    messages = messages.get("messages", [])
+assistant = [m for m in messages if m.get("Role", m.get("role")) == "assistant"]
+if not assistant or not any(text in m.get("Content", m.get("content", "")) for m in assistant):
+    raise SystemExit("persisted assistant message does not match the streamed reply")
+EOF
+    [ $? -eq 0 ] && ok "C1 real provider assistant text delta and persistence" || bad "C1 real provider assistant delta/persistence: $(tail -c 300 "$WORK/chat_plain.sse")"
+else
+    grep -q '"text":"mock ' "$WORK/chat_plain.sse" && grep -q '"text":"reply"' "$WORK/chat_plain.sse" \
+        && ok "C1 chat streams mock reply" || bad "C1 chat streaming"
+    grep -q '"type":"done"' "$WORK/chat_plain.sse" && ok "C1 chat done frame" || bad "C1 done frame"
+    curl -s -b "$CJ" "$BASE/api/conversations/$CID/messages" | grep -q '"mock reply"' \
+        && ok "C1 chat persisted" || bad "C1 chat persistence"
+fi
 
 # ── core 3: cowork dispatch → stream → persist ────────────────────────
 curl -s -b "$CJ" -N -m 20 -X POST "$BASE/api/chat" -H 'Content-Type: application/json' \
-    -d "{\"conversation_id\":$CID,\"provider_id\":\"mock\",\"content\":\"run it\",\"orchestrate\":true}" \
+    -d "{\"conversation_id\":$CID,\"provider_id\":\"$PROVIDER_ID\",\"content\":\"run it\",\"orchestrate\":true}" \
     > "$WORK/chat_cowork.sse"
 grep -q '"type":"cowork_job"' "$WORK/chat_cowork.sse" && ok "C3 dispatch envelope" || bad "C3 dispatch envelope"
 grep -q '"type":"cowork_run"' "$WORK/chat_cowork.sse" && grep -q 'SUCCEEDED' "$WORK/chat_cowork.sse" \
@@ -314,7 +377,7 @@ wait_for "$BASE/api/health" "console restart (wait wf)" 30 || exit 1
 curl -s -c "$CJ" -X POST "$BASE/api/login" -H 'Content-Type: application/json' \
     -d '{"user":"admin","password":"fusion-admin-2026"}' > /dev/null
 curl -s -b "$CJ" -N -m 20 -X POST "$BASE/api/chat" -H 'Content-Type: application/json' \
-    -d "{\"conversation_id\":$CID,\"provider_id\":\"mock\",\"content\":\"wait\",\"orchestrate\":true}" \
+    -d "{\"conversation_id\":$CID,\"provider_id\":\"$PROVIDER_ID\",\"content\":\"wait\",\"orchestrate\":true}" \
     > "$WORK/chat_wait.sse"
 WJOB=$(python3 - "$WORK/chat_wait.sse" <<'EOF'
 import json, sys
@@ -382,4 +445,4 @@ if [ "$FAIL" -gt 0 ]; then
     tail -20 "$WORK/console.log"
     exit 1
 fi
-say "five-core e2e: ALL GREEN (GPU-free)"
+say "five-core e2e: ALL GREEN"

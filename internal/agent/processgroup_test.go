@@ -74,7 +74,7 @@ func TestCancelTerminatesWholeProcessGroup(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		b, err := os.ReadFile(gcFile)
-		if err == nil {
+		if err == nil && strings.TrimSpace(string(b)) != "" {
 			gcPID, err = strconv.Atoi(strings.TrimSpace(string(b)))
 			if err != nil {
 				t.Fatalf("bad gc pid file: %v", err)

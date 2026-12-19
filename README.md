@@ -461,6 +461,24 @@ make vet fmt
 `internal/server/webdist` is committed build output: run `make web` before
 `go build`, or the binary serves stale UI.
 
+The five-core integration check boots isolated cowork and agent-studio
+instances (both from trunk) and a console test instance on dedicated ports:
+
+```bash
+./scripts/e2e5.sh             # mock LLM; no GPU required
+E2E5_PROVIDER_BASE_URL=http://127.0.0.1:11432/v1 \
+E2E5_PROVIDER_API_KEY=<gateway-client-key> \
+E2E5_PROVIDER_MODEL=<loaded-or-loadable-model> \
+./scripts/e2e5.sh             # real gateway + MLX chat acceptance
+```
+
+The real-provider mode requires all three environment variables and verifies
+an assistant text delta, the done frame, and the persisted assistant message.
+The cowork and agent-studio sources are refreshed from their `origin/main`;
+set `E2E5_COWORK_REVISION` or `E2E5_STUDIO_SRC` only for a pinned revision or
+an existing studio checkout. The test leaves the running services and their
+data alone; temporary test data is removed on success.
+
 ```
 cmd/console/        entry point (server, `tooladmit` subcommand)
 internal/server/    HTTP routes, SSE, cowork/team/pipeline proxies, embedded SPA

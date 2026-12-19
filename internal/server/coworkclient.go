@@ -56,10 +56,11 @@ func coworkWebURL(cfg interface{ CoworkWebURL() string }) string {
 // rejects every /api and /v1 request when it runs with
 // FUSION_COWORK_WEB_API_KEY set, so the console carries the same credential:
 // env override first (same variable name as upstream), then the OS keychain
-// under id "cowork-web-key". Empty means upstream runs without web auth.
+// under id "cowork-web-key". An explicitly set empty env disables auth;
+// otherwise a missing env falls back to the keychain.
 func coworkAPIKey() string {
-	if k := strings.TrimSpace(os.Getenv("FUSION_COWORK_WEB_API_KEY")); k != "" {
-		return k
+	if value, present := os.LookupEnv("FUSION_COWORK_WEB_API_KEY"); present {
+		return strings.TrimSpace(value)
 	}
 	if k, err := config.GetAPIKey("cowork-web-key"); err == nil {
 		return strings.TrimSpace(k)
