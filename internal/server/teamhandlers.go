@@ -300,6 +300,12 @@ func (s *Server) handleTeamOp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method, params, err := teamOpMethod(in, s.cfg.AgentStudio.Team)
+	// The operator roster identity is registered lazily by the chat flow;
+	// operator-addressed inbox ops must ensure it exists first or the daemon
+	// rejects the op with member_unknown on teams where no chat turn ran.
+	if err == nil && (in.Op == "inbox_typed" || in.Op == "inbox_respond") {
+		s.ensureOperatorMember(in.Team)
+	}
 	if errors.Is(err, errDisbandConfirmRequired) {
 		// Confirmation boundary: report the blast radius, mutate nothing.
 		counts := map[string]any{"error": err.Error(), "reason_code": "confirm_required"}
