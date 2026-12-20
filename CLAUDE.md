@@ -136,7 +136,10 @@ Lifecycle:
   the cowork `team_session` workflow; delivery is never undone by a dispatch
   error (it rides the response body as `dispatch_error`).
 - **Operate**: pause/resume/disband + lead start/stop/status from TeamPage or
-  via `/api/team/op`; disband confirms with member/open-task counts.
+  via `/api/team/op`; disband requires `confirm: true` — without it the op
+returns 409 `confirm_required` with member/open-task counts (read from the
+daemon's `teams.status`; `teams.view` does not exist on 0.19.x daemons) and
+mutates nothing.
 - **Maintenance**: state persists on the daemon side (inbox files, task board,
   playbook store under the studio teams dir); disband is the only removal —
   paused teams keep their state across daemon restarts. The console never
