@@ -290,7 +290,7 @@ export default function TeamPage() {
       body: `Disband this team? ${members} member(s), ${open} open task(s). Members and the task board go away with it.`,
       confirmLabel: "Disband",
       danger: true,
-      onConfirm: () => teamOp("disband"),
+      onConfirm: () => teamOp("disband", { confirm: true }),
     });
   };
 

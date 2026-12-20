@@ -395,7 +395,7 @@ export const api = {
     req<{ status: string; team: string; spend: Record<string, number> }>(`/api/team/spend${team ? `?team=${encodeURIComponent(team)}` : ""}`),
   teamCreate: (body: TeamCreateReq) =>
     req<TeamCreateRes>("/api/team/create", { method: "POST", body: JSON.stringify(body) }),
-  teamOp: (body: { op: string; task_id?: string; entry_id?: string; max_concurrent?: number; max_depth?: number; agent_id?: string; name?: string; team?: string; status?: string; capabilities?: string[]; goal?: string; max_rounds?: number; team_budget?: unknown; cleanup_inboxes?: boolean; text?: string; wakeup?: Record<string, unknown>; message_id?: string; decision?: string; answered?: boolean; }) =>
+  teamOp: (body: { op: string; task_id?: string; entry_id?: string; max_concurrent?: number; max_depth?: number; agent_id?: string; name?: string; team?: string; status?: string; capabilities?: string[]; goal?: string; max_rounds?: number; team_budget?: unknown; cleanup_inboxes?: boolean; confirm?: boolean; text?: string; wakeup?: Record<string, unknown>; message_id?: string; decision?: string; answered?: boolean; }) =>
     req<Record<string, any>>("/api/team/op", { method: "POST", body: JSON.stringify(body) }),
   codeStatus: () => req<CodeStatus>("/api/code/status"),
   memoryHubStatus: () => req<MemoryHubStatus>("/api/memoryhub/status"),

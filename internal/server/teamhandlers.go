@@ -8,6 +8,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -34,9 +35,35 @@ type teamOpReq struct {
 	MaxRounds      int            `json:"max_rounds"`
 	TeamBudget     any            `json:"team_budget"`
 	CleanupInboxes *bool          `json:"cleanup_inboxes"`
+	Confirm        *bool          `json:"confirm"`
 	MessageID      string         `json:"message_id"`
 	Decision       string         `json:"decision"`
 	Answered       *bool          `json:"answered"`
+}
+
+// errDisbandConfirmRequired marks a disband op that reached the daemon gate
+// without confirm:true; the handler turns it into a 409 with member and
+// open-task counts so the operator sees the blast radius before confirming.
+var errDisbandConfirmRequired = errors.New("disband requires confirm")
+
+// openTeamTaskStatuses are the task statuses that count as open work in the
+// disband confirmation payload; anything else (done/completed/cancelled/
+// failed) is settled.
+func openTeamTaskCount(tasks []any) int {
+	open := 0
+	for _, t := range tasks {
+		m, ok := t.(map[string]any)
+		if !ok {
+			open++
+			continue
+		}
+		switch strings.ToLower(fmt.Sprint(m["status"])) {
+		case "done", "completed", "cancelled", "canceled", "failed":
+		default:
+			open++
+		}
+	}
+	return open
 }
 
 // teamOpMethod maps a console team op to the daemon JSON-RPC method and
@@ -70,6 +97,9 @@ func teamOpMethod(req teamOpReq, defTeam string) (string, map[string]any, error)
 	case "resume":
 		return "teams.resume", map[string]any{"team": team}, nil
 	case "disband":
+		if req.Confirm == nil || !*req.Confirm {
+			return "", nil, errDisbandConfirmRequired
+		}
 		cleanup := true
 		if req.CleanupInboxes != nil {
 			cleanup = *req.CleanupInboxes
@@ -251,6 +281,22 @@ func (s *Server) handleTeamOp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method, params, err := teamOpMethod(in, s.cfg.AgentStudio.Team)
+	if errors.Is(err, errDisbandConfirmRequired) {
+		// Confirmation boundary: report the blast radius, mutate nothing.
+		counts := map[string]any{"error": err.Error(), "reason_code": "confirm_required"}
+		if view, viewErr := s.teamCall("teams.view", map[string]any{"team": in.Team}); viewErr == nil {
+			if tasks, ok := view["tasks"].([]any); ok {
+				counts["open_tasks"] = openTeamTaskCount(tasks)
+			}
+			if teamObj, ok := view["team"].(map[string]any); ok {
+				if members, ok := teamObj["members"].([]any); ok {
+					counts["members"] = len(members)
+				}
+			}
+		}
+		writeJSON(w, http.StatusConflict, counts)
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

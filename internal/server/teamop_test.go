@@ -48,12 +48,16 @@ func TestTeamOpMethodMapping(t *testing.T) {
 			wantMethod: "teams.resume", wantParams: map[string]any{"team": "beta"},
 		},
 		{
-			name: "disband default cleanup", req: teamOpReq{Op: "disband", Team: "beta"},
+			name: "disband default cleanup", req: teamOpReq{Op: "disband", Team: "beta", Confirm: boolPtr(true)},
 			wantMethod: "teams.disband", wantParams: map[string]any{"team": "beta", "cleanup_inboxes": true},
 		},
 		{
-			name: "disband keep inboxes", req: teamOpReq{Op: "disband", Team: "beta", CleanupInboxes: boolPtr(false)},
+			name: "disband keep inboxes", req: teamOpReq{Op: "disband", Team: "beta", CleanupInboxes: boolPtr(false), Confirm: boolPtr(true)},
 			wantMethod: "teams.disband", wantParams: map[string]any{"team": "beta", "cleanup_inboxes": false},
+		},
+		{
+			name: "disband without confirm is gated", req: teamOpReq{Op: "disband", Team: "beta"},
+			wantErr: "disband requires confirm",
 		},
 		{
 			name: "lead_start full", req: teamOpReq{Op: "lead_start", Team: "beta", Goal: "ship it", MaxRounds: 5, TeamBudget: 1000},
