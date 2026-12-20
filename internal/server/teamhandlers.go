@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -299,6 +300,14 @@ func (s *Server) handleTeamOp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
+	// dedupe = board convergence (#947 console-side mitigation): the lead's
+	// verdict loop re-creates plan steps as new tasks each round; keep the
+	// canonical copy (lowest task id) per title and cancel the rest. Fully
+	// deterministic — no model involvement.
+	if in.Op == "dedupe" {
+		s.handleTeamDedupe(w, in.Team)
+		return
+	}
 	method, params, err := teamOpMethod(in, s.cfg.AgentStudio.Team)
 	// The operator roster identity is registered lazily by the chat flow;
 	// operator-addressed inbox ops must ensure it exists first or the daemon
@@ -487,6 +496,94 @@ func (s *Server) teamSend(team, from, to, body, msgType, replyTo string, mention
 
 // teamInbox proxies teams.inbox — the non-draining message list for one
 // member (messages stay until the kernel-side consumer claims them).
+// handleTeamDedupe serves op=dedupe: group the team's tasks by title, keep
+// the canonical copy (lowest task id), and cancel duplicates. The daemon's
+// transition table has no todo->cancelled edge, so todo duplicates go
+// blocked (blocked_by = the canonical id, keeping the ledger auditable)
+// then cancelled; blocked duplicates cancel directly; any other status is
+// reported as skipped and never touched.
+func (s *Server) handleTeamDedupe(w http.ResponseWriter, team string) {
+	if strings.TrimSpace(team) == "" {
+		team = s.cfg.AgentStudio.Team
+	}
+	view, err := s.teamCall("teams.status", map[string]any{"team": team})
+	if err != nil {
+		log.Printf("server: team dedupe status: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	raw, ok := view["tasks"].(map[string]any)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "kept": 0, "cancelled": []string{}, "skipped": []any{}})
+		return
+	}
+	type row struct {
+		id, title, status string
+	}
+	var rows []row
+	for id, v := range raw {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		rows = append(rows, row{id: id, title: fmt.Sprint(m["title"]), status: strings.ToLower(fmt.Sprint(m["status"]))})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
+	// Lowest task id per title wins (t23 beats t45 beats t67).
+	canonical := map[string]string{}
+	for _, r := range rows {
+		if c, ok := canonical[r.title]; !ok || r.id < c {
+			canonical[r.title] = r.id
+		}
+	}
+	cancelled := []string{}
+	skipped := []any{}
+	failed := []any{}
+	for _, r := range rows {
+		keep := canonical[r.title]
+		if r.id == keep || dedupeTerminal(r.status) {
+			continue
+		}
+		if r.status != "todo" && r.status != "blocked" {
+			skipped = append(skipped, map[string]string{"task_id": r.id, "status": r.status})
+			continue
+		}
+		if r.status == "todo" {
+			// No todo->cancelled edge: park on blocked (anchored to the
+			// canonical task) first.
+			if _, err := s.teamCall("teams.transition", map[string]any{
+				"team": team, "task_id": r.id, "to": "blocked", "blocked_by": []any{keep},
+			}); err != nil {
+				log.Printf("server: team dedupe park %s: %v", r.id, err)
+				failed = append(failed, map[string]string{"task_id": r.id, "error": err.Error()})
+				continue
+			}
+		}
+		if _, err := s.teamCall("teams.transition", map[string]any{
+			"team": team, "task_id": r.id, "to": "cancelled",
+		}); err != nil {
+			log.Printf("server: team dedupe cancel %s: %v", r.id, err)
+			failed = append(failed, map[string]string{"task_id": r.id, "error": err.Error()})
+			continue
+		}
+		cancelled = append(cancelled, r.id)
+	}
+	log.Printf("server: team dedupe team=%s cancelled=%d skipped=%d failed=%d", team, len(cancelled), len(skipped), len(failed))
+	out := map[string]any{"status": "ok", "kept": len(canonical), "cancelled": cancelled, "skipped": skipped}
+	if len(failed) > 0 {
+		out["failed"] = failed
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func dedupeTerminal(status string) bool {
+	switch status {
+	case "done", "cancelled", "canceled":
+		return true
+	}
+	return false
+}
+
 func (s *Server) teamInbox(team, member string) ([]map[string]any, error) {
 	if member == "" {
 		return nil, fmt.Errorf("team inbox needs a member name")
