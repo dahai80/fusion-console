@@ -66,6 +66,25 @@ func openTeamTaskCount(tasks []any) int {
 	return open
 }
 
+// openTeamTaskMap counts non-terminal tasks in the daemon's id->task map
+// shape (teams.status on 0.19.x). Non-map entries count as open — fail loud.
+func openTeamTaskMap(tasks map[string]any) int {
+	open := 0
+	for _, t := range tasks {
+		m, ok := t.(map[string]any)
+		if !ok {
+			open++
+			continue
+		}
+		switch strings.ToLower(fmt.Sprint(m["status"])) {
+		case "done", "completed", "cancelled", "canceled", "failed":
+		default:
+			open++
+		}
+	}
+	return open
+}
+
 // teamOpMethod maps a console team op to the daemon JSON-RPC method and
 // params. defTeam is the configured default team (used when the request does
 // not name one). Returns an error for unknown ops or missing required fields.
@@ -284,14 +303,16 @@ func (s *Server) handleTeamOp(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errDisbandConfirmRequired) {
 		// Confirmation boundary: report the blast radius, mutate nothing.
 		counts := map[string]any{"error": err.Error(), "reason_code": "confirm_required"}
-		if view, viewErr := s.teamCall("teams.view", map[string]any{"team": in.Team}); viewErr == nil {
-			if tasks, ok := view["tasks"].([]any); ok {
-				counts["open_tasks"] = openTeamTaskCount(tasks)
+		if view, viewErr := s.teamCall("teams.status", map[string]any{"team": in.Team}); viewErr == nil {
+			// Live daemon shape: members is a top-level array, tasks is an
+			// id->task map (teams.view does not exist on 0.19.x daemons).
+			if members, ok := view["members"].([]any); ok {
+				counts["members"] = len(members)
 			}
-			if teamObj, ok := view["team"].(map[string]any); ok {
-				if members, ok := teamObj["members"].([]any); ok {
-					counts["members"] = len(members)
-				}
+			if tasks, ok := view["tasks"].(map[string]any); ok {
+				counts["open_tasks"] = openTeamTaskMap(tasks)
+			} else if tasks, ok := view["tasks"].([]any); ok {
+				counts["open_tasks"] = openTeamTaskCount(tasks)
 			}
 		}
 		writeJSON(w, http.StatusConflict, counts)

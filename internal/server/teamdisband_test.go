@@ -17,15 +17,19 @@ func TestTeamDisbandWithoutConfirmReturnsCounts(t *testing.T) {
 	var disbandCalls int
 	sock := fakeStudioFunc(t, func(method string, params map[string]any) (map[string]any, error) {
 		switch method {
-		case "teams.view":
+		case "teams.status":
+			// Live daemon wire shape (0.19.x): members is a top-level array,
+			// tasks is an id->task map, team is a plain string.
 			return map[string]any{
-				"team": map[string]any{
-					"members": []any{map[string]any{"name": "alice"}, map[string]any{"name": "bob"}},
+				"team": "team-x",
+				"members": []any{
+					map[string]any{"name": "alice"},
+					map[string]any{"name": "bob"},
 				},
-				"tasks": []any{
-					map[string]any{"status": "todo"},
-					map[string]any{"status": "in_progress"},
-					map[string]any{"status": "done"},
+				"tasks": map[string]any{
+					"t1": map[string]any{"status": "todo"},
+					"t2": map[string]any{"status": "in_progress"},
+					"t3": map[string]any{"status": "done"},
 				},
 			}, nil
 		case "teams.disband":
