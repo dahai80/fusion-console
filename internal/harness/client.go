@@ -56,11 +56,59 @@ type UsageRow struct {
 	Measured  bool    `json:"measured"`
 }
 
+// UnmarshalJSON accepts ts as either int64 epoch seconds or the float epoch
+// seconds the live harness service emits (time.time()); fractional seconds
+// are truncated, which is below the daily-aggregation resolution.
+func (r *UsageRow) UnmarshalJSON(b []byte) error {
+	type alias UsageRow
+	raw := struct {
+		TS json.Number `json:"ts"`
+		*alias
+	}{alias: (*alias)(r)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if raw.TS != "" {
+		ts, err := raw.TS.Float64()
+		if err != nil {
+			return fmt.Errorf("harness: ts %q is not a number: %w", raw.TS, err)
+		}
+		r.TS = int64(ts)
+	}
+	return nil
+}
+
 // GateState is one guard gate snapshot from gates.query (provisional).
+// GateState is one gate snapshot from gates.query, matching the live
+// fusion-harness service wire shape (contract.md §51). CreatedAt truncates
+// float epoch seconds, same as UsageRow.TS.
 type GateState struct {
-	Name      string `json:"name"`
-	State     string `json:"state"`
-	UpdatedAt int64  `json:"updated_at"`
+	GateID    string `json:"gate_id"`
+	Kind      string `json:"kind"`
+	Tool      string `json:"tool"`
+	Status    string `json:"status"`
+	SessionID string `json:"session_id"`
+	User      string `json:"user"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (g *GateState) UnmarshalJSON(b []byte) error {
+	type alias GateState
+	raw := struct {
+		CreatedAt json.Number `json:"created_at"`
+		*alias
+	}{alias: (*alias)(g)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if raw.CreatedAt != "" {
+		ts, err := raw.CreatedAt.Float64()
+		if err != nil {
+			return fmt.Errorf("harness: created_at %q is not a number: %w", raw.CreatedAt, err)
+		}
+		g.CreatedAt = int64(ts)
+	}
+	return nil
 }
 
 // UsageQuery bounds a usage.query read. Zero fields mean unbounded; the

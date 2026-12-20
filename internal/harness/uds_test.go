@@ -96,14 +96,38 @@ func TestUsageQueryReturnsRows(t *testing.T) {
 	}
 }
 
+// The live harness emits ts as float epoch seconds (time.time()); the row
+// struct keeps int64 for the aggregators, so fractional seconds must decode
+// instead of failing the whole usage.query result.
+func TestUsageQueryDecodesFloatTimestamp(t *testing.T) {
+	sock, stop := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
+		return map[string]any{"rows": []map[string]any{
+			{"ts": 1797731182.357253, "session_id": "sess-e2e", "model": "qwen3"},
+		}}, nil
+	})
+	defer stop()
+	c := New(sock)
+	rows, err := c.UsageQuery(context.Background(), UsageQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].TS != 1797731182 {
+		t.Fatalf("rows = %+v, want ts truncated to 1797731182", rows)
+	}
+}
+
 func TestGatesQueryReturnsStates(t *testing.T) {
 	sock, stop := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
 		if method != "gates.query" {
 			t.Errorf("method = %q", method)
 		}
+		// Wire shape of the live fusion-harness service (contract.md §51):
+		// gate_id/kind/tool/status/session_id/created_at.
 		return map[string]any{"gates": []map[string]any{
-			{"name": "budget", "state": "pass", "updated_at": 1765000000},
-			{"name": "L2-write", "state": "pending_approval", "updated_at": 1765000100},
+			{"gate_id": "g-1", "kind": "tool_approval", "tool": "bash", "status": "pending",
+				"session_id": "sess-e2e", "user": "admin", "created_at": 1765000000.5},
+			{"gate_id": "g-2", "kind": "tool_approval", "tool": "read_file", "status": "resolved",
+				"session_id": "sess-e2e", "user": "admin", "created_at": 1765000100},
 		}}, nil
 	})
 	defer stop()
@@ -112,8 +136,13 @@ func TestGatesQueryReturnsStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gates) != 2 || gates[0].Name != "budget" || gates[0].State != "pass" || gates[1].State != "pending_approval" {
+	if len(gates) != 2 || gates[0].GateID != "g-1" || gates[0].Kind != "tool_approval" ||
+		gates[0].Tool != "bash" || gates[0].Status != "pending" || gates[0].SessionID != "sess-e2e" ||
+		gates[1].Status != "resolved" {
 		t.Fatalf("wrong gates: %+v", gates)
+	}
+	if gates[0].CreatedAt != 1765000000 {
+		t.Fatalf("created_at not truncated: %d", gates[0].CreatedAt)
 	}
 }
 
