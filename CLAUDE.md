@@ -110,6 +110,12 @@ long-polls tool_admit until the deadline then denies). Bypass flags
 rejected and the permission mode is pinned to `default`; the child is a
 process-group leader killed as a group.
 
+**Worker attribution (RFC-012)**: worker dispatches emit `X-Fusion-Agent:
+<worker-name>` through `FUSION_CUSTOM_HEADERS` / `ANTHROPIC_CUSTOM_HEADERS`;
+the gateway honors it from trusted callers only (`correlation.trusted_task_keys`
+or master key); harness records `source = "agent:<name>"` so the dashboard
+separates brain from worker spend.
+
 **Artifacts** (spec: Core Artifact Blob Store, upstream #833): attachment
 uploads stream into the store on the cowork web plane
 (`internal/server/artifactstore.go`, `POST /v1/artifacts` 201 stream upload /
