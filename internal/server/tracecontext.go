@@ -17,9 +17,10 @@ import (
 // those unique rows, never a console-side aggregate added on top. Traffic
 // that cannot be correlated stays unattributed (never estimated).
 type traceContext struct {
-	WorkItem string
-	Attempt  int    // 0 for brain turns
-	Role     string // "brain" | "worker"
+	WorkItem   string
+	Attempt    int    // 0 for brain turns
+	Role       string // "brain" | "worker"
+	WorkerName string // dispatched worker/agent name; empty for brain turns
 }
 
 // correlationID returns the deterministic client-supplied correlation id for
@@ -41,6 +42,9 @@ func (tc traceContext) headers() [][2]string {
 	}
 	if tc.Attempt > 0 {
 		h = append(h, [2]string{"X-Fusion-Attempt-Id", fmt.Sprintf("a%d", tc.Attempt)})
+	}
+	if tc.Role == "worker" && tc.WorkerName != "" {
+		h = append(h, [2]string{"X-Fusion-Agent", tc.WorkerName})
 	}
 	return h
 }

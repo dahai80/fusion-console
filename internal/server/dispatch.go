@@ -499,7 +499,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 		// task identity (role=worker).
 		var tc *traceContext
 		if run.WorkItemID != "" {
-			tc = &traceContext{WorkItem: run.WorkItemID, Attempt: run.Attempt, Role: "worker"}
+			tc = &traceContext{WorkItem: run.WorkItemID, Attempt: run.Attempt, Role: "worker", WorkerName: run.Worker}
 		}
 		final, err := s.finishDispatch(ctx, convID, user, "dispatch", args, wk, cli, settings, budget, nil, tc)
 
