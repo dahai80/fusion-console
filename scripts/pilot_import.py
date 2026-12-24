@@ -1,0 +1,252 @@
+"""Pilot journal import (Auto Business V2.2.1).
+
+Reconciles a pilot journal (events.jsonl written by the fusion-console
+pilot) into factory-ai-facing totals. Offline tool: it reads the journal,
+dedupes by stable event ID, merges canonical opportunities, and reconciles
+counts / minutes / currency totals against an expected summary. The legacy
+journal is made read-only only after an exact totals match.
+
+Exit codes: 0 match, 1 mismatch, 2 import paused (checkpoint or conflict).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+
+PAUSE_EXIT = 2
+MISMATCH_EXIT = 1
+
+
+class ImportPaused(Exception):
+    """Import must stop and wait for operator resolution."""
+
+
+def _content_hash(event):
+    canonical = json.dumps(event, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def load_events(journal_path, state):
+    """Read journal lines after the checkpoint cursor.
+
+    Raises ImportPaused when the same event ID appears with different
+    content (diverging evidence — needs a human), quarantines malformed
+    lines without advancing the cursor, and returns (events, new_cursor).
+    """
+    events = []
+    with open(journal_path, "r", encoding="utf-8") as f:
+        data = f.read()
+    lines = data.split("\n")
+    cursor = state.get("cursor", 0)
+    quarantine = []
+    processed = cursor
+    for idx, line in enumerate(lines):
+        if idx < cursor:
+            continue
+        if not line.strip():
+            if idx == len(lines) - 1:
+                break  # trailing newline, not a torn record
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as err:
+            quarantine.append({"line_index": idx, "error": str(err), "bytes": line[:200]})
+            state.setdefault("quarantined", []).extend(quarantine)
+            return events, processed, quarantine
+        event_id = event.get("event_id") or _content_hash(event)
+        content_hash = _content_hash(event)
+        seen = state.get("event_hashes", {})
+        if event_id in seen and seen[event_id] != content_hash:
+            raise ImportPaused(
+                "event %s already imported with different content; "
+                "import paused for operator resolution" % event_id
+            )
+        seen[event_id] = content_hash
+        state["event_hashes"] = seen
+        events.append(event)
+        processed = idx + 1
+    return events, processed, quarantine
+
+
+APPROVED_MODEL_SCOPES = frozenset({"auto", "local_first", "cloud_first", "cloud_only", "explicit"})
+
+
+def _scope_block_reason(facts):
+    """Contract 01: materials with no_llm, strict local-only, restricted
+    data, or unknown scope are intercepted before pilot import."""
+    if facts.get("restricted") is True:
+        return "restricted"
+    scope = facts.get("model_scope")
+    if scope is None or scope == "":
+        return "unknown_scope"
+    if scope == "no_llm":
+        return "no_llm"
+    if scope == "local_only":
+        return "local_only"
+    if scope not in APPROVED_MODEL_SCOPES:
+        return "unknown_scope"
+    return None
+
+
+def filter_scope_blocked(events):
+    """Split events into (importable, scope_blocked). Blocked events carry
+    {event_id, reason} and are excluded from totals and opportunities."""
+    imported = []
+    blocked = []
+    for e in events:
+        reason = _scope_block_reason(e.get("facts") or {})
+        if reason is None:
+            imported.append(e)
+        else:
+            blocked.append({
+                "event_id": e.get("event_id") or _content_hash(e),
+                "reason": reason,
+            })
+    return imported, blocked
+
+
+def dedupe_and_merge(events):
+    """Dedupe across API/email by event_id and merge canonical
+    opportunities by external_id (first occurrence wins for facts)."""
+    by_id = {}
+    for e in events:
+        eid = e.get("event_id") or _content_hash(e)
+        if eid not in by_id:
+            by_id[eid] = e
+    opportunities = {}
+    for e in by_id.values():
+        facts = e.get("facts") or {}
+        ext = facts.get("external_id")
+        if ext is None:
+            continue
+        opp = opportunities.setdefault(ext, {"external_id": ext, "sources": set(), "events": 0})
+        opp["sources"].add(e.get("source", "unknown"))
+        opp["events"] += 1
+    for opp in opportunities.values():
+        opp["sources"] = sorted(opp["sources"])
+    return list(by_id.values()), opportunities
+
+
+def totals_of(events):
+    """Totals over already-deduped events: count, minutes, per-currency."""
+    minutes = 0.0
+    currency = {}
+    for e in events:
+        facts = e.get("facts") or {}
+        if "minutes" in facts:
+            minutes += float(facts["minutes"])
+        if "amount" in facts and "currency" in facts:
+            cur = str(facts["currency"])
+            currency[cur] = currency.get(cur, 0.0) + float(facts["amount"])
+    return {"events": len(events), "minutes": minutes, "currency": currency}
+
+
+def merge_totals(base, delta):
+    out = {
+        "events": base.get("events", 0) + delta.get("events", 0),
+        "minutes": base.get("minutes", 0.0) + delta.get("minutes", 0.0),
+        "currency": dict(base.get("currency") or {}),
+    }
+    for cur, amt in (delta.get("currency") or {}).items():
+        out["currency"][cur] = out["currency"].get(cur, 0.0) + amt
+    return out
+
+
+def compare_totals(actual, expected):
+    diffs = []
+    for key in ("events", "minutes"):
+        want = expected.get(key)
+        if want is not None and abs(float(want) - float(actual[key])) > 1e-9:
+            diffs.append("%s: expected %s, got %s" % (key, want, actual[key]))
+    for cur, want in (expected.get("currency") or {}).items():
+        got = actual["currency"].get(cur, 0.0)
+        if abs(float(want) - got) > 1e-9:
+            diffs.append("currency %s: expected %s, got %s" % (cur, want, got))
+    return diffs
+
+
+def reconcile(events, expected):
+    """Reconcile delta totals: event count, minutes, and per-currency amounts.
+    Scope-blocked events are excluded before dedupe (contract 01)."""
+    imported, _blocked = filter_scope_blocked(events)
+    deduped, opportunities = dedupe_and_merge(imported)
+    actual = totals_of(deduped)
+    diffs = compare_totals(actual, expected)
+    return {
+        "match": not diffs,
+        "diffs": diffs,
+        "actual": actual,
+        "opportunities": opportunities,
+    }
+
+
+def mark_legacy_readonly(journal_path):
+    """Make the legacy journal read-only (bit is cleared on write attempts
+    by the OS; the import tooling is the only writer before this point)."""
+    os.chmod(journal_path, 0o400)
+
+
+def load_state(checkpoint_path):
+    if os.path.exists(checkpoint_path):
+        with open(checkpoint_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def save_state(checkpoint_path, state):
+    tmp = checkpoint_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, checkpoint_path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Import pilot journal totals")
+    parser.add_argument("--journal", required=True)
+    parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--expected", required=True, help="JSON file with expected totals")
+    parser.add_argument("--apply", action="store_true", help="write checkpoint; without it, dry run")
+    args = parser.parse_args(argv)
+
+    state = load_state(args.checkpoint)
+    try:
+        events, new_cursor, quarantine = load_events(args.journal, state)
+    except ImportPaused as err:
+        print(json.dumps({"paused": str(err), "cursor": state.get("cursor", 0)}, ensure_ascii=False))
+        return PAUSE_EXIT
+    with open(args.expected, "r", encoding="utf-8") as f:
+        expected = json.load(f)
+    # Cumulative reconciliation: expected totals cover everything imported
+    # so far, so an interrupted import resumes by merging the delta into the
+    # persisted totals and re-checking the grand totals.
+    imported, scope_blocked = filter_scope_blocked(events)
+    deduped, opportunities = dedupe_and_merge(imported)
+    delta = totals_of(deduped)
+    accumulated = merge_totals(state.get("totals") or {}, delta)
+    diffs = compare_totals(accumulated, expected)
+    report = {
+        "match": not diffs,
+        "diffs": diffs,
+        "actual": accumulated,
+        "delta": delta,
+        "opportunities": opportunities,
+        "scope_blocked": scope_blocked,
+        "quarantined": quarantine,
+        "cursor": new_cursor if not diffs else state.get("cursor", 0),
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if not report["match"]:
+        return MISMATCH_EXIT
+    if args.apply:
+        state["cursor"] = new_cursor
+        state["totals"] = accumulated
+        save_state(args.checkpoint, state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

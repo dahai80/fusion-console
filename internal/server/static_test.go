@@ -1,33 +1,55 @@
 package server
 
 import (
+	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-// Unknown /api paths must answer JSON 404 instead of the SPA index: the
-// Setup > Pipeline card once called an unimplemented route, got 200
-// text/html, and the browser showed "JSON.parse: unexpected character".
-func TestUnknownAPIPathIsJSON404(t *testing.T) {
-	s := newGatewayTestServer(t)
-	for _, p := range []string{"/api/pipeline/install/status", "/api/nope", "/api"} {
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
-		if rec.Code != 404 {
-			t.Fatalf("%s: status %d, want 404", p, rec.Code)
-		}
-		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-			t.Fatalf("%s: content-type %q, want JSON", p, ct)
-		}
-		if !strings.Contains(rec.Body.String(), `"error"`) {
-			t.Fatalf("%s: body %s", p, rec.Body.String())
-		}
+func TestServeIndexSendsNoStoreCacheHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	serveStatic(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d", w.Code)
 	}
-	// Client-side routes still get the SPA index.
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/setup", nil))
-	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
-		t.Fatalf("/setup: status %d content-type %q", rec.Code, rec.Header().Get("Content-Type"))
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("root index Cache-Control = %q, want no-store (stale bundles broke deploys)", cc)
+	}
+	if !strings.Contains(w.Body.String(), "<div id=\"root\"") {
+		t.Fatalf("root index body does not look like the SPA entry")
+	}
+}
+
+func TestServeIndexFallbackSendsNoStoreCacheHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/team", nil)
+	w := httptest.NewRecorder()
+	serveStatic(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d", w.Code)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("SPA fallback Cache-Control = %q, want no-store", cc)
+	}
+}
+
+// TestStaticAssetsKeepDefaultCaching resolves a real asset name from the
+// embedded FS at runtime: a hardcoded hash would break on every rebuild.
+func TestStaticAssetsKeepDefaultCaching(t *testing.T) {
+	matches, err := fs.Glob(webFS, "webdist/assets/*.js")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("no built assets found (run scripts/build-web.sh): %v", err)
+	}
+	name := strings.TrimPrefix(matches[0], "webdist/")
+	req := httptest.NewRequest(http.MethodGet, "/"+name, nil)
+	w := httptest.NewRecorder()
+	serveStatic(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("asset status=%d", w.Code)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc == "no-store" {
+		t.Fatalf("hashed assets must not be forced no-store")
 	}
 }

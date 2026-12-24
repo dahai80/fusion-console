@@ -373,6 +373,10 @@ type FactoryAIConfig struct {
 	Invite string `json:"invite,omitempty"`
 	// Issued lists the member codes this console minted (admin consoles only).
 	Issued []IssuedInvite `json:"issued,omitempty"`
+	// TenantID is the commercial tenant this console acts for (V2.2.1).
+	// Business RPC requests carrying a different tenant_id are rejected
+	// locally with 403 and never proxied. Empty defaults to "default".
+	TenantID string `json:"tenant_id,omitempty"`
 }
 
 // CoworkConfig holds the fusion-cowork orchestrator integration settings.
@@ -395,6 +399,18 @@ type CoworkConfig struct {
 
 // DefaultCoworkSocketPath is the fallback socket when no config is present.
 const DefaultCoworkSocketPath = "/tmp/fusion-cowork.sock"
+
+// BusinessConfig holds the freelancer-business workbench model selection.
+// The analyst role always talks to fusion-gateway :11432; these fields pick
+// which configured provider/model to use for analysis. Empty means the
+// first enabled loopback gateway provider and its default model.
+type BusinessConfig struct {
+	// ProviderID is the provider (from the console [providers] section) the
+	// analyst runs against. Empty = first enabled gateway provider.
+	ProviderID string `json:"provider_id,omitempty"`
+	// Model is the model id served by that provider. Empty = provider default.
+	Model string `json:"model,omitempty"`
+}
 
 // CoworkSocket returns the configured socket path, or the default.
 func (c *Config) CoworkSocket() string {
@@ -456,6 +472,7 @@ type Config struct {
 	Chat     ChatConfig      `json:"chat"`
 	Features FeaturesConfig  `json:"features"`
 	Cowork   CoworkConfig    `json:"cowork"`
+	Business BusinessConfig  `json:"business"`
 
 	// builtinMerged counts built-in agent entries MergeBuiltinAgents appended
 	// during Load (not serialized; the entrypoint persists the merge once).

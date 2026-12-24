@@ -1,4 +1,8 @@
 import { tl, tMsg } from "./i18n";
+import type { DashboardProjects } from "./dashboard/operations";
+import type { TeamOperations } from "./team/operations";
+import type { BusinessAdvanceResponse, TeamBusiness } from "./team/business";
+export type { TeamOperations, TeamBusiness };
 export type Provider = {
   id: string;
   name: string;
@@ -371,8 +375,6 @@ export const api = {
   // Task-efficiency bill (issue #163): one work item's dispatch_runs rows.
   dispatchBill: (workItemId: string) =>
     req<DispatchBill>(`/api/dispatches/bill?id=${encodeURIComponent(workItemId)}`),
-  harnessReport: (convId: number) =>
-    req<HarnessReport>(`/api/harness/report?conv_id=${convId}`),
   failuresList: () => req<{ failures: FailureRow[] }>("/api/failures"),
   failuresAdd: (body: { agent?: string; category: string; note: string }) =>
     req<{ ok: boolean }>("/api/failures", { method: "POST", body: JSON.stringify(body) }),
@@ -393,6 +395,49 @@ export const api = {
   // Per-member cumulative token spend (agent-studio #872 ledger view).
   teamSpend: (team: string | undefined) =>
     req<{ status: string; team: string; spend: Record<string, number> }>(`/api/team/spend${team ? `?team=${encodeURIComponent(team)}` : ""}`),
+  dashboardProjects: () => req<DashboardProjects>("/api/dashboard/projects"),
+  teamOperations: (team: string) =>
+    req<TeamOperations>(`/api/team/operations?team=${encodeURIComponent(team)}`),
+  teamBusiness: (team: string) =>
+    req<TeamBusiness>(`/api/team/business?team=${encodeURIComponent(team)}`),
+  teamBusinessAdvance: (body: {
+    team: string;
+    stage: "analyst" | "bidder";
+    lead_ids: string[];
+    approved?: boolean;
+    approved_by?: string;
+    amount?: number;
+    currency?: string;
+    duration_days?: number;
+    pitch?: string;
+  }) =>
+    req<BusinessAdvanceResponse>("/api/team/business/advance", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessReject: (body: { team: string; lead_ids: string[]; reason: string; rejected_by: string }) =>
+    req<{ team: string; results: { canonical_id: string; status: string; detail?: string }[] }>("/api/team/business/reject", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessRework: (body: { team: string; lead_id: string; reason: string; reworked_by: string }) =>
+    req<{ team: string; canonical_id: string; status: string; archived_version: string }>("/api/team/business/rework", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessHistory: (team: string, leadID: string) =>
+    req<import("./team/business").BusinessHistoryResponse>(`/api/team/business/history?team=${encodeURIComponent(team)}&lead_id=${encodeURIComponent(leadID)}`),
+  teamBusinessRetro: () =>
+    req<{ rows: { canonical_id: string; title: string; category: string; currency: string; quote_amount: number; estimated_cost: number; actual_cost_usd?: number; duration_seconds?: number }[]; categories: { category: string; count: number; quote_currency: string; total_quote: number; avg_estimated_cost: number; avg_actual_cost_usd?: number }[] }>("/api/team/business/retro"),
+  teamBusinessBid: (body: { canonical_id: string; approved: true; approved_by: string; amount: number; duration_days: number; pitch: string; estimated_cost: number; milestone_percentage: number }) =>
+    req<import("./team/business").BusinessBidResponse>("/api/team/business/bid", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessAwardCheck: (canonical_id: string) =>
+    req<import("./team/business").BusinessAwardCheckResponse>("/api/team/business/bid/award-check", { method: "POST", body: JSON.stringify({ canonical_id }) }),
+  teamBusinessBuilderRun: (canonical_id: string) =>
+    req<import("./team/business").BusinessBuilderRunResponse>("/api/team/business/builder/run", { method: "POST", body: JSON.stringify({ canonical_id }) }),
+  teamBusinessBuilderRework: (body: { canonical_id: string; reason: string }) =>
+    req<{ canonical_id: string; stage: string }>("/api/team/business/builder/rework", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessAcceptorRun: (body: { canonical_id: string; light: boolean }) =>
+    req<import("./team/business").BusinessAcceptorRunResponse>("/api/team/business/acceptor/run", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessDeliveryBuild: (canonical_id: string) =>
+    req<import("./team/business").BusinessDeliveryBuildResponse>("/api/team/business/delivery/build", { method: "POST", body: JSON.stringify({ canonical_id }) }),
+  teamBusinessDeliveryConfirm: (body: { canonical_id: string; confirmed: true; message: string }) =>
+    req<import("./team/business").BusinessDeliveryConfirmResponse>("/api/team/business/delivery/confirm", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessClose: (body: { canonical_id: string; outcome: "employer_accepted" | "manual"; reason?: string }) =>
+    req<import("./team/business").BusinessCloseResponse>("/api/team/business/close", { method: "POST", body: JSON.stringify(body) }),
+  setTeamDisplayName: (team: string, member: string, displayName: string) =>
+    req<{ team: string; display_names: Record<string, string> }>("/api/team/display-names", { method: "PUT", body: JSON.stringify({ team, member_name: member, display_name: displayName }) }),
   teamCreate: (body: TeamCreateReq) =>
     req<TeamCreateRes>("/api/team/create", { method: "POST", body: JSON.stringify(body) }),
   teamOp: (body: { op: string; task_id?: string; entry_id?: string; max_concurrent?: number; max_depth?: number; agent_id?: string; name?: string; team?: string; status?: string; capabilities?: string[]; goal?: string; max_rounds?: number; team_budget?: unknown; cleanup_inboxes?: boolean; confirm?: boolean; text?: string; wakeup?: Record<string, unknown>; message_id?: string; decision?: string; answered?: boolean; }) =>
@@ -483,6 +528,55 @@ export const api = {
     req<PipelineIngestRes>(`/api/pipeline/source/${encodeURIComponent(id)}/ingest`, { method: "POST", body: JSON.stringify({ uid }) }),
   pipelineSourceFeedback: (id: string, body: { external_ref: string; decision: "accept" | "reject"; ingest: boolean; snapshot: { subject: string; from_addr: string; excerpt: string } }) =>
     req<PipelineFeedbackRes>(`/api/pipeline/source/${encodeURIComponent(id)}/feedback`, { method: "POST", body: JSON.stringify(body) }),
+
+  // V2.2.1 commercial workbench: authenticated thin proxy to the factory-ai
+  // commercial RPC plane. Results pass through unchanged (typed conflict /
+  // manual_verify / review states, evidence refs); mutations fail visible
+  // with the daemon message and never return an offline envelope.
+  businessPolicy: (policyKey: string, tenantId: string) =>
+    req<BusinessRPCRes>(`/api/business/policy?policy_key=${encodeURIComponent(policyKey)}&tenant_id=${encodeURIComponent(tenantId)}`),
+  businessIntent: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/intent", { method: "POST", body: JSON.stringify(body) }),
+  businessIntentTransition: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/intent/transition", { method: "POST", body: JSON.stringify(body) }),
+  businessOperationGet: (tenantId: string, operationId: string) =>
+    req<BusinessRPCRes>(`/api/business/operation?tenant_id=${encodeURIComponent(tenantId)}&operation_id=${encodeURIComponent(operationId)}`),
+  businessOperationReserve: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/operation/reserve", { method: "POST", body: JSON.stringify(body) }),
+  businessOperationPreflight: (tenantId: string, operationId: string) =>
+    req<BusinessRPCRes>(`/api/business/operation/preflight?tenant_id=${encodeURIComponent(tenantId)}&operation_id=${encodeURIComponent(operationId)}`),
+  businessOperationDispatch: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/operation/dispatch", { method: "POST", body: JSON.stringify(body) }),
+  businessOperationManual: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/operation/manual", { method: "POST", body: JSON.stringify(body) }),
+  businessOperationReconcile: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/operation/reconcile", { method: "POST", body: JSON.stringify(body) }),
+  businessComplianceScan: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/compliance/scan", { method: "POST", body: JSON.stringify(body) }),
+  businessComplianceApprove: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/compliance/approve", { method: "POST", body: JSON.stringify(body) }),
+  businessComplianceRecheck: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/compliance/recheck", { method: "POST", body: JSON.stringify(body) }),
+  businessOwnership: (tenantId: string, resource: string) =>
+    req<BusinessRPCRes>(`/api/business/ownership?tenant_id=${encodeURIComponent(tenantId)}&resource=${encodeURIComponent(resource)}`),
+  businessOwnershipIssue: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/ownership/issue", { method: "POST", body: JSON.stringify(body) }),
+  businessLedgerAvailable: (tenantId: string) =>
+    req<BusinessRPCRes>(`/api/business/ledger/available?tenant_id=${encodeURIComponent(tenantId)}`),
+  businessLedgerReserve: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/ledger/reserve", { method: "POST", body: JSON.stringify(body) }),
+  businessLedgerSettle: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/ledger/settle", { method: "POST", body: JSON.stringify(body) }),
+  businessLedgerRelease: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/ledger/release", { method: "POST", body: JSON.stringify(body) }),
+  businessLedgerPaymentFact: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/ledger/payment_fact", { method: "POST", body: JSON.stringify(body) }),
+  businessProductionRegister: (body: Record<string, unknown>) =>
+    req<BusinessRPCRes>("/api/business/production/register", { method: "POST", body: JSON.stringify(body) }),
+  businessProductionLookup: (tenantId: string, runId: string) =>
+    req<BusinessRPCRes>(`/api/business/production/lookup?tenant_id=${encodeURIComponent(tenantId)}&run_id=${encodeURIComponent(runId)}`),
+  businessReport: (tenantId: string, reportId: string) =>
+    req<BusinessRPCRes>(`/api/business/report?tenant_id=${encodeURIComponent(tenantId)}&report_id=${encodeURIComponent(reportId)}`),
   pipelineSourceRulesPropose: (id: string) =>
     req<PipelineRulesProposeRes>(`/api/pipeline/source/${encodeURIComponent(id)}/rules/propose`),
   pipelineSourceRulesApply: (id: string, rules: { field: string; matches: string }[]) =>
@@ -500,6 +594,11 @@ export type PipelineStateRes = {
   source: "api" | "offline";
   config?: Record<string, unknown>;
 };
+
+// V2.2.1 commercial workbench: the factory-ai commercial RPC result passes
+// through unchanged — typed conflict / manual_verify / review states and
+// evidence references stay on the wire, never flattened into console shapes.
+export type BusinessRPCRes = Record<string, unknown>;
 
 export type PipelineLeadRes = { id: string; created: boolean; status: string };
 
@@ -834,31 +933,6 @@ export type DispatchBill = {
   resolved: number;
   stage: { runs: number; tokens: number; cost_usd: number };
   gateway: DispatchBillGateway;
-};
-
-// Harness sidecar report (issue #78): funnel snapshot + failure attribution
-// for one conversation, fetched on demand from the run view.
-export type HarnessReportEvent = {
-  seq: number; ts: number; domain: string; event: string;
-  payload?: Record<string, unknown>; session_id?: string;
-};
-export type HarnessReportRun = {
-  verdicts?: { mode?: string; cluster?: string; agent?: string }[];
-  responsible_agent?: string;
-  decisive_moment?: Record<string, unknown>;
-  handoff_candidates?: Record<string, unknown>[];
-};
-export type HarnessReport = {
-  snapshot: {
-    llm_meter?: Record<string, unknown>;
-    budget: { spent: number; limit: number; exceeded: boolean };
-    events: HarnessReportEvent[];
-  };
-  attribution: {
-    runs: Record<string, HarnessReportRun>;
-    mode_counts: Record<string, number>;
-    cluster_counts: Record<string, number>;
-  };
 };
 
 export type StudioStatus = {

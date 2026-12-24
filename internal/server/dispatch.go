@@ -818,6 +818,14 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 				result = capStream(ev.Text)
 			case agent.EventUsage:
 				usage = ev
+			case agent.EventStopEvidence:
+				// Contract 03 ST-04: the four-item stop record is evidence
+				// for frozen-run budget release — keep it in the log.
+				if ev.Stop != nil {
+					log.Printf("orchestrator: stop evidence agent=%s request=%s@%s receipt=%s terminal=%s final_cost=%.4f",
+						args.Agent, ev.Stop.Request.Reason, ev.Stop.Request.RequestedAt.Format(time.RFC3339),
+						ev.Stop.Receipt, ev.Stop.Terminal, ev.Stop.FinalCost)
+				}
 			case agent.EventNotice:
 				// Non-fatal visibility signal (drift/version hints): pass
 				// through to the chat stream without failing the dispatch.

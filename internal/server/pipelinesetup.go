@@ -172,7 +172,12 @@ func isExecutable(p string) bool {
 
 // factoryAIVersionOf runs `<bin> -version`; "" when it fails.
 func factoryAIVersionOf(bin string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 20s: this probes a freshly installed engine binary. Under a fully
+	// loaded host (parallel test suite) fork+exec can exceed 5s, which
+	// flaked TestDownloadFactoryAIChecksum and
+	// TestPipelineTeamUpdatePermModesFollowEngineVersion; install latency
+	// is not a hot path.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "-version").Output()
 	if err != nil {

@@ -450,6 +450,47 @@ func (c *factoryAIClient) retroGet(projectID string) (retroGetResult, error) {
 	return res, err
 }
 
+type projectCostSummary struct {
+	TokensIn  int64
+	TokensOut int64
+	ModelCost float64
+	Recorded  bool
+}
+
+func (c *factoryAIClient) costsReport() (map[string]projectCostSummary, error) {
+	var raw struct {
+		Rows json.RawMessage `json:"rows"`
+	}
+	if err := c.call("costs.report", map[string]any{}, &raw); err != nil {
+		return nil, err
+	}
+	if len(raw.Rows) == 0 || string(raw.Rows) == "null" {
+		return nil, fmt.Errorf("costs.report response has no rows array")
+	}
+	var rows []struct {
+		ProjectID string  `json:"project_id"`
+		TokensIn  int64   `json:"tokens_in"`
+		TokensOut int64   `json:"tokens_out"`
+		ModelCost float64 `json:"est_cost"`
+	}
+	if err := json.Unmarshal(raw.Rows, &rows); err != nil {
+		return nil, fmt.Errorf("costs.report rows: %w", err)
+	}
+	out := make(map[string]projectCostSummary)
+	for _, row := range rows {
+		if row.ProjectID == "" {
+			return nil, fmt.Errorf("costs.report row has empty project_id")
+		}
+		summary := out[row.ProjectID]
+		summary.TokensIn += row.TokensIn
+		summary.TokensOut += row.TokensOut
+		summary.ModelCost += row.ModelCost
+		summary.Recorded = true
+		out[row.ProjectID] = summary
+	}
+	return out, nil
+}
+
 // M4 source browse wire shapes. source.browse lists one configured source's
 // rows: kind=email items are mailbox messages ({uid, message_id, subject,
 // from_addr, date, excerpt, ingested, lead_id?}); every other kind returns

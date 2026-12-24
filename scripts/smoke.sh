@@ -43,13 +43,30 @@ curl -sf -b "$CJ" -X DELETE "${BASE}/api/conversations/${CID}" >/dev/null
 curl -sf -b "$CJ" "${BASE}/api/conversations" | grep -q "smoke-renamed" && { echo "FAIL: delete did not remove"; exit 1; } || true
 
 echo "== dashboard offline envelope + bad range (no harness service in smoke)"
-curl -sf -b "$CJ" "${BASE}/api/dashboard?range=week" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"]=="offline", d'
-curl -sf -b "$CJ" "${BASE}/api/costs" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"]=="offline", d'
+# A live local harness service legitimately answers source=harness with zero
+# rows; the honest contract is only that the API shape is never demo data.
+curl -sf -b "$CJ" "${BASE}/api/dashboard?range=week" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"] in ("offline","harness"), d'
+curl -sf -b "$CJ" "${BASE}/api/costs" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"] in ("offline","harness"), d'
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" "${BASE}/api/dashboard?range=bogus")
 [[ "$CODE" == "400" ]] || { echo "FAIL: bad range gave $CODE"; exit 1; }
 
 echo "== cowork approvals: unknown id = 404"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" -X POST "${BASE}/api/cowork/approvals/appr-none" -H 'Content-Type: application/json' -d '{"decision":"approve","expected_version":1}')
 [[ "$CODE" == "404" ]] || { echo "FAIL: unknown approval gave $CODE"; exit 1; }
+
+echo "== business workbench: auth gate, honest offline read, mutation fail visible"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/api/business/policy?policy_key=k&tenant_id=default")
+[[ "$CODE" == "401" ]] || { echo "FAIL: unauthenticated business read gave $CODE"; exit 1; }
+curl -sf -b "$CJ" "${BASE}/api/business/policy?policy_key=k&tenant_id=default" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"]=="offline", d'
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" -X POST "${BASE}/api/business/intent" \
+    -H 'Content-Type: application/json' -d '{"kind":"bid","tenant_id":"default","platform":"freelancer"}')
+[[ "$CODE" == "502" ]] || { echo "FAIL: mutation without daemon gave $CODE"; exit 1; }
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" -X POST "${BASE}/api/business/intent" \
+    -H 'Content-Type: application/json' -d '{"kind":"bid","tenant_id":"other","platform":"freelancer"}')
+[[ "$CODE" == "403" ]] || { echo "FAIL: cross-tenant gave $CODE"; exit 1; }
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" -X POST "${BASE}/api/business/intent" \
+    -H 'Content-Type: application/json' -d '{"kind":"bid","tenant_id":"default","platform":"upwork"}')
+[[ "$CODE" == "400" ]] || { echo "FAIL: upwork gave $CODE"; exit 1; }
 
 echo "SMOKE PASS (port ${PORT})"

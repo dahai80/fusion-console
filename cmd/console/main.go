@@ -38,6 +38,10 @@ func main() {
 		return
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "business-owner" {
+		os.Exit(runBusinessOwnerCommand(os.Args[2:], os.Stdout))
+	}
+
 	openBrowser := flag.Bool("open", true, "open the default browser with one-time auto-login after start (use -open=false on headless hosts)")
 	flag.Parse()
 
@@ -89,6 +93,7 @@ func main() {
 	}
 	srv := server.New(cfg, dir, st)
 	srv.StartPipelineSupervisor()
+	srv.StartBusinessAwardWatcher()
 	if *openBrowser {
 		url, err := armAutoLogin(srv, cfg)
 		if err != nil {

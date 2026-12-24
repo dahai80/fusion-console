@@ -24,7 +24,10 @@ const (
 	EventUsage    EventType = "usage"  // cost/token accounting
 	EventError    EventType = "error"
 	EventNotice   EventType = "notice" // non-fatal visibility signal (drift/version hints)
-	EventDone     EventType = "done"
+	// EventStopEvidence carries the contract-03 four-item stop record
+	// (request/receipt/terminal-state/final-cost) for a forced stop.
+	EventStopEvidence EventType = "stop_evidence"
+	EventDone         EventType = "done"
 )
 
 // Protocol family identifiers shared with internal/config. Adapters are
@@ -99,6 +102,9 @@ type Event struct {
 	// rows/CLIs leave both at zero.
 	TokensCacheRead  int
 	TokensCacheWrite int
+	// Stop carries the contract-03 stop-evidence record on
+	// stop_evidence events; nil on every other event type.
+	Stop *StopEvidence
 }
 
 // RunOpts parameterizes one agent run.

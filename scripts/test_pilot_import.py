@@ -1,0 +1,235 @@
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from scripts import pilot_import
+from scripts.pilot_import import ImportPaused, load_events, main, mark_legacy_readonly, reconcile
+
+
+def write_journal(path, events):
+    with open(path, "w", encoding="utf-8") as f:
+        for e in events:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+
+def make_event(eid, source="api", minutes=None, amount=None, currency=None, ext="f-1"):
+    facts = {"external_id": ext, "model_scope": "explicit"}
+    if minutes is not None:
+        facts["minutes"] = minutes
+    if amount is not None:
+        facts["amount"] = amount
+        facts["currency"] = currency
+    return {"event_id": eid, "kind": "labor", "source": source, "tenant_id": "tenant-a", "facts": facts}
+
+
+class LoadEventsTests(unittest.TestCase):
+    def test_reads_events_and_advances_cursor(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1"), make_event("e2")])
+            state = {}
+            events, cursor, quarantine = load_events(jp, state)
+            self.assertEqual(len(events), 2)
+            self.assertEqual(cursor, 2)
+            self.assertEqual(quarantine, [])
+
+    def test_resume_after_checkpoint_does_not_reimport(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1"), make_event("e2")])
+            state = {"cursor": 1, "event_hashes": {}}
+            events, cursor, _ = load_events(jp, state)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(cursor, 2)
+
+    def test_truncated_tail_does_not_advance_cursor(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1")])
+            with open(jp, "a", encoding="utf-8") as f:
+                f.write('{"event_id":"e2","kind":"lab')
+            state = {}
+            events, cursor, quarantine = load_events(jp, state)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(cursor, 1)
+            self.assertEqual(len(quarantine), 1)
+            self.assertTrue(quarantine[0]["bytes"].startswith('{"event_id":"e2"'))
+            self.assertLess(len(quarantine[0]["bytes"]), 30)
+
+    def test_malformed_line_stops_import_at_boundary(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1")])
+            with open(jp, "a", encoding="utf-8") as f:
+                f.write("not json\n")
+                f.write(json.dumps(make_event("e2")) + "\n")
+            state = {}
+            events, cursor, quarantine = load_events(jp, state)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(cursor, 1)
+            self.assertEqual(len(quarantine), 1)
+
+    def test_same_event_id_different_content_pauses_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1", minutes=30)])
+            state = {"cursor": 0, "event_hashes": {}}
+            load_events(jp, state)
+            # Same ID, mutated content — diverging evidence.
+            with open(jp, "a", encoding="utf-8") as f:
+                f.write(json.dumps(make_event("e1", minutes=90)) + "\n")
+            with self.assertRaises(ImportPaused):
+                load_events(jp, state)
+
+    def test_unicode_safe_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            e = make_event("e1")
+            e["facts"]["title"] = "数据看板开发 / ダッシュボード"
+            write_journal(jp, [e])
+            events, _, _ = load_events(jp, {})
+            self.assertEqual(events[0]["facts"]["title"], "数据看板开发 / ダッシュボード")
+
+
+class ReconcileTests(unittest.TestCase):
+    def test_dedupes_across_api_and_email_by_event_id(self):
+        events = [make_event("e1", source="api", minutes=30), make_event("e1", source="email", minutes=30)]
+        deduped, opportunities = reconcile(events, {})["opportunities"], None
+        report = reconcile(events, {"events": 1, "minutes": 30})
+        self.assertTrue(report["match"], report["diffs"])
+
+    def test_merges_canonical_opportunities(self):
+        events = [
+            make_event("e1", source="api", ext="f-1"),
+            make_event("e2", source="email", ext="f-1"),
+            make_event("e3", source="api", ext="f-2"),
+        ]
+        report = reconcile(events, {})
+        opps = report["opportunities"]
+        self.assertEqual(len(opps), 2)
+        self.assertEqual(sorted(opps["f-1"]["sources"]), ["api", "email"])
+
+    def test_totals_mismatch_reports_diffs(self):
+        events = [make_event("e1", minutes=30, amount=100, currency="USD")]
+        report = reconcile(events, {"events": 1, "minutes": 60, "currency": {"USD": 100}})
+        self.assertFalse(report["match"])
+        self.assertTrue(any("minutes" in d for d in report["diffs"]))
+
+    def test_currency_totals_per_currency(self):
+        events = [
+            make_event("e1", amount=100, currency="USD"),
+            make_event("e2", amount=50, currency="USD"),
+            make_event("e3", amount=70, currency="AUD"),
+        ]
+        report = reconcile(events, {"currency": {"USD": 150, "AUD": 70}})
+        self.assertTrue(report["match"], report["diffs"])
+
+
+class LegacyReadonlyTests(unittest.TestCase):
+    def test_legacy_journal_readonly_after_exact_match(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1", minutes=30)])
+            events, _, _ = load_events(jp, {})
+            report = reconcile(events, {"events": 1, "minutes": 30})
+            self.assertTrue(report["match"])
+            mark_legacy_readonly(jp)
+            mode = stat.S_IMODE(os.stat(jp).st_mode)
+            self.assertEqual(mode & 0o222, 0)
+            with self.assertRaises(PermissionError):
+                with open(jp, "a", encoding="utf-8"):
+                    pass
+
+
+class CLITests(unittest.TestCase):
+    def test_mismatch_exit_code_and_dry_run_no_checkpoint(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            cp = os.path.join(d, "checkpoint.json")
+            ep = os.path.join(d, "expected.json")
+            write_journal(jp, [make_event("e1", minutes=30)])
+            with open(ep, "w") as f:
+                json.dump({"events": 2}, f)
+            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep])
+            self.assertEqual(code, pilot_import.MISMATCH_EXIT)
+            self.assertFalse(os.path.exists(cp))
+
+    def test_interrupted_import_resumes_from_checkpoint(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            cp = os.path.join(d, "checkpoint.json")
+            ep = os.path.join(d, "expected.json")
+            write_journal(jp, [make_event("e1"), make_event("e2"), make_event("e3")])
+            with open(ep, "w") as f:
+                json.dump({"events": 2, "minutes": 0}, f)
+            # First run imports a prefix that matches (simulating a crash
+            # before more events were appended): cursor advances on --apply.
+            with open(jp, "w") as f:
+                f.write(json.dumps(make_event("e1")) + "\n" + json.dumps(make_event("e2")) + "\n")
+            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--apply"])
+            self.assertEqual(code, 0)
+            state = json.load(open(cp))
+            self.assertEqual(state["cursor"], 2)
+            # Journal grows; second run imports only the delta. Expected
+            # totals are cumulative — the operator supplies the new grand
+            # totals for this round.
+            with open(jp, "a") as f:
+                f.write(json.dumps(make_event("e3")) + "\n")
+            with open(ep, "w") as f:
+                json.dump({"events": 3, "minutes": 0}, f)
+            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--apply"])
+            self.assertEqual(code, 0)
+            state = json.load(open(cp))
+            self.assertEqual(state["cursor"], 3)
+            self.assertEqual(state["totals"]["events"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class MaterialScopeTests(unittest.TestCase):
+    def test_scope_blocked_events_never_import(self):
+        events = [
+            make_event("e-ok", minutes=10),
+            make_event("e-nollm", minutes=5),
+            make_event("e-unknown", minutes=7),
+        ]
+        events[0]["facts"]["model_scope"] = "explicit"
+        events[1]["facts"]["model_scope"] = "no_llm"
+        del events[2]["facts"]["model_scope"]  # e-unknown: no scope at all
+        imported, blocked = pilot_import.filter_scope_blocked(events)
+        self.assertEqual([e["event_id"] for e in imported], ["e-ok"])
+        self.assertEqual(
+            [(b["event_id"], "no_llm") for b in blocked if b["event_id"] == "e-nollm"],
+            [("e-nollm", "no_llm")],
+        )
+        self.assertTrue(any(b["event_id"] == "e-unknown" for b in blocked))
+
+    def test_local_only_and_restricted_blocked(self):
+        events = [make_event("e-lo", minutes=1), make_event("e-restricted", minutes=2)]
+        events[0]["facts"]["model_scope"] = "local_only"
+        events[1]["facts"]["restricted"] = True
+        imported, blocked = pilot_import.filter_scope_blocked(events)
+        self.assertEqual(imported, [])
+        self.assertEqual(len(blocked), 2)
+
+    def test_cleared_scope_imports(self):
+        e = make_event("e-clear", minutes=3)
+        e["facts"]["model_scope"] = "explicit"
+        imported, blocked = pilot_import.filter_scope_blocked([e])
+        self.assertEqual(len(imported), 1)
+        self.assertEqual(blocked, [])
+
+    def test_reconcile_excludes_scope_blocked(self):
+        e1 = make_event("e-1", minutes=10)
+        e1["facts"]["model_scope"] = "explicit"
+        e2 = make_event("e-2", minutes=99)
+        e2["facts"]["model_scope"] = "no_llm"
+        result = pilot_import.reconcile([e1, e2], {"events": 1, "minutes": 10})
+        self.assertTrue(result["match"])

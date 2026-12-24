@@ -6,7 +6,7 @@ import { createServer } from "vite";
 let vite;
 let browser;
 before(async () => {
-  vite = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  vite = await createServer({ root: new URL("..", import.meta.url).pathname, server: { host: "127.0.0.1", port: 0, hmr: false } });
   await vite.listen();
   browser = await chromium.launch();
 });
@@ -33,6 +33,7 @@ test("work page controls a live cowork run after reconnect", async (t) => {
     requests.push({ path, method: route.request().method(), body: route.request().postDataJSON?.() });
     if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
     if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/dispatches") return route.fulfill({ json: { dispatches: [], unread_by_conv: {} } });
     if (path === "/api/conversations") return route.fulfill({ json: { conversations: [{ ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" }] } });
     if (path === "/api/conversations/1/messages") return route.fulfill({ json: { messages: [{ ID: 1, ConvID: 1, Role: "assistant", Content: "Waiting", Meta: "{}", CreatedAt: "", job_id: "job-1", artifact_ids: [], Run: run }] } });
     if (path === "/api/conversations/1/turn") return route.fulfill({ json: { turn: null } });
@@ -75,6 +76,7 @@ test("switching conversations aborts the old cowork stream without a false error
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
     if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/dispatches") return route.fulfill({ json: { dispatches: [], unread_by_conv: {} } });
     if (path === "/api/conversations") return route.fulfill({ json: { conversations: [
       { ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" },
       { ID: 2, Title: "Other", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" },
@@ -133,6 +135,7 @@ test("work page visibly reconnects and resumes the last cowork event", async (t)
     requests.push({ path, lastEventID: route.request().headers()["last-event-id"] });
     if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
     if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/dispatches") return route.fulfill({ json: { dispatches: [], unread_by_conv: {} } });
     if (path === "/api/conversations") return route.fulfill({ json: { conversations: [{ ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" }] } });
     if (path === "/api/conversations/1/messages") return route.fulfill({ json: { messages: [{ ID: 1, ConvID: 1, Role: "assistant", Content: "Working", Meta: "{}", CreatedAt: "", job_id: "job-1", artifact_ids: [], Run: run }] } });
     if (path === "/api/conversations/1/turn") return route.fulfill({ json: { turn: null } });
@@ -177,6 +180,7 @@ test("run bar labels the run state and shows run artifacts", async (t) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
     if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/dispatches") return route.fulfill({ json: { dispatches: [], unread_by_conv: {} } });
     if (path === "/api/conversations") return route.fulfill({ json: { conversations: [{ ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" }] } });
     if (path === "/api/conversations/1/messages") return route.fulfill({ json: { messages: [{ ID: 1, ConvID: 1, Role: "assistant", Content: "Working", Meta: "{}", CreatedAt: "", job_id: "job-1", artifact_ids: [], Run: run }] } });
     if (path === "/api/conversations/1/turn") return route.fulfill({ json: { turn: null } });
@@ -205,6 +209,7 @@ test("cowork stream failure fails visible instead of spinning forever", async (t
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/me") return route.fulfill({ json: { user: "admin" } });
     if (path === "/api/settings/providers") return route.fulfill({ json: { providers: [{ id: "gateway", type: "gateway", enabled: true }] } });
+    if (path === "/api/dispatches") return route.fulfill({ json: { dispatches: [], unread_by_conv: {} } });
     if (path === "/api/conversations") return route.fulfill({ json: { conversations: [{ ID: 1, Title: "Cowork", Kind: "chat", User: "admin", AgentName: "", Workdir: "", CreatedAt: "" }] } });
     if (path === "/api/conversations/1/messages") return route.fulfill({ json: { messages: [{ ID: 1, ConvID: 1, Role: "assistant", Content: "Working", Meta: "{}", CreatedAt: "", job_id: "job-1", artifact_ids: [], Run: run }] } });
     if (path === "/api/conversations/1/turn") return route.fulfill({ json: { turn: null } });

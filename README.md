@@ -32,6 +32,7 @@ OpenCode, fusion-code.
 - [Remote access from your phone](#remote-access-from-your-phone)
 - [Orchestration in depth](#orchestration-in-depth)
 - [Pipeline page (factory-ai integration)](#pipeline-page-factory-ai-integration)
+- [Freelancer lead Scout](#freelancer-lead-scout)
 - [Configuration reference](#configuration-reference)
 - [Adding models to fusion-gateway by hand](#adding-models-to-fusion-gateway-by-hand)
 - [Build and develop](#build-and-develop)
@@ -150,9 +151,17 @@ switches pages, `n` starts a new chat.
   artifact checked against its sha256, or the in-repo folder at a pinned
   commit). Symlinked skills are never replaced; a same-name local skill is
   replaced only after you confirm.
-- **Dashboard** — dispatch queue, running tasks, worker availability, an
-  execution timeline, and token usage for chat and each worker
-  (today / 7 days / 30 days / all time, calendar, chart or table view).
+- **Dashboard** — the existing Overview keeps dispatch, worker and token-usage
+  views. **Projects** adds read-only cards for open factory-ai projects only:
+  stage progress and recorded model costs. Closed, archived,
+  rejected and unknown-status projects are excluded. Approved active-project quotes
+  and order counts remain unavailable until factory-ai exposes the read contract
+  tracked by factory-ai#19; the dashboard never substitutes archive retrospectives.
+  Received revenue and other
+  costs have no authoritative source yet, so they, profit and margin show as
+  unknown rather than zero. **Teams** adds read-only task progress, cumulative
+  member token spend and recent runtime activity; **Failures** keeps the MAST
+  failure log.
 - **Pipeline** — delivery-pipeline board backed by the local factory-ai daemon,
   always visible in the top bar;
   see [Pipeline page (factory-ai integration)](#pipeline-page-factory-ai-integration).
@@ -251,12 +260,20 @@ no duplicate copy on the console host. Reads walk the blob in segments, so
 large artifacts never buffer whole in memory. Artifact chips on a reply show
 the run's produced artifacts (name and size).
 
-**Teams.** Team state lives in fusion-agent-studio; the console never
-stores or garbage-collects it. `POST /api/team/send` delivers a message
-into the team mailbox and, when `cowork.team_session_workflow_id` is set,
-dispatches execution to the cowork `team_session` workflow — delivery
-always stands, even if the execution dispatch fails (the error is surfaced
-in the response).
+**Teams.** Team definitions, task boards, run history and token spend live in
+fusion-agent-studio; the console never stores or garbage-collects them.
+`GET /api/team/operations` is a read-only aggregate: task progress and runtime
+activity, authoritative cumulative member spend from `teams.spend`, and
+latest-attempt usage shown separately (never added to cumulative spend).
+Partial daemon failures stay visible. Members can have console-owned display
+aliases through `GET/PUT /api/team/display-names`; the alias key is the
+immutable `(team, member)` ID pair, the current roster is validated before a
+write, and blank aliases remove the override. Aliases never rename upstream
+members or change assignment, inbox, run-history or budget identity. `POST
+/api/team/send` delivers a message into the team mailbox and, when
+`cowork.team_session_workflow_id` is set, dispatches execution to the cowork
+`team_session` workflow — delivery always stands, even if the execution
+dispatch fails (the error is surfaced in the response).
 
 **Accounting.** Planner/chat turns are booked as `chat:<provider>`,
 dispatched runs as `agent:<name>` in the harness ledger. Failures are
@@ -371,6 +388,500 @@ files + delivery rows, never sends (real send is the M2 channel-bridge);
 review runs stay record-only (gates consume review verdicts); task documents
 render as declared outputs from `pipeline.yaml` (dispatch write-back lands
 in the project `docs/` tree, not in an artifact-list RPC).
+
+## Freelancer lead Scout
+
+Design only (not deployed): [Auto Business V2.2.1 review draft (Chinese)](docs/auto-business-v2.2-design.md) narrows the initial Freelancer fixes and separates free lead and bounty trials from the control-plane migration. It preserves the [V2.1 baseline (Chinese)](docs/auto-business-v2-design.md) and does not change live Builder behavior.
+
+`scripts/freelancer_scout.py` is a standalone, read-only collector for the
+business team's lead intake. It calls only the official active-project API
+with HTTPS GET requests, saves the original response envelopes, and merges
+leads by stable project ID. It never bids, sends messages, creates projects,
+makes payments, or changes a Freelancer account. It requires Python 3.11+ and
+uses only the standard library.
+
+Public project search needs no credential for a basic smoke run. If an OAuth
+token is needed, set `FREELANCER_OAUTH_TOKEN` in the process environment, or
+store it in the macOS login keychain (the placeholder below must be replaced
+interactively; never put a real token in a repository, script, or command
+history):
+
+Run this command without `-w` and enter the token when prompted; the token
+never enters shell history:
+
+```bash
+security add-generic-password -U -s freelancer -a oauth -w
+```
+
+Add QQ email collection explicitly. The authorization code resolves from
+`QQ_EMAIL_AUTH_CODE`, then keychain service `fusion-console` / account
+`qq-email-auth-code`:
+
+```bash
+security add-generic-password -U -s fusion-console -a qq-email-auth-code -w
+python3 scripts/freelancer_scout.py --query 'python django' --pages 1 --email \
+  --email-scan-limit 500 --email-fetch-limit 50
+```
+
+Email is disabled by default. The default account is `121743945@qq.com`;
+`--email-address` and `--email-mailbox` override it. Only senders at
+`freelancer.com` or its subdomains with an official HTTPS Freelancer project
+link are accepted. Each bounded scan uses read-only `EXAMINE` and fetches
+only routing headers (`BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE
+MESSAGE-ID)]`) for at most `--email-scan-limit` newest messages; the full
+`BODY.PEEK[]` is fetched only after the header-first policy route
+(`scripts/business_mail_policy.py`) authorizes processing, and at most
+`--email-fetch-limit` normalized Freelancer leads are accepted (maximum 1000;
+`0` fetches no messages). It never marks seen, replies, deletes, moves,
+appends, or stores mailbox flags. Email content remains untrusted input, not
+a verified project.
+
+Header-first policy gates (V2.2.1):
+
+- **Ownership**: an active lease at
+  `<data-root>/business-team/ownership/imap/<mailbox>.json` (written by the
+  console) is required; without one every message is skipped fail-closed and
+  only the aggregate `skipped_by_policy` count advances.
+- **UIDVALIDITY**: a changed UIDVALIDITY stops the automatic rescan and
+  requires operator intervention; different UIDVALIDITY values never merge
+  evidence.
+- **Structural quarantine**: three consecutive same-parser parse failures
+  stop the scan fail-visible.
+- **Cursor**: advancement only crosses a contiguous stored/skipped/quarantined
+  prefix; a gap (vanished message) stops it.
+- Optional operator policy: `<data-root>/business-team/mail_policy.json`
+  with `{"prohibited_senders": ["..."]}` skips matching senders before any
+  body fetch. Fill `scripts/mail-live-verification-template.md` after each
+  bounded live run (counts only — never credentials or message content).
+
+One collection of up to 20 matching projects:
+
+```bash
+python3 scripts/freelancer_scout.py --query 'python django' --pages 1
+```
+
+Poll every 30 minutes (the default) until interrupted with Ctrl-C:
+
+```bash
+python3 scripts/freelancer_scout.py --query 'python django' \
+  --iterations 0
+```
+
+Override the interval in seconds when needed: `--interval 1800`.
+
+Use `--iterations N` for a bounded run, `--limit` (1–100) and `--pages`
+(1–100) to bound each collection, and `--min-budget` / `--max-budget` for
+Freelancer's average-price filters. `--data-dir` overrides the default data
+root `${FUSION_CONSOLE_DIR:-~/.fusion/fusion-console}/business-team/scout`.
+The optional keychain lookup falls back to anonymous public access; set
+`FREELANCER_KEYCHAIN_REQUIRED=1` to fail instead when no environment or
+keychain token is available.
+
+Outputs are `raw/*.json` (unmodified successful API envelopes),
+`leads.jsonl` (one record per distinct project ID), `latest.json` (latest
+snapshot), `state.json` (seen IDs), and `scout.log` (operational events).
+Email adds `raw/email/*.eml` (accepted original messages), `email_leads.jsonl`,
+`email_latest.json`, and `email_state.json`. `unified_leads.jsonl` merges API
+and email observations by numeric Freelancer project ID while preserving both
+raw sources; email-only messages retain stable Message-ID or UID-based keys.
+`email_state.json` records scanned and rejected UIDs plus bounded-scan
+truncation under the current UIDVALIDITY. Individual files are replaced
+atomically with mode `0600`; grouped writes restore previous outputs and remove
+new raw evidence after a handled write exception, but process-crash-atomic
+multi-file generation switching is not implemented. The collector itself does
+no scoring, pricing, bidding, or team creation.
+
+### Business workbench
+
+Open **Agents → Teams → freelancer-business**, or the Dashboard's **Business**
+tab (independent mount; no Team switcher). The workbench shows the six-role
+flow as clickable statistic cards: **Lead → Scout → Analyst → Bidder → Builder
+→ Acceptor**. Each card shows the count of leads currently in that stage and
+the count that have completed it (funnel semantics: Scout = ingested but not
+yet analyzed, Analyst = analyzed without quote, Bidder = quote drafted,
+Builder = building/builder done, Acceptor = accepted or delivery
+verification awaiting operator verification; awarded leads remain in the Bid
+card until Builder starts). Clicking a card swaps
+the lower grid to a two-column layout: a filtered queue on the left and the
+selected lead's requirement detail (sanitized evidence + provenance) on the
+right. The selected queue row keeps an indigo outline and a 3px left accent
+bar, including dark mode. Queue rows and the detail pane label the official
+platform independently of the acquisition evidence: both `freelancer:` and
+`freelancer_email:` identities display **Freelancer**. Unknown namespaces are
+preserved rather than silently labeled Freelancer; adding an official platform
+still requires its own evidence adapter and validation.
+`GET /api/team/business?team=freelancer-business` reads only the local
+`unified_leads.jsonl` plus analysis/quote artifacts; it does not invoke the
+collector, access the mailbox or Freelancer, query the team daemon, or execute
+business work. Numeric `freelancer:<project_id>` and email-only
+`freelancer_email:<lead_id>` identities remain distinct. At most 100 leads are
+returned; empty, partial, offline, and truncated evidence is labeled rather
+than replaced with samples.
+
+### Analyst via fusion-gateway
+
+Selecting leads and clicking **Run Analyst** advances them from Scout to
+Analyst by writing `business-team/analysis/<basename>.json` artifacts. The
+Analyst calls fusion-gateway's OpenAI-compatible `POST /v1/chat/completions`
+endpoint with a strict-JSON system prompt; it never calls upstream model
+providers directly. Model selection reuses the console's existing provider
+configuration: add a `[business]` block to `~/.fusion/fusion-console/config.json`:
+
+```json
+"business": {
+  "provider_id": "gateway-1794539036",
+  "model": "glm-5.3-flash"
+}
+```
+
+`provider_id` must match a configured provider (`providers[].id`). If `model`
+is omitted the matching provider's default model is used; if `provider_id` is
+omitted the first enabled gateway provider is used; if no gateway provider
+exists the first enabled provider's default is used. The gateway URL and API
+key come from the console's existing `gateway-key` keychain entry (or
+`FUSION_CONSOLE_APIKEY_GATEWAY_KEY` env) and the matching provider's
+`base_url`. Each analysis artifact carries `analyst_mode: "llm"` and
+`analyst_model` so the Dashboard can display what produced it. On LLM error
+the script falls back to deterministic rules and records `llm_error` in the
+artifact's `reasons`.
+
+Analysis is local-only: artifacts land under the console data dir. No team
+task is dispatched, no bid is placed, no employer is contacted.
+
+### Bidder (local draft only)
+
+The Analyst also returns a `quote_suggestion` block (`amount`, `currency`,
+`duration_days`, `pitch`, `rationale`) inside each analysis artifact. The
+Bidder form is pre-filled from that suggestion; the reviewer only edits what
+they disagree with and supplies an approver name. Submitting the form writes
+the (possibly edited) draft to `business-team/quotes/<basename>.json`. Drafts
+are local files; nothing is submitted to Freelancer until the explicit bid
+approval gate below.
+
+### Reviewer actions (Reject / Rework / History)
+
+The Lead Detail pane exposes reviewer-only actions on top of the existing
+Approve flow:
+
+- **Approve** — existing; moves `analyzed` → `quote_drafted` via the Bidder
+  form.
+- **Reject** — terminal. Available from `analyzed` or `quote_drafted`.
+  Writes `business-team/rejected/<cid>.json` (a fast tombstone) and archives
+  any live analysis/quote to
+  `business-team/history/<cid>/vNNN/{analysis.json,quote.json,reject.json}`.
+  Rejected leads never re-enter Analyst or Bidder: the advance endpoint
+  answers **HTTP 409** and the read model projects them under the dedicated
+  **Rejected** card. The "all" filter excludes them; the Rejected filter
+  isolates them.
+- **Rework** — only from `quote_drafted`. Archives the current
+  analysis+quote into the next `vNNN/` directory together with a
+  `rework.json` audit, deletes the live artifacts, and returns the lead to
+  `scouted`. Use this when the analyst should re-run with different inputs;
+  an `analyzed`-but-not-quoted lead is redone by simply running Analyst
+  again (which also archives the previous analysis before overwriting).
+- **History** — expandable per-lead version list, newest-first. Each entry
+  shows whether that version carries analysis and/or quote, plus any
+  `rework.json` / `reject.json` audit (reason, actor, timestamp).
+
+State machine:
+
+```
+scouted ──Run Analyst──> analyzed ──Approve──> quote_drafted
+   ▲                       │                      │
+   │                       │                      │
+   │                    Reject                 Reject
+   │                       │                      │
+   │                       ▼                      ▼
+   │                    rejected              rejected
+   │                   (terminal)            (terminal)
+   │                                              │
+   └────────────── Rework ────────────────────────┘
+                  (only from quote_drafted)
+```
+
+Filesystem layout under `${FUSION_CONSOLE_DIR}/business-team/`:
+
+```
+scout/unified_leads.jsonl         # Scout collector output (read model input)
+analysis/<basename>.json          # live Analyst artifacts (one per lead)
+quotes/<basename>.json            # live Bidder drafts
+history/<cid>/v001/analysis.json  # archived analysis (per version)
+history/<cid>/v001/quote.json     # archived quote (when present)
+history/<cid>/v001/rework.json    # rework audit (when triggered)
+history/<cid>/v001/reject.json    # reject audit (when triggered)
+history/<cid>/v002/...            # later versions
+rejected/<cid>.json               # fast tombstone for the rejected filter
+```
+
+`<cid>` is the canonical id with `:` replaced by `_` (e.g.
+`freelancer:40877696` → `freelancer_40877696`). Versions use zero-padded
+three-digit numbering (`v001`, `v002`, …); a byte-identical re-archive
+reuses the latest version rather than writing a new one.
+
+All reviewer actions are local-only. Reject and Rework never dispatch Team
+tasks, never contact Freelancer or any employer, never move money, and never
+touch the mailbox.
+
+### End-to-end freelancer pipeline (bid → build → deliver)
+
+Beyond quote drafting, the workbench supports an approved lead through local
+build, acceptance, and a delivery-notification attempt. It does not establish
+formal delivery, upload, client acceptance, or payment. Every external write
+requires an explicit per-project human action and a valid execution lease;
+nothing bids, messages, or delivers on a schedule. A valid lease preserves the
+existing award-to-Builder automatic execution path.
+
+State machine (post-bid stages are tracked in the project work directory's
+`project.json`, which overrides the legacy artifact derivation):
+
+```
+quote_drafted ──approved bid──> bid_submitted ──manual award check──> awarded
+    ▲                                                                     │
+    │                                                                     ▼
+ rejected                                              building ──> builder_done
+ (terminal)                                                            │
+     ▲                                    ┌──────rework────────────────┤
+     │                                     ▼                            ▼
+  builder rework                      building                acceptor pass ──> accepted
+                                                          (acceptor fail stays builder_done)
+                                                                             │
+                                     closed <──close── delivery_verification <──notification
+```
+
+`SendMessage` is notification evidence only. P0 does not have a trusted path
+that proves artifact upload or formal submission, so local historical
+`delivered` records without independent formal evidence resolve to
+`delivery_verification`; no local declaration can promote them. Employer-
+accepted close is unavailable without verified formal evidence. Manual close
+is an explicitly labeled local disposition, not proof of client acceptance.
+
+Project work directories live under
+`${FUSION_CONSOLE_DIR:-~/.fusion/fusion-console}/projects/`, one directory per
+lead named `freelancer_<id>_<slug>` (email leads:
+`freelancer_email_<safe>_<slug>`), with role subdirectories
+`scout/ analyst/ bidder/ bid/ award/ builder/ acceptor/ delivery/`, a
+`project.json` stage record, and an append-only `events.jsonl` audit (secret
+keys such as tokens/passwords/cookies are redacted on write). Legacy
+`business-team/analysis|quotes|history` artifacts migrate into the project
+directory on first touch and remain readable in place.
+
+Pipeline stages and their routes (all `POST`, auth-wrapped):
+
+- **Bid** (`/api/team/business/bid`) — from `quote_drafted`, requires
+  `approved: true` plus approver name, amount, duration, pitch in the request;
+  the UI adds a confirmation checkbox on top. Calls Freelancer
+  `POST /api/projects/0.1/bids/` through `internal/server/freelancerapi`; the
+  receipt lands in `bid/receipt.json`, the stage becomes `bid_submitted` only
+  after a positive official Bid ID and receipt persistence. Final preflight
+  rereads the project, currency, profile skills, and ownership. INR, unknown
+  currencies, deleted/closed projects, and read failures block submission. A
+  transport failure never implies success. Email-only leads cannot be bid on
+  (no project id).
+  An unknown post-dispatch outcome persists `manual_verify` and blocks a second
+  submission, including after restart. Only the official read-only award check
+  with a matching positive Bid ID can reconcile it; an absent remote record
+  does not prove non-submission. Pre-dispatch crash residue becomes
+  `aborted_preflight`, which requires a fresh explicit approval.
+- **Award check** (`/api/team/business/bid/award-check`) — available manually
+  and through the 120-minute Watcher for already-submitted bids. The read-only
+  `GET /api/projects/0.1/bids/{id}/` response decides the
+  transition: the stage moves to `awarded` only when Freelancer itself reports
+  `awarded`; the API receipt is kept under `award/`.
+- **Builder** (`/api/team/business/builder/run`) — runs the console-managed
+  `fusion-code` CLI agent (adapter `s.agents["fusion-code"]`) in a fresh
+  `builder/vNNN/` work directory, seeded with the requirement, analysis, and
+  quote. The run is complete only when `deliverables.json` exists, declaring
+  the produced files plus English and Chinese summaries
+  (`summary.en.md` / `summary.zh.md` — every role document ships in both
+  languages). Agent stdout/stderr is captured to `run.log`. `/builder/rework`
+  returns a `builder_done` project to `building` with a recorded reason.
+- **Acceptor** (`/api/team/business/acceptor/run`) — runs
+  `scripts/freelancer_acceptor.py` against the latest builder version: checks
+  `deliverables.json` parses, every declared file exists and is non-empty, and
+  both summaries are present; without `--light` it also fails on `FATAL` lines
+  in `run.log` (light mode covers non-code work). Reports land in
+  `acceptor/vNNN/report.json` + `report.en.md` + `report.zh.md`; a fail keeps
+  the stage at `builder_done`.
+- **Delivery notification** — `/api/team/business/delivery/build` zips the
+  latest builder version into `delivery/vNNN/package.zip` (local only).
+  `/api/team/business/delivery/confirm` requires `confirmed: true` plus a
+  message, then sends a notification through Freelancer
+  `POST /api/projects/0.1/messages/`. Success enters
+  `delivery_verification`, never `delivered`; unknown outcomes block resend.
+  Facts separately record `message_sent`, `artifact_uploaded`,
+  `delivery_submitted`, `client_accepted`, and `payment_confirmed`.
+- **Close** (`/api/team/business/close`) — from delivery verification with
+  independent formal evidence for `employer_accepted`, or `manual` with a
+  reason for local disposition only. P0 supplies no trusted formal-evidence
+  write path. `closed` is terminal.
+
+The Freelancer OAuth token resolves from `FREELANCER_OAUTH_TOKEN`, then the
+macOS Keychain service `freelancer` / account `oauth`; it is
+never logged, persisted, or echoed in errors. Payments, employer negotiation
+beyond bid + delivery messages, and mailbox mutations remain out of scope: the
+adapter implements exactly `SubmitBid`, `BidStatus`, and `SendMessage`.
+
+Bid submission follows the official docs (`usecasesBidOnProject`): a JSON
+`POST /api/projects/0.1/bids/` body of `project_id`, `bidder_id` (resolved via
+`GET /api/users/0.1/self/`, cached on the client), `amount`, `period`,
+`milestone_percentage`, and `description`. `milestone_percentage` is required
+upstream; the console form defaults it to 50 and the server falls back to 50
+for legacy payloads. The earlier form-encoded `bid_amount` variant is rejected
+405 by the API.
+
+### Execution ownership
+
+Protected Builder/profile/bid/delivery/team mutations require a valid
+`freelancer_account` ownership lease. Missing, corrupt, expired, rolled-back,
+mismatched, revoked, draining, unowned, and quarantined records fail closed at
+entry and immediately before the effect. Read-only collection, local analysis,
+and local drafting do not require a lease. The default lease is seven days;
+`business-owner status` reports renewal warnings within 48 and 24 hours.
+
+Production activation is a separate operator action; the Watcher never claims
+ownership automatically. Example only (not run by the P0 verification):
+
+```bash
+./bin/fusion-console business-owner claim \
+  --data-dir ~/.fusion/fusion-console \
+  --resource-type freelancer_account \
+  --resource-key freelancer:authenticated-user \
+  --owner <operator-id> --epoch 1 --activate
+```
+
+Use `business-owner status|renew|revoke` for lifecycle management. Protected
+account effects serialize across projects with an in-process mutex and sidecar
+file lock. A valid lease preserves award-to-Builder execution; ownership is
+not a manual-only switch. See
+[ownership operations](docs/auto-business-v2.2/p0-execution-ownership.md) and
+[local P0 acceptance](docs/auto-business-v2.2/p0-acceptance.md).
+
+### Pilot journal and import (V2.2.1)
+
+The pilot journal (`<data-dir>/business-team/pilot/<tenant_id>/events.jsonl`)
+is the append-only local record of commercial facts: acquisition, P1A
+admission verdicts, G1/G2 decisions, and later operations and payments.
+Event IDs are stable per source + fact; every append is fsynced. A malformed
+or torn line is quarantined (never deleted) and the read cursor does not
+advance past it. P1A/P1B admission only classifies and creates review
+candidates — neither phase ever calls `run.dispatch` or starts a Builder
+enforced by tests, including with cowork dispatch enabled. Award evidence
+creates a delivery-intent candidate only after every outstanding review item
+for the opportunity has resolved; the award notification itself is never a
+delivery.
+
+`scripts/pilot_import.py` reconciles journal totals (events / minutes /
+per-currency amounts) against operator-supplied expected totals, dedupes
+across API/email by stable event ID, merges canonical opportunities, and
+pauses (exit 2) when the same event ID reappears with different content. The
+legacy journal is made read-only only after an exact totals match. Run:
+
+```bash
+python3 scripts/pilot_import.py --journal <events.jsonl> \
+  --checkpoint <checkpoint.json> --expected <expected.json> [--apply]
+```
+
+### Commercial workbench API (V2.2.1)
+
+`/api/business/*` is an authenticated thin proxy to the factory-ai commercial
+RPC plane (policy view via `policy.authorize`, intent create/transition,
+operation reserve/preflight/dispatch/manual-handoff/reconcile, compliance
+scan/approve/recheck, ownership, ledger, reports). The console stores no
+commercial state of its own: daemon results pass through unchanged (typed
+`conflict` / `manual_verify` / review states and evidence references stay on
+the wire). Reads degrade to `{"source":"offline"}` on transport failure and
+never invent facts; mutations always fail visible with the daemon message
+(502), never an offline or demo envelope. Every request must carry the
+console's configured `tenant_id` (`factory_ai.tenant_id`, default `default`) —
+mismatches are rejected locally with 403 and never proxied; platform
+`upwork` is rejected locally with 400. Legacy business routes keep working
+unchanged until per-resource cutover.
+
+### Production verification workbench (V2.2.1)
+
+The Dashboard business tab renders a production verification panel next to the
+commercial workbench. It is a view over the G3 (build → acceptance → delivery)
+binding state machine: `web/src/business/production.ts` tracks the
+sowHash/buildId/verificationHash/artifactHash quad plus separate
+acceptance-pass and delivery-ready facts, and the panel shows executor
+support badges (`unsupportedExecutor`, `ownershipMissing`); per-operation
+receipts (artifact upload / formal submit / delivery notify) are recorded
+independently in the binding state machine. Delivery is gated (`deliveryAllowed`): a dispute freezes
+delivery into reconciliation read-only, and G3 approval invalidates when any
+bound byte hash changes. `recordVerification` requires rerun evidence — a
+pass without evidence is rejected as self-attestation. The panel only
+presents daemon-verbatim lookups; it never claims acceptance, payment, or
+income from fixtures or tests.
+
+### Cutover runbook (V2.2.1)
+
+`scripts/business_cutover.py` is the per-resource ownership cutover
+controller behind
+[docs/auto-business-v2.2.1-cutover-runbook.md](docs/auto-business-v2.2.1-cutover-runbook.md):
+it issues a cutover manifest only when all eight gates are present with
+sha256-hex-valid declaration and database hashes, claims the authority
+register refusing stale owners or epoch regressions, supports a read-only
+shadow comparison (ordering documented in the runbook), and refuses global
+rollback of shared resources (per-resource rollback restores legacy
+read-only ownership; exact count/minutes/currency reconciliation of journal
+migration is denied on any mismatch). Fault-injection rehearsal
+covers interrupted migration, duplicate schedulers, partial new state, and
+late legacy runs.
+
+### P4 acceptance harness (V2.2.1)
+
+[docs/auto-business-v2.2.1-p4-acceptance.md](docs/auto-business-v2.2.1-p4-acceptance.md)
+documents the bounded local P4 run: a loopback-only fixture site
+(`fusion-osagent/tests/p4_fixture_site.py`, per-run isolation marker,
+independent operation receipts, upload requires a live selection receipt)
+drives the lease-gated execution chain in `fusion-osagent/os_agent/p4_acceptance.py`
+— policy check → operation preflight → worker gates (lease/epoch/origin) →
+select → upload → submit → notify → acceptance → payment, plus fault
+injections (revoke-before-click, lease expiry, worker crash, duplicate
+click, forbidden origin, downstream unavailable). Recovery semantics:
+crashed workers quarantine until an operator review confirms the drain;
+revoked commands never execute after the revoke lands. Local/test only —
+no real platform is ever contacted.
+
+### Local six-role bootstrap
+
+`scripts/freelancer_business_team.py` is a separate local-only bootstrap. Its
+default is a dry run. `--apply --roles-only` creates and verifies the ordered
+Lead, Scout, Analyst, Bidder, Builder, and Acceptor role agents; `--apply`
+reuses exact matching roles before registering `freelancer-business`. Each role
+contract includes inputs, deliverables, completion criteria, handoffs, rework,
+version linkage, least-privilege tools, and forbidden actions. Registration
+starts no Lead, dispatches no tasks, and grants no authority to bid, accept a
+contract, contact an employer, pay, or deliver externally.
+
+```bash
+python3 scripts/freelancer_business_team.py
+python3 scripts/freelancer_business_team.py --apply --roles-only
+python3 scripts/freelancer_business_team.py --apply
+```
+
+On 2026-12-22, all six roles were created and read back before the team was
+registered. After agent-studio UDS recovery, authenticated `teams.status`
+returned the six members, lifecycle `ACTIVE`, and an empty task queue. A
+read-only Playwright run against an isolated temporary Console instance also
+rendered all six member names, zero tasks, zero running tasks, and
+`lead_status.running=false`; no execution control was clicked and no production
+Console credential was changed. `ACTIVE` means registered configuration, not
+running work.
+
+Runtime uses copied `TeamMember` contracts: member context, role, tools,
+permissions, budgets, and turn limits supply the execution prompt and
+`SubagentSpec`. `metadata.role_agent_ids` is informational only; agent-studio
+does not resolve those IDs when running a member. Source inspection verified
+this binding without executing a member. No workflow execution, bid, employer
+contact, payment, external delivery, scheduler, or continuous business loop is
+implemented.
+
+Run the tests with:
+
+```bash
+python3 -m unittest discover -s scripts -p 'test_*.py'
+```
 
 ## Configuration reference
 

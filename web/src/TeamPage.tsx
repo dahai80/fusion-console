@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlarmClock, AlertTriangle, Ban, BookOpen, ChevronDown, ChevronRight, Eye, Pause, Play, RefreshCw, RotateCcw, Square, Users, X } from "lucide-react";
-import { api, ApiError, type HarnessReport, type LeadStatus, type TeamSnapshot } from "./api";
+import { api, ApiError, type LeadStatus, type TeamSnapshot } from "./api";
 import { useStudio, StudioStatusCard } from "./StudioBootstrap";
 import { Button, Card, ConfirmDialog, Select, type ConfirmRequest } from "./components/ui";
 import ReasonCard from "./components/ReasonCard";
 import RunDrawer from "./components/RunDrawer";
+import OperationsPanel from "./team/OperationsPanel";
+import BusinessWorkbench from "./team/BusinessWorkbench";
+import CommercialPanel from "./business/CommercialPanel";
+import { createTeamReadGuard, isOperationsForTeam, type TeamOperations } from "./team/operations";
 import { tl } from "./i18n";
 
 // Teams view (T4b, issue #6): pure observer over the agent-studio daemon.
@@ -160,12 +164,11 @@ export default function TeamPage() {
   const [runDrawer, setRunDrawer] = useState<string | null>(null);
   const [runsUnavailable, setRunsUnavailable] = useState(false);
   const [spend, setSpend] = useState<Record<string, number> | null>(null);
+  const [operations, setOperations] = useState<TeamOperations | null>(null);
+  const refreshOperations = useRef<(() => void) | null>(null);
   const load = () => {
     setErr(null);
     api.teamView(focusTeam || undefined).then(setSnap).catch((e) => setErr(e as ApiError));
-    // Per-member spend rides the same poll; resolve the default team name so
-    // the default view does not 400 with a missing team query param.
-    api.teamSpend(focusTeam || snap?.team || "default").then((r) => setSpend(r.spend ?? {})).catch(() => setSpend(null));
     // Lead loop status rides the same poll; an unregistered team (or daemon
     // without the RPC) just means "no lead" — never a visible error here.
     api.teamOp({ op: "lead_status", team: focusTeam || undefined }).then((r) => setLead(r as LeadStatus)).catch(() => setLead(null));
@@ -198,26 +201,36 @@ export default function TeamPage() {
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [focusTeam, daemonUp]);
-  // console#79 R5: harness guard report for the focused team's conversation
-  // (report RPC from #78). Conversation lookup happens once per focus; the
-  // report refreshes on its own slower cadence. Errors hide the panel.
-  const [rep, setRep] = useState<HarnessReport | null>(null);
-  const [repConv, setRepConv] = useState<number | null>(null);
   useEffect(() => {
-    setRep(null);
-    setRepConv(null);
-    api.conversations().then((r) => {
-      const c = (r.conversations ?? []).find((x) => x.Kind === "team" && x.AgentName === focusTeam);
-      setRepConv(c ? c.ID : null);
-    }).catch(() => setRepConv(null));
-  }, [focusTeam]);
-  useEffect(() => {
-    if (!repConv) return;
-    const read = () => api.harnessReport(repConv).then(setRep).catch(() => setRep(null));
+    const team = focusTeam || snap?.team;
+    const guard = createTeamReadGuard();
+    if (!daemonUp || !team) return guard.invalidate;
+    setOperations(null);
+    setSpend(null);
+    const read = () => {
+      if (document.visibilityState !== "visible") return;
+      const token = guard.begin();
+      api.teamOperations(team).then((result) => {
+        if (!guard.current(token) || !isOperationsForTeam(result, team)) return;
+        setOperations(result);
+        setSpend(result.spend);
+      }).catch(() => {
+        if (!guard.current(token)) return;
+        setOperations(null);
+        setSpend(null);
+      });
+    };
     read();
-    const t = setInterval(read, 10000);
-    return () => clearInterval(t);
-  }, [repConv]);
+    refreshOperations.current = read;
+    const timer = setInterval(read, 15000);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      guard.invalidate();
+      refreshOperations.current = null;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [focusTeam, snap?.team, daemonUp]);
   // Tree nav options — the daemon's live teams (teams.list) with lifecycle for
   // grouping. Chat-created teams land here with the next refresh.
   useEffect(() => {
@@ -469,6 +482,12 @@ export default function TeamPage() {
         </Card>
       </div>
 
+      <BusinessWorkbench team={focusTeam || snap?.team || ""} />
+
+      <CommercialPanel />
+
+      {operations && <OperationsPanel data={operations} onOpenRun={setRunDrawer} onChanged={() => refreshOperations.current?.()} />}
+
       {/* Roster is read-only here: adding/removing members happens in the
           chat sidebar team panel (Manage members), the single entry point.
           Badges are dual-axis (issue #45 F5): availability x workload, with
@@ -539,55 +558,6 @@ export default function TeamPage() {
           </div>
         )}
       </Card>
-
-      {/* console#79 R5: guard report — the #78 harness sidecar report for the
-          team's operator conversation (funnel + budget + attribution).
-          Hidden when the guard is off or the sidecar is down. */}
-      {rep && (() => {
-        const meter = rep.snapshot.llm_meter ?? {};
-        const num = (k: string) => (typeof meter[k] === "number" ? (meter[k] as number) : null);
-        const stats = [
-          ["LLM calls", num("calls")], ["Prompt tokens", num("prompt_tokens")],
-          ["Failures", num("failures")], ["Loops", num("loops_detected")],
-          ["Budget", rep.snapshot.budget.limit > 0
-            ? `${rep.snapshot.budget.spent.toLocaleString()} / ${rep.snapshot.budget.limit.toLocaleString()}${rep.snapshot.budget.exceeded ? " (exceeded)" : ""}`
-            : null],
-        ].filter(([, v]) => v !== null && v !== undefined) as [string, string | number][];
-        const runs = Object.entries(rep.attribution.runs ?? {});
-        if (!stats.length && !runs.length) return null;
-        return (
-          <Card className="p-4">
-            <div className="mb-2 flex items-center gap-2">
-              <Eye size={14} className="text-indigo-500" />
-              <h3 className="text-sm font-medium">{tl("Guard report")}</h3>
-              <span className="text-xs text-zinc-400">{tl("conversation #")}{repConv} {tl("· sidecar funnel + failure attribution")}</span>
-            </div>
-            {stats.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                {stats.map(([label, value]) => (
-                  <span key={label} className="text-zinc-500 dark:text-zinc-400">
-                    {label} <span className="font-medium tabular-nums text-zinc-800 dark:text-zinc-200">{value}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-            {runs.map(([runId, run]) => (
-              <div key={runId} className="mt-1.5 rounded-xl border border-zinc-200/80 px-3 py-2 text-xs dark:border-zinc-800">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{runId}</span>
-                  {run.responsible_agent && <span className="text-indigo-600 dark:text-indigo-300">{run.responsible_agent}</span>}
-                  {(run.verdicts ?? []).map((v, i) => v.mode && (
-                    <span key={i} className="rounded-full border border-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">{v.mode}</span>
-                  ))}
-                </div>
-                {run.decisive_moment && Object.keys(run.decisive_moment).length > 0 && (
-                  <p className="mt-1 break-words text-zinc-500 dark:text-zinc-400">{tl("Decisive:")} {JSON.stringify(run.decisive_moment)}</p>
-                )}
-              </div>
-            ))}
-          </Card>
-        );
-      })()}
 
       {/* Playbook panel (issue #14) — entries + trace provenance from the
           daemon only; hidden entirely for playbook:false teams. */}

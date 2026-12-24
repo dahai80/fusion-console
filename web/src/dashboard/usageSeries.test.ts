@@ -1,7 +1,13 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { UsageSeriesData } from "../api";
+import { setLangPref } from "../i18n";
 import { axisTokens, calendarStart, cnTokens, heatLevel, lanes, monthColumns, mondayIndex, niceScale, participantDays, recentTotal, slotFor, windowDays } from "./usageSeries.ts";
+
+// DOM-based test files elsewhere in the suite define globalThis.window with an
+// English navigator before this file loads, which flips the i18n default. Pin
+// the language so these assertions test the zh-CN unit conventions they name.
+setLangPref("zh");
 
 test("token units follow 万 / 亿 conventions", () => {
   assert.equal(cnTokens(138_000_000), "1.38 亿");

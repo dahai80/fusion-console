@@ -1,0 +1,20 @@
+[test]
+# Node source tests and Playwright end-to-end tests run with Node, not Bun.
+pathIgnorePatterns = [
+    "**/test/**",
+    "**/src/agents/workerModel.test.ts",
+    "**/src/api.test.ts",
+    "**/src/chatTimeline.test.ts",
+    "**/src/chatTurn.test.ts",
+    "**/src/components/artifactLinks.test.ts",
+    "**/src/components/brainActivity.test.ts",
+    "**/src/components/dispatchBillModel.test.ts",
+    "**/src/components/dispatchFloatState.test.ts",
+    "**/src/components/runEfficiency.test.ts",
+    "**/src/coworkRun.test.ts",
+    "**/src/dashboard/operations.test.ts",
+    "**/src/dashboard/overview.test.ts",
+    "**/src/dashboard/usageSeries.test.ts",
+    "**/src/lib/teamLink.test.ts",
+    "**/src/team/operations.test.ts",
+]
