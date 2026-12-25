@@ -2,8 +2,14 @@
 
 Status 2026-12-25: P1 fusion-evidence#1 ACCEPTED (library+CLI, HTTP surface deferred);
 P4 source ready fusion-commerce#19 ACCEPTED; P6 source ready fusion-channel#10 ACCEPTED;
-flow nodes ready fusion-flow#8 ACCEPTED. P2 (fusion-guard#62) and P3 (fusion-harness#474)
-open — they gate the largest deduplications.
+flow nodes ready fusion-flow#8 ACCEPTED; P3 fusion-harness#474 ACCEPTED (13/13 CAS +
+stop-evidence contract tests, suite 2039/2039, v0.74.0). P2 (fusion-guard#62) open.
+
+P3 consumer cutovers blocked on fusion-harness#477: emit_stop_evidence requires
+bool terminal but contract-03 ships a terminal-state string ("exited_error"/
+"cancelled"); forcing bool loses evidence. Also needs daemon RPC methods
+(gates.create/query/decide + stop-evidence) before the Go consumers (console,
+factory-ai) can integrate.
 
 ## Completed upstream
 
