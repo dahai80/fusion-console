@@ -31,19 +31,45 @@ def _content_hash(event):
 def load_events(journal_path, state):
     """Read journal lines after the checkpoint cursor.
 
-    Raises ImportPaused when the same event ID appears with different
-    content (diverging evidence — needs a human), quarantines malformed
-    lines without advancing the cursor, and returns (events, new_cursor).
+    Lines below the cursor are hash-verified against the persisted event
+    ledger: a modified, reordered, or corrupted already-imported line is
+    diverging evidence and pauses the import. Raises ImportPaused when the
+    same event ID appears with different content (diverging evidence —
+    needs a human), quarantines malformed lines without advancing the
+    cursor, and returns (events, new_cursor).
     """
     events = []
     with open(journal_path, "r", encoding="utf-8") as f:
         data = f.read()
     lines = data.split("\n")
     cursor = state.get("cursor", 0)
+    seen = state.get("event_hashes", {})
     quarantine = []
     processed = cursor
     for idx, line in enumerate(lines):
         if idx < cursor:
+            if not line.strip():
+                continue
+            try:
+                old_event = json.loads(line)
+            except json.JSONDecodeError:
+                raise ImportPaused(
+                    "line %d below checkpoint is not valid JSON; journal "
+                    "may have been mutated; import paused for operator "
+                    "resolution" % idx
+                )
+            old_id = old_event.get("event_id") or _content_hash(old_event)
+            if old_id not in seen:
+                raise ImportPaused(
+                    "event %s below checkpoint is not in the import "
+                    "ledger; journal may have been rewritten; import "
+                    "paused for operator resolution" % old_id
+                )
+            if seen[old_id] != _content_hash(old_event):
+                raise ImportPaused(
+                    "event %s below checkpoint was modified after import; "
+                    "import paused for operator resolution" % old_id
+                )
             continue
         if not line.strip():
             if idx == len(lines) - 1:
@@ -57,7 +83,6 @@ def load_events(journal_path, state):
             return events, processed, quarantine
         event_id = event.get("event_id") or _content_hash(event)
         content_hash = _content_hash(event)
-        seen = state.get("event_hashes", {})
         if event_id in seen and seen[event_id] != content_hash:
             raise ImportPaused(
                 "event %s already imported with different content; "
@@ -91,11 +116,19 @@ def _scope_block_reason(facts):
 
 
 def filter_scope_blocked(events):
-    """Split events into (importable, scope_blocked). Blocked events carry
+    """Split events into (importable, scope_blocked). The material-scope
+    gate (contract 01) applies to acquisition material only — matching the
+    Go admission gate, which intercepts acquisition leads. Journal records
+    the console itself writes (g1_decision, operation) carry no model
+    material and pass without a scope. Blocked events carry
     {event_id, reason} and are excluded from totals and opportunities."""
     imported = []
     blocked = []
     for e in events:
+        kind = e.get("kind")
+        if kind is not None and kind != "acquisition":
+            imported.append(e)
+            continue
         reason = _scope_block_reason(e.get("facts") or {})
         if reason is None:
             imported.append(e)

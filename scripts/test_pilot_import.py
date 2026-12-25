@@ -24,7 +24,7 @@ def make_event(eid, source="api", minutes=None, amount=None, currency=None, ext=
     if amount is not None:
         facts["amount"] = amount
         facts["currency"] = currency
-    return {"event_id": eid, "kind": "labor", "source": source, "tenant_id": "tenant-a", "facts": facts}
+    return {"event_id": eid, "kind": "acquisition", "source": source, "tenant_id": "tenant-a", "facts": facts}
 
 
 class LoadEventsTests(unittest.TestCase):
@@ -42,10 +42,64 @@ class LoadEventsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             jp = os.path.join(d, "events.jsonl")
             write_journal(jp, [make_event("e1"), make_event("e2")])
-            state = {"cursor": 1, "event_hashes": {}}
+            state = {"cursor": 0, "event_hashes": {}}
+            load_events(jp, state)
+            state = {"cursor": 1, "event_hashes": dict(state["event_hashes"])}
             events, cursor, _ = load_events(jp, state)
             self.assertEqual(len(events), 1)
             self.assertEqual(cursor, 2)
+
+    def test_tampered_precursor_line_pauses_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1", minutes=30), make_event("e2", minutes=10)])
+            state = {"cursor": 0, "event_hashes": {}}
+            load_events(jp, state)
+            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"])}
+            # Mutate an already-imported line: diverging evidence must pause.
+            lines = open(jp, encoding="utf-8").read().split("\n")
+            mutated = json.loads(lines[0])
+            mutated["facts"]["minutes"] = 999
+            lines[0] = json.dumps(mutated, ensure_ascii=False)
+            with open(jp, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+            with self.assertRaises(ImportPaused):
+                load_events(jp, state)
+
+    def test_precursor_line_missing_from_ledger_pauses_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1"), make_event("e2")])
+            # Cursor claims one line imported but the ledger is empty:
+            # journal rewritten or checkpoint tampered — pause.
+            state = {"cursor": 1, "event_hashes": {}}
+            with self.assertRaises(ImportPaused):
+                load_events(jp, state)
+
+    def test_malformed_precursor_line_pauses_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1"), make_event("e2")])
+            state = {"cursor": 0, "event_hashes": {}}
+            load_events(jp, state)
+            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"])}
+            lines = open(jp, encoding="utf-8").read().split("\n")
+            lines[0] = "not json anymore"
+            with open(jp, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+            with self.assertRaises(ImportPaused):
+                load_events(jp, state)
+
+    def test_untampered_precursor_lines_resume_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1"), make_event("e2"), make_event("e3")])
+            state = {"cursor": 0, "event_hashes": {}}
+            load_events(jp, state)
+            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"])}
+            events, cursor, _ = load_events(jp, state)
+            self.assertEqual([e["event_id"] for e in events], ["e3"])
+            self.assertEqual(cursor, 3)
 
     def test_truncated_tail_does_not_advance_cursor(self):
         with tempfile.TemporaryDirectory() as d:
@@ -233,3 +287,38 @@ class MaterialScopeTests(unittest.TestCase):
         e2["facts"]["model_scope"] = "no_llm"
         result = pilot_import.reconcile([e1, e2], {"events": 1, "minutes": 10})
         self.assertTrue(result["match"])
+
+    def test_g1_decision_exempt_from_scope_gate(self):
+        # The console's own journal records (g1_decision) carry no
+        # model_scope — the gate must not block the journal's own evidence.
+        e = {
+            "event_id": "gd-1",
+            "kind": "g1_decision",
+            "source": "console",
+            "tenant_id": "tenant-a",
+            "facts": {"external_id": "f-9", "decision": "approved", "phase": "g1"},
+        }
+        imported, blocked = pilot_import.filter_scope_blocked([e])
+        self.assertEqual([x["event_id"] for x in imported], ["gd-1"])
+        self.assertEqual(blocked, [])
+
+    def test_operation_kind_exempt_from_scope_gate(self):
+        e = {
+            "event_id": "op-1",
+            "kind": "operation",
+            "source": "console",
+            "tenant_id": "tenant-a",
+            "facts": {"external_id": "f-9", "op": "bid_submitted"},
+        }
+        imported, blocked = pilot_import.filter_scope_blocked([e])
+        self.assertEqual([x["event_id"] for x in imported], ["op-1"])
+        self.assertEqual(blocked, [])
+
+    def test_kindless_event_still_gated(self):
+        # Legacy journal lines with no kind field stay conservative.
+        e = make_event("e-legacy", minutes=5)
+        del e["kind"]
+        del e["facts"]["model_scope"]
+        imported, blocked = pilot_import.filter_scope_blocked([e])
+        self.assertEqual(imported, [])
+        self.assertEqual(len(blocked), 1)
