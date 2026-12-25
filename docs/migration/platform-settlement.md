@@ -17,7 +17,12 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
 - P3 (Go, console 33b16ed): EventStopEvidence forwards through
   `stop_evidence.report` on the harness daemon UDS (internal/harness client,
   cancel/timeout → cancel_or_timeout); forwarding failure never fails the
-  run — the log line keeps the local record.
+  run — the log line keeps the local record. Verified end to end after
+  fusion-harness#482 fixed the daemon journal sink (v0.75.1): a daemon
+  started with `--jsonl-dir`/`FUSION_HARNESS_JSONL_DIR` returns
+  `{ok, emitted: true}` and the contract-03 record lands in the LifecycleBus
+  journal. Deploy harness with the jsonl sink wherever stop-evidence
+  consumers run.
 - P2 Python (console 3af995c): `filter_scope_blocked` consults the guard daemon
   (fg-pyo3 NativeGuardClient); guard unavailability fails closed via
   ImportPaused; deprecated local duplicate kept behind `--scope-admit legacy`.

@@ -104,8 +104,8 @@ finding).
 
 | Gap | Where tracked |
 |---|---|
-| Harness daemon persists no stop-evidence journal | dahai80/fusion-harness#482 |
-| Harness daemon-side `emitted: false` until #482 lands | migration doc + this report |
+| Harness daemon persists no stop-evidence journal | dahai80/fusion-harness#482 — **RESOLVED 2026-12-25** (PR #483, v0.75.1: `--jsonl-dir`/`FUSION_HARNESS_JSONL_DIR` wires the LifecycleBus sink; live E2E shows `emitted: true` + durable journal record; acceptance comment 8062100427). Deploy harness with the jsonl sink. |
+| Harness daemon-side `emitted: false` until #482 lands | **RESOLVED** — flips to `emitted: true` once the daemon runs with `--jsonl-dir` |
 | Scout does not yet emit `model_scope` on leads | P6 channel cutover (factory-ai#21) |
 
 Push/PR remains gated on operator approval (repeatedly requested, not
