@@ -25,6 +25,11 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
   ScopeGate (internal/guard UDS client, FUSION_GUARD_SHARED_SECRET); nil gate
   or gate error = blocked_scope fail closed. Requires a running guard daemon
   wherever pilot intake is used.
+- P2 E2E fixes (console 470e227): the lead projection now forwards
+  `model_scope` to the guard authority (it previously dropped the field, so
+  every acquisition ruled unknown_scope), `build_guard_admit` defaults tenant
+  to `default` (matches the Go client and the daemon bootstrap) and takes
+  `socket_path` for parity with `GuardConfig.SocketPath`.
 
 ## Completed upstream
 
