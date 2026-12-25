@@ -1,5 +1,20 @@
 # Platform settlement — console cleanup inventory
 
+Status 2026-12-25: P1 fusion-evidence#1 ACCEPTED (library+CLI, HTTP surface deferred);
+P4 source ready fusion-commerce#19 ACCEPTED; P6 source ready fusion-channel#10 ACCEPTED;
+flow nodes ready fusion-flow#8 ACCEPTED. P2 (fusion-guard#62) and P3 (fusion-harness#474)
+open — they gate the largest deduplications.
+
+## Completed upstream
+
+| Phase | Issue | Status |
+|---|---|---|
+| P1 evidence | dahai80/fusion-evidence#1 | accepted (35/35, CLI tamper/resume proven) |
+| P4 commerce | dahai80/fusion-commerce#19 | accepted (7 contract cases + idempotent bind) |
+| P6 channel | dahai80/fusion-channel#10 | accepted (252 tests; scout source, email IMAP, ntfy sink, ingest) |
+| P7 flow nodes | dahai80/fusion-flow#8 | accepted (127 tests, 90.5% cov; admit/gate/evidence/scout nodes) |
+
+
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
 
 Principle: nothing in use is deleted before its replacement service is live; each
