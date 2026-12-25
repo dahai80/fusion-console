@@ -114,15 +114,41 @@ def _scope_block_reason(facts):
     return None
 
 
-# Deprecated: scope ruling moves to fusion-guard (dahai80/fusion-guard#62) and journal
-# import to fusion-evidence (dahai80/fusion-evidence#1). Delete at P1+P2 cutover.
-def filter_scope_blocked(events):
-    """Split events into (importable, scope_blocked). The material-scope
-    gate (contract 01) applies to acquisition material only — matching the
-    Go admission gate, which intercepts acquisition leads. Journal records
-    the console itself writes (g1_decision, operation) carry no model
-    material and pass without a scope. Blocked events carry
-    {event_id, reason} and are excluded from totals and opportunities."""
+# P2 cutover (fusion-guard#62): guard is the single material-scope
+# admission authority. The local duplicate above is retained only until
+# the guard client path is verified in production, then deleted.
+def legacy_admit(kind, facts, source):
+    """Deprecated local duplicate of the guard gate (kept only for the
+    --scope-admit legacy escape hatch and tests until P2 cleanup)."""
+    reason = _scope_block_reason(facts or {})
+    if reason is None:
+        return {"decision": "admit"}
+    return {"decision": "blocked_scope", "reason": reason}
+
+
+def build_guard_admit(tenant="fusion-console"):
+    """Build an admit(kind, facts, source) callable backed by the
+    fusion-guard daemon (fg-pyo3 NativeGuardClient over UDS). Requires a
+    reachable guard daemon (FUSION_GUARD_SOCK / FUSION_GUARD_SHARED_SECRET)."""
+    from fusion_guard import NativeGuardClient
+
+    client = NativeGuardClient()
+
+    def admit(kind, facts, source):
+        return client.admit_material(tenant, source, kind=kind, facts=facts)
+
+    return admit
+
+
+def filter_scope_blocked(events, admit=None, source="console-journal"):
+    """Split events into (importable, scope_blocked) using the guard
+    admission authority (fusion-guard#62). The gate applies to
+    acquisition material only; kindless legacy lines stay gated
+    (conservative). Guard unavailability fails closed — ImportPaused,
+    never a silent admit. Blocked events carry {event_id, reason} and
+    are excluded from totals and opportunities."""
+    if admit is None:
+        admit = build_guard_admit()
     imported = []
     blocked = []
     for e in events:
@@ -130,13 +156,18 @@ def filter_scope_blocked(events):
         if kind is not None and kind != "acquisition":
             imported.append(e)
             continue
-        reason = _scope_block_reason(e.get("facts") or {})
-        if reason is None:
+        try:
+            verdict = admit(kind, e.get("facts") or {}, e.get("source") or source)
+        except Exception as err:
+            raise ImportPaused(
+                "material admission gate unavailable (fail closed): %s" % err
+            ) from err
+        if verdict.get("decision") != "blocked_scope":
             imported.append(e)
         else:
             blocked.append({
                 "event_id": e.get("event_id") or _content_hash(e),
-                "reason": reason,
+                "reason": verdict.get("reason") or "unknown_scope",
             })
     return imported, blocked
 
@@ -201,10 +232,10 @@ def compare_totals(actual, expected):
     return diffs
 
 
-def reconcile(events, expected):
+def reconcile(events, expected, admit=None):
     """Reconcile delta totals: event count, minutes, and per-currency amounts.
     Scope-blocked events are excluded before dedupe (contract 01)."""
-    imported, _blocked = filter_scope_blocked(events)
+    imported, _blocked = filter_scope_blocked(events, admit=admit)
     deduped, opportunities = dedupe_and_merge(imported)
     actual = totals_of(deduped)
     diffs = compare_totals(actual, expected)
@@ -244,7 +275,16 @@ def main(argv=None):
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--expected", required=True, help="JSON file with expected totals")
     parser.add_argument("--apply", action="store_true", help="write checkpoint; without it, dry run")
+    parser.add_argument(
+        "--scope-admit",
+        choices=("guard", "legacy"),
+        default="guard",
+        help="material-scope admission authority: guard daemon (default) or the deprecated local duplicate (offline tests only)",
+    )
     args = parser.parse_args(argv)
+    admit = None
+    if args.scope_admit == "legacy":
+        admit = legacy_admit
 
     state = load_state(args.checkpoint)
     try:
@@ -259,7 +299,7 @@ def main(argv=None):
     # persisted totals and re-checking the grand totals. Revisions are
     # lifecycle re-observations: recorded in the report, collapsed by the
     # first-seen-wins dedupe so they never double-count.
-    imported, scope_blocked = filter_scope_blocked(events)
+    imported, scope_blocked = filter_scope_blocked(events, admit=admit)
     deduped, opportunities = dedupe_and_merge(imported)
     delta = totals_of(deduped)
     accumulated = merge_totals(state.get("totals") or {}, delta)

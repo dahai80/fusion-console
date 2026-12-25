@@ -3,7 +3,10 @@ import os
 import stat
 import sys
 import tempfile
+import types
 import unittest
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -166,7 +169,7 @@ class LoadEventsTests(unittest.TestCase):
         e1 = make_event("e1", minutes=30)
         e1b = make_event("e1", minutes=30)
         e1b["facts"]["minutes"] = 90  # revision of the same fact
-        result = reconcile([e1, e1b], {"events": 1, "minutes": 30})
+        result = reconcile([e1, e1b], {"events": 1, "minutes": 30}, admit=pilot_import.legacy_admit)
         self.assertTrue(result["match"], result["diffs"])
 
     def test_unicode_safe_roundtrip(self):
@@ -182,8 +185,8 @@ class LoadEventsTests(unittest.TestCase):
 class ReconcileTests(unittest.TestCase):
     def test_dedupes_across_api_and_email_by_event_id(self):
         events = [make_event("e1", source="api", minutes=30), make_event("e1", source="email", minutes=30)]
-        deduped, opportunities = reconcile(events, {})["opportunities"], None
-        report = reconcile(events, {"events": 1, "minutes": 30})
+        deduped, opportunities = reconcile(events, {}, admit=pilot_import.legacy_admit)["opportunities"], None
+        report = reconcile(events, {"events": 1, "minutes": 30}, admit=pilot_import.legacy_admit)
         self.assertTrue(report["match"], report["diffs"])
 
     def test_merges_canonical_opportunities(self):
@@ -192,14 +195,14 @@ class ReconcileTests(unittest.TestCase):
             make_event("e2", source="email", ext="f-1"),
             make_event("e3", source="api", ext="f-2"),
         ]
-        report = reconcile(events, {})
+        report = reconcile(events, {}, admit=pilot_import.legacy_admit)
         opps = report["opportunities"]
         self.assertEqual(len(opps), 2)
         self.assertEqual(sorted(opps["f-1"]["sources"]), ["api", "email"])
 
     def test_totals_mismatch_reports_diffs(self):
         events = [make_event("e1", minutes=30, amount=100, currency="USD")]
-        report = reconcile(events, {"events": 1, "minutes": 60, "currency": {"USD": 100}})
+        report = reconcile(events, {"events": 1, "minutes": 60, "currency": {"USD": 100}}, admit=pilot_import.legacy_admit)
         self.assertFalse(report["match"])
         self.assertTrue(any("minutes" in d for d in report["diffs"]))
 
@@ -209,7 +212,7 @@ class ReconcileTests(unittest.TestCase):
             make_event("e2", amount=50, currency="USD"),
             make_event("e3", amount=70, currency="AUD"),
         ]
-        report = reconcile(events, {"currency": {"USD": 150, "AUD": 70}})
+        report = reconcile(events, {"currency": {"USD": 150, "AUD": 70}}, admit=pilot_import.legacy_admit)
         self.assertTrue(report["match"], report["diffs"])
 
 
@@ -219,7 +222,7 @@ class LegacyReadonlyTests(unittest.TestCase):
             jp = os.path.join(d, "events.jsonl")
             write_journal(jp, [make_event("e1", minutes=30)])
             events, _rev, _, _ = load_events(jp, {})
-            report = reconcile(events, {"events": 1, "minutes": 30})
+            report = reconcile(events, {"events": 1, "minutes": 30}, admit=pilot_import.legacy_admit)
             self.assertTrue(report["match"])
             mark_legacy_readonly(jp)
             mode = stat.S_IMODE(os.stat(jp).st_mode)
@@ -238,7 +241,7 @@ class CLITests(unittest.TestCase):
             write_journal(jp, [make_event("e1", minutes=30)])
             with open(ep, "w") as f:
                 json.dump({"events": 2}, f)
-            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep])
+            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--scope-admit", "legacy"])
             self.assertEqual(code, pilot_import.MISMATCH_EXIT)
             self.assertFalse(os.path.exists(cp))
 
@@ -254,7 +257,7 @@ class CLITests(unittest.TestCase):
             # before more events were appended): cursor advances on --apply.
             with open(jp, "w") as f:
                 f.write(json.dumps(make_event("e1")) + "\n" + json.dumps(make_event("e2")) + "\n")
-            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--apply"])
+            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--apply", "--scope-admit", "legacy"])
             self.assertEqual(code, 0)
             state = json.load(open(cp))
             self.assertEqual(state["cursor"], 2)
@@ -265,7 +268,7 @@ class CLITests(unittest.TestCase):
                 f.write(json.dumps(make_event("e3")) + "\n")
             with open(ep, "w") as f:
                 json.dump({"events": 3, "minutes": 0}, f)
-            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--apply"])
+            code = main(["--journal", jp, "--checkpoint", cp, "--expected", ep, "--apply", "--scope-admit", "legacy"])
             self.assertEqual(code, 0)
             state = json.load(open(cp))
             self.assertEqual(state["cursor"], 3)
@@ -286,7 +289,7 @@ class MaterialScopeTests(unittest.TestCase):
         events[0]["facts"]["model_scope"] = "explicit"
         events[1]["facts"]["model_scope"] = "no_llm"
         del events[2]["facts"]["model_scope"]  # e-unknown: no scope at all
-        imported, blocked = pilot_import.filter_scope_blocked(events)
+        imported, blocked = pilot_import.filter_scope_blocked(events, admit=pilot_import.legacy_admit)
         self.assertEqual([e["event_id"] for e in imported], ["e-ok"])
         self.assertEqual(
             [(b["event_id"], "no_llm") for b in blocked if b["event_id"] == "e-nollm"],
@@ -298,14 +301,14 @@ class MaterialScopeTests(unittest.TestCase):
         events = [make_event("e-lo", minutes=1), make_event("e-restricted", minutes=2)]
         events[0]["facts"]["model_scope"] = "local_only"
         events[1]["facts"]["restricted"] = True
-        imported, blocked = pilot_import.filter_scope_blocked(events)
+        imported, blocked = pilot_import.filter_scope_blocked(events, admit=pilot_import.legacy_admit)
         self.assertEqual(imported, [])
         self.assertEqual(len(blocked), 2)
 
     def test_cleared_scope_imports(self):
         e = make_event("e-clear", minutes=3)
         e["facts"]["model_scope"] = "explicit"
-        imported, blocked = pilot_import.filter_scope_blocked([e])
+        imported, blocked = pilot_import.filter_scope_blocked([e], admit=pilot_import.legacy_admit)
         self.assertEqual(len(imported), 1)
         self.assertEqual(blocked, [])
 
@@ -314,7 +317,7 @@ class MaterialScopeTests(unittest.TestCase):
         e1["facts"]["model_scope"] = "explicit"
         e2 = make_event("e-2", minutes=99)
         e2["facts"]["model_scope"] = "no_llm"
-        result = pilot_import.reconcile([e1, e2], {"events": 1, "minutes": 10})
+        result = pilot_import.reconcile([e1, e2], {"events": 1, "minutes": 10}, admit=pilot_import.legacy_admit)
         self.assertTrue(result["match"])
 
     def test_g1_decision_exempt_from_scope_gate(self):
@@ -327,7 +330,7 @@ class MaterialScopeTests(unittest.TestCase):
             "tenant_id": "tenant-a",
             "facts": {"external_id": "f-9", "decision": "approved", "phase": "g1"},
         }
-        imported, blocked = pilot_import.filter_scope_blocked([e])
+        imported, blocked = pilot_import.filter_scope_blocked([e], admit=pilot_import.legacy_admit)
         self.assertEqual([x["event_id"] for x in imported], ["gd-1"])
         self.assertEqual(blocked, [])
 
@@ -339,7 +342,7 @@ class MaterialScopeTests(unittest.TestCase):
             "tenant_id": "tenant-a",
             "facts": {"external_id": "f-9", "op": "bid_submitted"},
         }
-        imported, blocked = pilot_import.filter_scope_blocked([e])
+        imported, blocked = pilot_import.filter_scope_blocked([e], admit=pilot_import.legacy_admit)
         self.assertEqual([x["event_id"] for x in imported], ["op-1"])
         self.assertEqual(blocked, [])
 
@@ -348,6 +351,83 @@ class MaterialScopeTests(unittest.TestCase):
         e = make_event("e-legacy", minutes=5)
         del e["kind"]
         del e["facts"]["model_scope"]
-        imported, blocked = pilot_import.filter_scope_blocked([e])
+        imported, blocked = pilot_import.filter_scope_blocked([e], admit=pilot_import.legacy_admit)
         self.assertEqual(imported, [])
         self.assertEqual(len(blocked), 1)
+
+
+class TestGuardAdmissionCutover:
+    """P2 cutover: fusion-guard#62 is the single material-scope authority;
+    the local Python duplicate is retired. Gate decisions come from the
+    guard client; guard unavailability fails closed (never silently admits)."""
+
+    def test_filter_uses_injected_guard_decisions(self):
+        calls = []
+
+        def admit(kind, facts, source):
+            calls.append((kind, dict(facts), source))
+            if facts.get("restricted") is True:
+                return {"decision": "blocked_scope", "reason": "restricted"}
+            return {"decision": "admit"}
+
+        events = [
+            dict(make_event("e1"), facts={"model_scope": "auto"}),
+            dict(make_event("e2"), facts={"restricted": True}),
+        ]
+        imported, blocked = pilot_import.filter_scope_blocked(
+            events, admit=admit, source="unit"
+        )
+        assert [e["event_id"] for e in imported] == ["e1"]
+        assert blocked == [{"event_id": "e2", "reason": "restricted"}]
+        assert calls == [
+            ("acquisition", {"model_scope": "auto"}, "api"),
+            ("acquisition", {"restricted": True}, "api"),
+        ]
+
+    def test_filter_guard_failure_fails_closed(self):
+        def admit(kind, facts, source):
+            raise RuntimeError("guard daemon unreachable")
+
+        events = [dict(make_event("e1"), facts={"model_scope": "auto"})]
+        with pytest.raises(pilot_import.ImportPaused, match="admission gate"):
+            pilot_import.filter_scope_blocked(events, admit=admit, source="unit")
+
+    def test_non_acquisition_skips_guard(self):
+        calls = []
+
+        def admit(kind, facts, source):
+            calls.append(kind)
+            if facts.get("restricted") is True:
+                return {"decision": "blocked_scope", "reason": "restricted"}
+            return {"decision": "admit"}
+
+        events = [
+            dict(dict(make_event("e1"), facts={"restricted": True}), kind="g1_decision"),
+            dict(dict(make_event("e2"), facts={"restricted": True}), kind=None),
+        ]
+        imported, blocked = pilot_import.filter_scope_blocked(
+            events, admit=admit, source="unit"
+        )
+        assert [e["event_id"] for e in imported] == ["e1"]
+        assert blocked and blocked[0]["event_id"] == "e2"
+        assert calls == [None]
+
+    def test_build_guard_admit_uses_fusion_guard_client(self, monkeypatch):
+        recorded = {}
+
+        class FakeClient:
+            def __init__(self):
+                recorded["built"] = True
+
+            def admit_material(self, tenant_id, source, kind=None, facts=None):
+                recorded["args"] = (tenant_id, source, kind, facts)
+                return {"decision": "admit"}
+
+        fake = types.ModuleType("fusion_guard")
+        fake.NativeGuardClient = FakeClient
+        monkeypatch.setitem(sys.modules, "fusion_guard", fake)
+        admit = pilot_import.build_guard_admit(tenant="tenant-x")
+        assert recorded["built"] is True
+        verdict = admit("acquisition", {"model_scope": "auto"}, "src-9")
+        assert verdict == {"decision": "admit"}
+        assert recorded["args"] == ("tenant-x", "src-9", "acquisition", {"model_scope": "auto"})
