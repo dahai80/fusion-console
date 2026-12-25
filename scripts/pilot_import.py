@@ -126,13 +126,16 @@ def legacy_admit(kind, facts, source):
     return {"decision": "blocked_scope", "reason": reason}
 
 
-def build_guard_admit(tenant="fusion-console"):
+def build_guard_admit(tenant="default", socket_path=None):
     """Build an admit(kind, facts, source) callable backed by the
     fusion-guard daemon (fg-pyo3 NativeGuardClient over UDS). Requires a
     reachable guard daemon (FUSION_GUARD_SOCK / FUSION_GUARD_SHARED_SECRET)."""
     from fusion_guard import NativeGuardClient
 
-    client = NativeGuardClient()
+    if socket_path:
+        client = NativeGuardClient(sock_path=socket_path)
+    else:
+        client = NativeGuardClient()
 
     def admit(kind, facts, source):
         return client.admit_material(tenant, source, kind=kind, facts=facts)

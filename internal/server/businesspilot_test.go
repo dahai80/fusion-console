@@ -34,6 +34,36 @@ func ev(source, kind string, facts map[string]any) PilotEvent {
 	return e
 }
 
+func TestLeadProjectionForwardsModelScopeToGuard(t *testing.T) {
+	dir := t.TempDir()
+	scoutDir := filepath.Join(dir, "business-team", "scout")
+	if err := os.MkdirAll(scoutDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	leads := `{"canonical_id":"lead-auto","platform":"api","title":"auto","model_scope":"auto"}
+{"canonical_id":"lead-local","platform":"api","title":"local","model_scope":"local_only"}
+{"canonical_id":"lead-plain","platform":"api","title":"plain"}
+`
+	if err := os.WriteFile(filepath.Join(scoutDir, "unified_leads.jsonl"), []byte(leads), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: &config.Config{}}
+	s.cfg.Server.DataDir = dir
+	got := map[string]any{}
+	for _, e := range s.businessLeadProjectionForPilot() {
+		got[e.Facts["external_id"].(string)] = e.Facts["model_scope"]
+	}
+	if got["lead-auto"] != "auto" {
+		t.Fatalf("lead-auto model_scope=%v, want auto (guard is the authority; dropped scope always rules unknown_scope)", got["lead-auto"])
+	}
+	if got["lead-local"] != "local_only" {
+		t.Fatalf("lead-local model_scope=%v, want local_only", got["lead-local"])
+	}
+	if got["lead-plain"] != nil {
+		t.Fatalf("lead-plain must omit model_scope, got %v", got["lead-plain"])
+	}
+}
+
 func TestPilotJournalAppendReadStableEventID(t *testing.T) {
 	j := newPilotJournal(t, "tenant-a")
 	e1 := ev("api", "acquisition", map[string]any{"external_id": "f-1", "title": "Build a thing"})

@@ -431,3 +431,34 @@ class TestGuardAdmissionCutover:
         verdict = admit("acquisition", {"model_scope": "auto"}, "src-9")
         assert verdict == {"decision": "admit"}
         assert recorded["args"] == ("tenant-x", "src-9", "acquisition", {"model_scope": "auto"})
+
+    def test_build_guard_admit_default_tenant_matches_daemon_bootstrap(self, monkeypatch):
+        recorded = {}
+
+        class FakeClient:
+            def __init__(self):
+                recorded["built"] = True
+
+            def admit_material(self, tenant_id, source, kind=None, facts=None):
+                recorded["tenant"] = tenant_id
+                return {"decision": "admit"}
+
+        fake = types.ModuleType("fusion_guard")
+        fake.NativeGuardClient = FakeClient
+        monkeypatch.setitem(sys.modules, "fusion_guard", fake)
+        pilot_import.build_guard_admit()("acquisition", {}, "src")
+        assert recorded["tenant"] == "default"
+
+        recorded["sock"] = None
+
+        class SockClient:
+            def __init__(self, sock_path=None, shared_secret=None):
+                recorded["sock"] = sock_path
+
+            def admit_material(self, tenant_id, source, kind=None, facts=None):
+                return {"decision": "admit"}
+
+        fake.NativeGuardClient = SockClient
+        pilot_import.build_guard_admit(socket_path="/tmp/fcg-e2e/g2.sock")("acquisition", {}, "src")
+        assert recorded["sock"] == "/tmp/fcg-e2e/g2.sock"
+

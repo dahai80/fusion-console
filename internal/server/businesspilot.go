@@ -452,6 +452,7 @@ func (s *Server) businessLeadProjectionForPilot() []PilotEvent {
 			Title       string  `json:"title"`
 			Budget      any     `json:"budget"`
 			Currency    *string `json:"currency"`
+			ModelScope  *string `json:"model_scope"`
 			Analysis    *struct {
 				FitScore *float64 `json:"fit_score"`
 			} `json:"analysis"`
@@ -465,6 +466,11 @@ func (s *Server) businessLeadProjectionForPilot() []PilotEvent {
 		}
 		if raw.Currency != nil {
 			facts["currency"] = *raw.Currency
+		}
+		if raw.ModelScope != nil && *raw.ModelScope != "" {
+			// The guard daemon owns the scope ruling; the projection must
+			// forward the declared scope or every lead rules unknown_scope.
+			facts["model_scope"] = *raw.ModelScope
 		}
 		if raw.Analysis != nil && raw.Analysis.FitScore != nil {
 			facts["fit_score"] = *raw.Analysis.FitScore
