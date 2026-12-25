@@ -3,13 +3,25 @@
 Status 2026-12-25: P1 fusion-evidence#1 ACCEPTED (library+CLI, HTTP surface deferred);
 P4 source ready fusion-commerce#19 ACCEPTED; P6 source ready fusion-channel#10 ACCEPTED;
 flow nodes ready fusion-flow#8 ACCEPTED; P3 fusion-harness#474 ACCEPTED (13/13 CAS +
-stop-evidence contract tests, suite 2039/2039, v0.74.0). P2 (fusion-guard#62) open.
+stop-evidence contract tests, suite 2039/2039, v0.74.0) and #477 ACCEPTED (contract-03
+terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
+(40/40 compliance crate incl. differential fuzz, fg-ipc/fg-store/pyo3, v0.2.0-rc.19).
 
-P3 consumer cutovers blocked on fusion-harness#477: emit_stop_evidence requires
-bool terminal but contract-03 ships a terminal-state string ("exited_error"/
-"cancelled"); forcing bool loses evidence. Also needs daemon RPC methods
-(gates.create/query/decide + stop-evidence) before the Go consumers (console,
-factory-ai) can integrate.
+## Landed consumer cutovers (this branch)
+
+- P3 (Python, agent-studio 271a71c): StopEvidenceRecorder emits through the
+  harness LifecycleBus (`<studio_home>/stop_evidence_runs/<run_id>.jsonl`,
+  reason mapped agent_cancel_task/operator_cancel → cancel_or_timeout, unknown
+  fails visible, None final_cost → 0.0); enriched stop_evidence.jsonl stays as
+  the local projection (executor/run_id). Console Go forwarding of
+  EventStopEvidence over the harness UDS still pending.
+- P2 Python (console 3af995c): `filter_scope_blocked` consults the guard daemon
+  (fg-pyo3 NativeGuardClient); guard unavailability fails closed via
+  ImportPaused; deprecated local duplicate kept behind `--scope-admit legacy`.
+- P2 Go (console 0ce5051): `PilotAdmitLead` consults the guard-backed
+  ScopeGate (internal/guard UDS client, FUSION_GUARD_SHARED_SECRET); nil gate
+  or gate error = blocked_scope fail closed. Requires a running guard daemon
+  wherever pilot intake is used.
 
 ## Completed upstream
 
