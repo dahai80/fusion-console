@@ -30,6 +30,13 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
   every acquisition ruled unknown_scope), `build_guard_admit` defaults tenant
   to `default` (matches the Go client and the daemon bootstrap) and takes
   `socket_path` for parity with `GuardConfig.SocketPath`.
+- P5 (console 7c075b2): commercial ownership routes (`GET
+  /api/business/ownership`, `POST /api/business/ownership/issue`) cut over to
+  the fusion-identity ownership plane (dahai80/fusion-identity#137) when
+  `config.identity.base_url` is set — missing resource is a structured
+  `ownership_missing` at HTTP 200 (red-team defect fixed), epoch regression
+  relays 409 `epoch_below_floor`. Unconfigured consoles keep the legacy
+  factory-ai proxy until the factory-ai side retires (factory-ai#21).
 
 ## Completed upstream
 
