@@ -57,7 +57,7 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
 | Gate | Blocker | Tracking |
 |---|---|---|
 | P1 leg A: evidence service surface | RESOLVED 2026-12-25 — UDS JSON-RPC shipped v0.1.1 (a7adac2), verified+accepted live (append/verify/status + -32001 auth probes) | dahai80/fusion-evidence#2 (closed) |
-| P1 leg B: console pilot_import importer cutover | `Importer.run()` returns events only — revisions/quarantined unobservable, cursor convention + state shape incompatible with the accepted #204 checkpoint, malformed-line policy differs | dahai80/fusion-evidence#3 (import result + state migration) |
+| P1 leg B: console pilot_import importer cutover | RESOLVED 2026-12-25 — evidence#3 shipped v0.1.2 (ImportResult + migrate_pilot_state); `migrate_pilot_state` defect found+fixed upstream (branch fix/pilot-state-migration f723b42); console cutover `--evidence-state` landed df3197f (35 pytest + 277 unittest green, parity checked) | dahai80/fusion-evidence#3 (closed) |
 | P1 leg C: factory-ai blob-store cutover | service `evidence.publish/recover` lack tenant scope, hold_refs[], declared sha256, typed RecoveryReport — a swap drops legal-hold protection | dahai80/fusion-evidence#4 (blob-store contract) |
 | P7 leg: gateway-registered factory-ai surface | factory-ai daemon is UDS JSON-RPC only; gateway is TCP HTTP and cannot register it | dahai80/factory-ai#27 (TCP HTTP control-plane + gateway registration) |
 | P7 leg: cowork factory-ring DAG template | no upstream template exists; console bids/delivery/watch Go orchestration (~150K) cuts over only after it is live | dahai80/fusion-cowork#902 (factory-ring template consuming fusion-flow#8 nodes) |
