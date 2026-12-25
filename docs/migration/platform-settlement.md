@@ -13,8 +13,11 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
   harness LifecycleBus (`<studio_home>/stop_evidence_runs/<run_id>.jsonl`,
   reason mapped agent_cancel_task/operator_cancel → cancel_or_timeout, unknown
   fails visible, None final_cost → 0.0); enriched stop_evidence.jsonl stays as
-  the local projection (executor/run_id). Console Go forwarding of
-  EventStopEvidence over the harness UDS still pending.
+  the local projection (executor/run_id).
+- P3 (Go, console 33b16ed): EventStopEvidence forwards through
+  `stop_evidence.report` on the harness daemon UDS (internal/harness client,
+  cancel/timeout → cancel_or_timeout); forwarding failure never fails the
+  run — the log line keeps the local record.
 - P2 Python (console 3af995c): `filter_scope_blocked` consults the guard daemon
   (fg-pyo3 NativeGuardClient); guard unavailability fails closed via
   ImportPaused; deprecated local duplicate kept behind `--scope-admit legacy`.
