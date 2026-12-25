@@ -52,6 +52,14 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
 | P6 channel | dahai80/fusion-channel#10 | accepted (252 tests; scout source, email IMAP, ntfy sink, ingest) |
 | P7 flow nodes | dahai80/fusion-flow#8 | accepted (127 tests, 90.5% cov; admit/gate/evidence/scout nodes) |
 
+## Open upstream blockers
+
+| Gate | Blocker | Tracking |
+|---|---|---|
+| P1 retirement (factory-ai `internal/evidence` ~940 lines Go, call site `internal/rpc/commercial.go:563`) | fusion-evidence ships library+CLI only — no HTTP/UDS surface for the Go daemon to consume | dahai80/fusion-evidence#2 (service surface request; factory-ai = first consumer) |
+| P7 leg: gateway-registered factory-ai surface | factory-ai daemon is UDS JSON-RPC only; gateway is TCP HTTP and cannot register it | dahai80/factory-ai#27 (TCP HTTP control-plane + gateway registration) |
+| P7 leg: cowork factory-ring DAG template | no upstream template exists; console bids/delivery/watch Go orchestration (~150K) cuts over only after it is live | dahai80/fusion-cowork#902 (factory-ring template consuming fusion-flow#8 nodes) |
+
 
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
 
