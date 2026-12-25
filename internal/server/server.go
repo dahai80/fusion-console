@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/auth"
 	"github.com/dahai80/fusion-console/internal/chat"
 	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/guard"
 	"github.com/dahai80/fusion-console/internal/harness"
 	"github.com/dahai80/fusion-console/internal/store"
 )
@@ -96,6 +98,20 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 		businessOwnershipNow: func() time.Time { return time.Now().UTC() },
 		pilotReviews:         newPilotReviewTracker(),
 	}
+	// P2 cutover (fusion-guard#62): the guard daemon owns the
+	// material-scope admission ruling; the console keeps no local
+	// duplicate. Gate unavailability fails closed inside PilotAdmitLead.
+	guardClient := guard.New(cfg.Guard.SocketPath, os.Getenv("FUSION_GUARD_SHARED_SECRET"), cfg.Guard.Tenant)
+	SetScopeGate(func(kind string, facts map[string]any, source string) (string, error) {
+		d, err := guardClient.AdmitMaterial(source, kind, facts)
+		if err != nil {
+			return "", err
+		}
+		if d.Decision == "blocked_scope" {
+			return d.Reason, nil
+		}
+		return "", nil
+	})
 	s.factoryAI = &factoryAIClient{cfg: cfg}
 	if cfg.FactoryAI.Enabled {
 		log.Printf("server: factory-ai client enabled (socket=%s)", factoryAISocketPath(cfg))

@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -158,6 +159,7 @@ func TestPilotJournalMalformedLineQuarantines(t *testing.T) {
 }
 
 func TestPilotAdmissionCreatesReviewCandidateOnly(t *testing.T) {
+	installLegacyScopeGate(t)
 	j := newPilotJournal(t, "tenant-a")
 	admission := PilotAdmitLead(PilotPolicy{FitMin: 4, BudgetMax: 250, DailyQuota: 5}, ev("api", "acquisition", map[string]any{
 		"external_id": "f-9", "title": "Golang scraper", "fit_score": 7, "budget": 180, "currency": "USD", "model_scope": "explicit",
@@ -184,6 +186,7 @@ func TestPilotAdmissionCreatesReviewCandidateOnly(t *testing.T) {
 }
 
 func TestP1AP1BNeverCallRunDispatch(t *testing.T) {
+	installLegacyScopeGate(t)
 	// Recording fake cowork socket: any run.dispatch attempt from the
 	// admission path lands here and fails the test.
 	dir, err := os.MkdirTemp("", "fc-cowork-*")
@@ -303,6 +306,7 @@ func testPilotConfig(t *testing.T) *config.Config {
 }
 
 func TestPilotAdmissionBlocksUnapprovedMaterialScope(t *testing.T) {
+	installLegacyScopeGate(t)
 	policy := PilotPolicy{FitMin: 4, BudgetMax: 250, DailyQuota: 5}
 	cases := []struct {
 		name  string
@@ -334,5 +338,79 @@ func TestPilotAdmissionBlocksUnapprovedMaterialScope(t *testing.T) {
 	}))
 	if ok.Decision != "review_candidate" {
 		t.Fatalf("cleared material must admit: %+v", ok)
+	}
+}
+
+// installLegacyScopeGate pins the deprecated local scope mapping so
+// admission tests keep exercising fit/budget logic without a guard
+// daemon. The authoritative mapping lives in fusion-guard#62 and is
+// differentially fuzzed there.
+func installLegacyScopeGate(t *testing.T) {
+	old := SetScopeGateForTest(func(kind string, facts map[string]any, source string) (string, error) {
+		if v, ok := facts["restricted"]; ok {
+			if b, is := v.(bool); is && b {
+				return "restricted", nil
+			}
+		}
+		scope, _ := facts["model_scope"].(string)
+		switch scope {
+		case "":
+			return "unknown_scope", nil
+		case "no_llm":
+			return "no_llm", nil
+		case "local_only":
+			return "local_only", nil
+		case "auto", "local_first", "cloud_first", "cloud_only", "explicit":
+			return "", nil
+		default:
+			return "unknown_scope", nil
+		}
+	})
+	t.Cleanup(old)
+}
+
+func TestScopeGateNilFailsClosed(t *testing.T) {
+	old := SetScopeGateForTest(nil)
+	t.Cleanup(old)
+	a := PilotAdmitLead(PilotPolicy{FitMin: 1, BudgetMax: 100}, ev("api", "acquisition", map[string]any{
+		"external_id": "f-1", "model_scope": "explicit",
+	}))
+	if a.Decision != "blocked_scope" {
+		t.Fatalf("unconfigured guard must fail closed, got %s (%v)", a.Decision, a.Reasons)
+	}
+}
+
+func TestScopeGateErrorFailsClosed(t *testing.T) {
+	old := SetScopeGateForTest(func(kind string, facts map[string]any, source string) (string, error) {
+		return "", errors.New("guard daemon unreachable")
+	})
+	t.Cleanup(old)
+	a := PilotAdmitLead(PilotPolicy{FitMin: 1, BudgetMax: 100}, ev("api", "acquisition", map[string]any{
+		"external_id": "f-1", "model_scope": "explicit",
+	}))
+	if a.Decision != "blocked_scope" {
+		t.Fatalf("guard failure must fail closed, got %s (%v)", a.Decision, a.Reasons)
+	}
+}
+
+func TestScopeGateGuardReasonMapped(t *testing.T) {
+	old := SetScopeGateForTest(func(kind string, facts map[string]any, source string) (string, error) {
+		if facts["restricted"] == true {
+			return "restricted", nil
+		}
+		return "", nil
+	})
+	t.Cleanup(old)
+	blocked := PilotAdmitLead(PilotPolicy{FitMin: 1, BudgetMax: 100}, ev("api", "acquisition", map[string]any{
+		"external_id": "f-1", "restricted": true,
+	}))
+	if blocked.Decision != "blocked_scope" || len(blocked.Reasons) == 0 {
+		t.Fatalf("guard block must surface: %+v", blocked)
+	}
+	admitted := PilotAdmitLead(PilotPolicy{FitMin: 1, BudgetMax: 100}, ev("api", "acquisition", map[string]any{
+		"external_id": "f-2", "model_scope": "explicit",
+	}))
+	if admitted.Decision != "review_candidate" {
+		t.Fatalf("guard admit must pass through: %+v", admitted)
 	}
 }

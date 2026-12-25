@@ -224,6 +224,40 @@ var approvedMaterialScopes = map[string]bool{
 	"explicit":    true,
 }
 
+// ScopeGate consults the material-scope admission authority
+// (fusion-guard#62, settlement P2). It returns "" when the material is
+// cleared, a canonical guard reason (restricted / no_llm / local_only /
+// unknown_scope) when blocked, or an error when the authority is
+// unreachable — consumers must fail closed on error.
+type ScopeGate func(kind string, facts map[string]any, source string) (string, error)
+
+var scopeGate ScopeGate
+
+// SetScopeGate installs the guard-backed admission gate at server init.
+func SetScopeGate(g ScopeGate) { scopeGate = g }
+
+// SetScopeGateForTest swaps the gate and returns the restore func.
+func SetScopeGateForTest(g ScopeGate) func() {
+	old := scopeGate
+	scopeGate = g
+	return func() { scopeGate = old }
+}
+
+// guardReasonMessage maps a canonical guard admission reason onto the
+// operator-facing block message (vocabulary owned by fusion-guard#62).
+func guardReasonMessage(reason string) string {
+	switch reason {
+	case "restricted":
+		return "restricted data flagged — material stays at source"
+	case "no_llm":
+		return "model_scope no_llm — material stays at source"
+	case "local_only":
+		return "model_scope local_only — strict local handling required, material stays at source"
+	default:
+		return fmt.Sprintf("material scope %q unregistered — treated as unknown", reason)
+	}
+}
+
 // materialScopeBlocked reports the contract-01 interception reason for a
 // fact set, or "" when the material scope is cleared for pilot import.
 // Deprecated: single authority moves to fusion-guard (dahai80/fusion-guard#62).
@@ -254,9 +288,23 @@ func PilotAdmitLead(policy PilotPolicy, e PilotEvent) PilotAdmission {
 	fit, hasFit := factInt(e.Facts, "fit_score")
 	budget, hasBudget := factFloat(e.Facts, "budget")
 	admission := PilotAdmission{FitScore: fit, Budget: budget}
-	if reason := materialScopeBlocked(e.Facts); reason != "" {
+	// P2 cutover: the guard daemon owns the scope ruling. No gate
+	// installed, or gate error = fail closed (never a silent admit).
+	gate := scopeGate
+	if gate == nil {
 		admission.Decision = "blocked_scope"
-		admission.Reasons = append(admission.Reasons, reason)
+		admission.Reasons = append(admission.Reasons, "material admission gate unavailable — guard not configured (fail closed)")
+		return admission
+	}
+	reason, err := gate(e.Kind, e.Facts, e.Source)
+	if err != nil {
+		admission.Decision = "blocked_scope"
+		admission.Reasons = append(admission.Reasons, fmt.Sprintf("material admission gate error (fail closed): %v", err))
+		return admission
+	}
+	if reason != "" {
+		admission.Decision = "blocked_scope"
+		admission.Reasons = append(admission.Reasons, guardReasonMessage(reason))
 		return admission
 	}
 	if hasFit && fit < policy.FitMin {

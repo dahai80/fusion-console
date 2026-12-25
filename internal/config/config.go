@@ -259,6 +259,18 @@ type HarnessConfig struct {
 	SocketPath   string `json:"socket_path"`
 }
 
+// GuardConfig points at the fusion-guard daemon — the single
+// material-scope admission authority (fusion-guard#62, settlement P2).
+// An empty SocketPath resolves the guard default (/tmp/fusion-guard.sock);
+// the shared secret never lives in the config file — it resolves from
+// FUSION_GUARD_SHARED_SECRET (guard §12.1 keychain/env model). Gate
+// unavailability fails closed, so the daemon must run wherever the
+// freelancer pilot intake is used.
+type GuardConfig struct {
+	SocketPath string `json:"socket_path"`
+	Tenant     string `json:"tenant"`
+}
+
 // RagConfig is the optional fusion-rag knowledge base integration. Nothing
 // is downloaded or started until the user installs it from the Knowledge
 // Base menu; the section only records the decision. The RAG UI is proxied
@@ -482,6 +494,7 @@ type Config struct {
 	Code          CodeConfig         `json:"code"`
 	Memory        MemoryConfig       `json:"memory"`
 	AgentStudio   AgentStudioConfig  `json:"agentstudio"`
+	Guard         GuardConfig        `json:"guard"`
 	FactoryAI     FactoryAIConfig    `json:"factory_ai"`
 	MLX           MLXConfig          `json:"mlx"`
 }
