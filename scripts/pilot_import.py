@@ -175,6 +175,36 @@ def filter_scope_blocked(events, admit=None, source="console-journal"):
     return imported, blocked
 
 
+def load_events_evidence(journal_path, evidence_state, quarantine_dir=None):
+    """Read journal lines through the fusion-evidence importer.
+
+    P1 settlement cutover (dahai80/fusion-evidence#3): the cursor, raw-line
+    tamper ledger and quarantine live in the evidence checkpoint, so the
+    legacy duplicate in load_events retires. The evidence checkpoint is
+    migrated one-shot from the retired pilot shape on first use (see
+    main). Returns the same (events, revisions, new_cursor, quarantine)
+    tuple the legacy reader returns; report shapes are mapped.
+    """
+    try:
+        from fusion_evidence import checkpoint as ev_ckpt
+        from fusion_evidence.adapters import ConsolePilotJournal
+    except ImportError as err:
+        raise ImportPaused(
+            "evidence-backed import requires fusion-evidence in the venv: %s" % err
+        )
+    qdir = quarantine_dir or evidence_state + ".quarantine"
+    result = ev_ckpt.Importer(ConsolePilotJournal(journal_path), evidence_state, qdir).run()
+    revisions = [
+        {"event_id": r["event_id"], "line_index": r["line_no"]}
+        for r in result.revisions
+    ]
+    quarantine = [
+        {"line_index": q.get("line_no"), "error": q.get("reason"), "bytes": str(q.get("raw") or "")[:200]}
+        for q in result.quarantined
+    ]
+    return list(result.events), revisions, result.cursor, quarantine
+
+
 def dedupe_and_merge(events):
     """Dedupe across API/email by event_id and merge canonical
     opportunities by external_id (first occurrence wins for facts)."""
@@ -250,6 +280,11 @@ def reconcile(events, expected, admit=None):
     }
 
 
+def _console_journal(journal_path):
+    from fusion_evidence.adapters import ConsolePilotJournal
+    return ConsolePilotJournal(journal_path)
+
+
 def mark_legacy_readonly(journal_path):
     """Make the legacy journal read-only (bit is cleared on write attempts
     by the OS; the import tooling is the only writer before this point)."""
@@ -279,6 +314,16 @@ def main(argv=None):
     parser.add_argument("--expected", required=True, help="JSON file with expected totals")
     parser.add_argument("--apply", action="store_true", help="write checkpoint; without it, dry run")
     parser.add_argument(
+        "--evidence-state",
+        default=None,
+        help="fusion-evidence importer checkpoint; when set, journal reading and the tamper ledger move to fusion-evidence (dahai80/fusion-evidence#3)",
+    )
+    parser.add_argument(
+        "--evidence-quarantine",
+        default=None,
+        help="quarantine dir for the evidence importer (default: <evidence-state>.quarantine)",
+    )
+    parser.add_argument(
         "--scope-admit",
         choices=("guard", "legacy"),
         default="guard",
@@ -289,12 +334,35 @@ def main(argv=None):
     if args.scope_admit == "legacy":
         admit = legacy_admit
 
-    state = load_state(args.checkpoint)
-    try:
-        events, revisions, new_cursor, quarantine = load_events(args.journal, state)
-    except ImportPaused as err:
-        print(json.dumps({"paused": str(err), "cursor": state.get("cursor", 0)}, ensure_ascii=False))
-        return PAUSE_EXIT
+    if args.evidence_state:
+        try:
+            from fusion_evidence import checkpoint as ev_ckpt
+        except ImportError as err:
+            print(json.dumps({"paused": "fusion-evidence unavailable: %s" % err}, ensure_ascii=False))
+            return PAUSE_EXIT
+        if not os.path.exists(args.evidence_state) and os.path.exists(args.checkpoint):
+            ev_ckpt.migrate_pilot_state(
+                args.checkpoint,
+                _console_journal(args.journal),
+                args.evidence_state,
+                args.evidence_quarantine or args.evidence_state + ".quarantine",
+            )
+            print(json.dumps({"migrated_checkpoint": args.checkpoint, "evidence_state": args.evidence_state}, ensure_ascii=False))
+        try:
+            events, revisions, new_cursor, quarantine = load_events_evidence(
+                args.journal, args.evidence_state, args.evidence_quarantine
+            )
+        except ev_ckpt.ImportPaused as err:
+            print(json.dumps({"paused": str(err), "evidence_state": args.evidence_state}, ensure_ascii=False))
+            return PAUSE_EXIT
+        state = load_state(args.checkpoint)
+    else:
+        state = load_state(args.checkpoint)
+        try:
+            events, revisions, new_cursor, quarantine = load_events(args.journal, state)
+        except ImportPaused as err:
+            print(json.dumps({"paused": str(err), "cursor": state.get("cursor", 0)}, ensure_ascii=False))
+            return PAUSE_EXIT
     with open(args.expected, "r", encoding="utf-8") as f:
         expected = json.load(f)
     # Cumulative reconciliation: expected totals cover everything imported
@@ -317,6 +385,7 @@ def main(argv=None):
         "scope_blocked": scope_blocked,
         "quarantined": quarantine,
         "cursor": new_cursor if not diffs else state.get("cursor", 0),
+        "journal_authority": "evidence" if args.evidence_state else "legacy",
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if not report["match"]:

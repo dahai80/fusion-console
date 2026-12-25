@@ -462,3 +462,83 @@ class TestGuardAdmissionCutover:
         pilot_import.build_guard_admit(socket_path="/tmp/fcg-e2e/g2.sock")("acquisition", {}, "src")
         assert recorded["sock"] == "/tmp/fcg-e2e/g2.sock"
 
+
+
+class TestEvidenceBackedImport(unittest.TestCase):
+    def _journal(self, path, with_malformed=False):
+        lines = [
+            json.dumps({"event_id": "e1", "kind": "g1", "source": "console-journal", "facts": {"minutes": 10}}),
+            json.dumps({"event_id": "e2", "kind": "bid", "source": "console-journal", "facts": {"minutes": 20}}),
+            json.dumps({"event_id": "e2", "kind": "bid", "source": "console-journal", "facts": {"minutes": 25}}),
+        ]
+        if with_malformed:
+            lines.append("{broken")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def test_evidence_state_imports_and_resumes(self, tmp_path=None):
+        import tempfile
+        d = tempfile.mkdtemp()
+        journal = os.path.join(d, "events.jsonl")
+        self._journal(journal)
+        expected = os.path.join(d, "expected.json")
+        with open(expected, "w") as f:
+            json.dump({"events": 2, "minutes": 30.0, "currency": {}}, f)
+        ev_state = os.path.join(d, "ev-state.json")
+        rc = main([
+            "--journal", journal,
+            "--checkpoint", os.path.join(d, "unused-ckpt.json"),
+            "--expected", expected,
+            "--evidence-state", ev_state,
+        ])
+        assert rc == 0, "first evidence-backed run must reconcile"
+
+    def test_evidence_state_resume_no_double_count(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        journal = os.path.join(d, "events.jsonl")
+        self._journal(journal)
+        expected = os.path.join(d, "expected.json")
+        with open(expected, "w") as f:
+            json.dump({"events": 2, "minutes": 30.0, "currency": {}}, f)
+        ev_state = os.path.join(d, "ev-state.json")
+        argv = ["--journal", journal, "--checkpoint", os.path.join(d, "c.json"),
+                "--expected", expected, "--evidence-state", ev_state, "--apply"]
+        assert main(argv) == 0
+        assert main(argv) == 0, "replay must stay at the same totals"
+
+    def test_evidence_import_migrates_legacy_checkpoint(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        journal = os.path.join(d, "events.jsonl")
+        self._journal(journal)
+        legacy_ckpt = os.path.join(d, "ckpt.json")
+        state = pilot_import.load_state(legacy_ckpt)
+        pilot_import.load_events(journal, state)
+        pilot_import.save_state(legacy_ckpt, state)
+        expected = os.path.join(d, "expected.json")
+        with open(expected, "w") as f:
+            json.dump({"events": 2, "minutes": 30.0, "currency": {}}, f)
+        rc = main([
+            "--journal", journal,
+            "--checkpoint", legacy_ckpt,
+            "--expected", expected,
+            "--evidence-state", os.path.join(d, "ev-state.json"),
+        ])
+        assert rc == 0, "legacy checkpoint must migrate, not pause"
+
+    def test_evidence_import_malformed_line_pauses_visible(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        journal = os.path.join(d, "events.jsonl")
+        self._journal(journal, with_malformed=True)
+        expected = os.path.join(d, "expected.json")
+        with open(expected, "w") as f:
+            json.dump({}, f)
+        rc = main([
+            "--journal", journal,
+            "--checkpoint", os.path.join(d, "c.json"),
+            "--expected", expected,
+            "--evidence-state", os.path.join(d, "ev-state.json"),
+        ])
+        assert rc == pilot_import.PAUSE_EXIT
