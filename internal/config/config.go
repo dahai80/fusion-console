@@ -271,6 +271,17 @@ type GuardConfig struct {
 	Tenant     string `json:"tenant"`
 }
 
+// IdentityConfig is the optional fusion-identity authority integration
+// (settlement P5). When base_url is set, the commercial workbench ownership
+// routes cut over to the identity ownership plane (declare/get); empty keeps
+// the legacy factory-ai ownership proxy. The service token never lives in
+// the config file — it resolves from FUSION_IDENTITY_SERVICE_TOKEN.
+type IdentityConfig struct {
+	BaseURL string `json:"base_url"`
+	// TimeoutSeconds bounds one ownership HTTP round trip. 0 = 10s default.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+}
+
 // RagConfig is the optional fusion-rag knowledge base integration. Nothing
 // is downloaded or started until the user installs it from the Knowledge
 // Base menu; the section only records the decision. The RAG UI is proxied
@@ -495,6 +506,7 @@ type Config struct {
 	Memory        MemoryConfig       `json:"memory"`
 	AgentStudio   AgentStudioConfig  `json:"agentstudio"`
 	Guard         GuardConfig        `json:"guard"`
+	Identity      IdentityConfig     `json:"identity"`
 	FactoryAI     FactoryAIConfig    `json:"factory_ai"`
 	MLX           MLXConfig          `json:"mlx"`
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -348,5 +349,117 @@ func TestBusinessUnknownRouteNotFound(t *testing.T) {
 	// answers 405 Method Not Allowed (same behavior as every other /api tree).
 	if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// startFakeIdentity spins an httptest fake of the fusion-identity ownership
+// plane (/v1/ownership/get, /v1/ownership/declare) and records requests.
+func startFakeIdentity(t *testing.T, respond func(path, body string) (int, string)) (*httptest.Server, *[]string) {
+	t.Helper()
+	var paths []string
+	id := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		paths = append(paths, r.URL.Path+"|"+string(b))
+		code, out := respond(r.URL.Path, string(b))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(out))
+	}))
+	t.Cleanup(id.Close)
+	return id, &paths
+}
+
+func newIdentityBusinessServer(t *testing.T, respond func(path, body string) (int, string)) (*Server, *http.Cookie, *fakeFactoryAI, *httptest.Server, *[]string) {
+	t.Helper()
+	fb := startFakeFactoryAI(t, okRespond)
+	id, paths := startFakeIdentity(t, respond)
+	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
+	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, SocketPath: fb.sock, TenantID: "tenant-a"}
+	cfg.Identity = config.IdentityConfig{BaseURL: id.URL}
+	s := New(cfg, t.TempDir(), nil)
+	return s, loginCookie(t, s), fb, id, paths
+}
+
+func TestBusinessOwnershipGetCutsOverToIdentity(t *testing.T) {
+	s, cookie, fb, _, paths := newIdentityBusinessServer(t, func(path, body string) (int, string) {
+		return 200, `{"declared":true,"owner_tenant":"tenant-a","resource_type":"commercial_resource","resource_ref":"imap","epoch":3,"floor":3}`
+	})
+	w := doBusiness(t, s, cookie, http.MethodGet, "/api/business/ownership?tenant_id=tenant-a&resource_ref=imap", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("get status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"owner_tenant":"tenant-a"`) {
+		t.Fatalf("identity record not relayed: %s", w.Body.String())
+	}
+	for _, p := range *paths {
+		if !strings.HasPrefix(p, "/v1/ownership/get") {
+			t.Fatalf("unexpected identity call %q", p)
+		}
+	}
+	if reqs := fakeRequestMethods(t, fb); len(reqs) != 0 {
+		t.Fatalf("factory-ai must not receive ownership calls once identity is configured: %v", reqs)
+	}
+}
+
+func TestBusinessOwnershipGetMissingIsStructured200(t *testing.T) {
+	// Red-team defect: a missing resource must be a structured
+	// ownership_missing state at HTTP 200, never a transport error.
+	s, cookie, _, _, _ := newIdentityBusinessServer(t, func(path, body string) (int, string) {
+		return 200, `{"declared":false,"error":"ownership_missing","resource_ref":"imap","floor":0}`
+	})
+	w := doBusiness(t, s, cookie, http.MethodGet, "/api/business/ownership?tenant_id=tenant-a&resource_ref=imap", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("missing resource status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"ownership_missing"`) {
+		t.Fatalf("structured missing state absent: %s", w.Body.String())
+	}
+}
+
+func TestBusinessOwnershipIssueCutsOverToIdentityDeclare(t *testing.T) {
+	s, cookie, fb, _, paths := newIdentityBusinessServer(t, func(path, body string) (int, string) {
+		return 200, `{"declared":true,"owner_tenant":"tenant-a","epoch":4,"floor":4}`
+	})
+	w := doBusiness(t, s, cookie, http.MethodPost, "/api/business/ownership/issue",
+		`{"tenant_id":"tenant-a","resource_type":"commercial_resource","resource_ref":"imap","epoch":4}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("issue status=%d body=%s", w.Code, w.Body.String())
+	}
+	if reqs := fakeRequestMethods(t, fb); len(reqs) != 0 {
+		t.Fatalf("factory-ai must not receive ownership.issue: %v", reqs)
+	}
+	if len(*paths) != 1 || !strings.HasPrefix((*paths)[0], "/v1/ownership/declare") {
+		t.Fatalf("identity calls=%v", *paths)
+	}
+}
+
+func TestBusinessOwnershipIssueEpochRegressionMaps409(t *testing.T) {
+	s, cookie, _, _, _ := newIdentityBusinessServer(t, func(path, body string) (int, string) {
+		return 409, `{"detail":{"error":"epoch_below_floor","resource_ref":"imap","epoch":1,"floor":3}}`
+	})
+	w := doBusiness(t, s, cookie, http.MethodPost, "/api/business/ownership/issue",
+		`{"tenant_id":"tenant-a","resource_type":"commercial_resource","resource_ref":"imap","epoch":1}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("regression status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "epoch_below_floor") {
+		t.Fatalf("epoch_below_floor not relayed: %s", w.Body.String())
+	}
+}
+
+func TestBusinessOwnershipIdentityDownFailsVisible(t *testing.T) {
+	s, cookie, _, _, _ := newIdentityBusinessServer(t, func(path, body string) (int, string) {
+		return 500, `{"detail":"boom"}`
+	})
+	// Read leg: authority failure degrades like other commercial reads.
+	w := doBusiness(t, s, cookie, http.MethodGet, "/api/business/ownership?tenant_id=tenant-a&resource_ref=imap", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"offline"`) {
+		t.Fatalf("read leg status=%d body=%s", w.Code, w.Body.String())
+	}
+	// Mutation leg: fail visible 502, never an offline envelope.
+	w = doBusiness(t, s, cookie, http.MethodPost, "/api/business/ownership/issue",
+		`{"tenant_id":"tenant-a","resource_type":"commercial_resource","resource_ref":"imap","epoch":2}`)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("mutation leg status=%d body=%s", w.Code, w.Body.String())
 	}
 }
