@@ -130,3 +130,22 @@ func TestAdmitMaterialTransportError(t *testing.T) {
 		t.Fatal("unreachable daemon must surface")
 	}
 }
+
+func TestAdmitMaterialEmptyTenantDefaultsToDefault(t *testing.T) {
+	var got map[string]any
+	s := startFakeGuard(t, func(req map[string]any) map[string]any {
+		got = req
+		return okResponse(req)
+	})
+	c := New(s.listener.Addr().String(), "", "")
+	if _, err := c.AdmitMaterial("api", "acquisition", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	params, _ := got["params"].(map[string]any)
+	// The daemon bootstraps only the "default" tenant binding (fg-ipc P0-1);
+	// an unset console tenant must resolve to it, not to an empty string
+	// (empty tenant_id is a wire error / cross-tenant denial on the daemon).
+	if params["tenant_id"] != "default" {
+		t.Fatalf("tenant_id=%v, want default", params["tenant_id"])
+	}
+}

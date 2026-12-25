@@ -37,6 +37,12 @@ func New(socket, secret, tenant string) *Client {
 	if socket == "" {
 		socket = DefaultSocket
 	}
+	if tenant == "" {
+		// The guard daemon bootstraps only the "default" tenant binding
+		// (fg-ipc P0-1); an unset console tenant must resolve to it —
+		// an empty tenant_id reads as a cross-tenant denial on the wire.
+		tenant = "default"
+	}
 	return &Client{socket: socket, secret: secret, tenant: tenant}
 }
 
