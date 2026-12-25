@@ -18,6 +18,8 @@ import (
 func TestTeamSendDispatchesCoworkTeamSession(t *testing.T) {
 	sock := fakeStudio(t, false)
 	t.Setenv("FUSION_STUDIO_SOCKET", sock)
+	// CI has no keychain: inject the studio apikey via the documented env override.
+	t.Setenv("FUSION_CONSOLE_APIKEY_AGENT_STUDIO", "test-key")
 	var mu sync.Mutex
 	var dispatches []map[string]any
 	fx := startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +75,8 @@ func TestTeamSendDispatchesCoworkTeamSession(t *testing.T) {
 func TestTeamSendWithoutWorkflowIDDeliversOnly(t *testing.T) {
 	sock := fakeStudio(t, false)
 	t.Setenv("FUSION_STUDIO_SOCKET", sock)
+	// CI has no keychain: inject the studio apikey via the documented env override.
+	t.Setenv("FUSION_CONSOLE_APIKEY_AGENT_STUDIO", "test-key")
 	called := false
 	fx := startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
@@ -104,6 +108,8 @@ func TestTeamSendWithoutWorkflowIDDeliversOnly(t *testing.T) {
 func TestTeamSendCoworkFailureFailsVisible(t *testing.T) {
 	sock := fakeStudio(t, false)
 	t.Setenv("FUSION_STUDIO_SOCKET", sock)
+	// CI has no keychain: inject the studio apikey via the documented env override.
+	t.Setenv("FUSION_CONSOLE_APIKEY_AGENT_STUDIO", "test-key")
 	// Cowork socket absent: dispatch error surfaces, delivery still succeeds.
 	cfg := &config.Config{}
 	cfg.Features.CoworkDispatch = true
