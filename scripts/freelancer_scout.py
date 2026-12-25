@@ -131,7 +131,7 @@ class ScoutStore:
             leads[lead["project_id"]] = lead
         return leads
 
-    def collect(self, client, query, limit, pages, min_budget, max_budget):
+    def collect(self, client, query, limit, pages, min_budget, max_budget, model_scope=None):
         collected = []
         raw_pages = []
         project_pages = []
@@ -235,7 +235,8 @@ class ScoutStore:
                         new_outputs.append(path)
                     self._write(path, content)
                 unified = freelancer_email.render_unified_leads(
-                    list(existing.values()), prior_email_leads, previous_unified)
+                    list(existing.values()), prior_email_leads, previous_unified,
+                    model_scope=model_scope)
                 unified_path = self.root / "unified_leads.jsonl"
                 if unified_path.exists():
                     previous.append((unified_path, unified_path.read_bytes()))
@@ -330,7 +331,15 @@ def parse_args(argv=None):
     parser.add_argument("--email-mailbox", default="INBOX")
     parser.add_argument("--email-scan-limit", type=positive, default=500)
     parser.add_argument("--email-fetch-limit", type=nonnegative, default=50)
+    parser.add_argument("--model-scope", default="",
+                        help="material scope stamped on every collected lead "
+                             "(guard admission vocabulary; empty omits the field)")
     args = parser.parse_args(argv)
+    if args.model_scope:
+        try:
+            freelancer_email.validate_model_scope(args.model_scope)
+        except freelancer_email.EmailError as exc:
+            parser.error(str(exc))
     if args.limit > 100:
         parser.error("--limit must be at most 100")
     if args.pages > 100:
@@ -389,7 +398,8 @@ def main(argv=None):
                 if client is None:
                     raise APIError(initial_api_error)
                 output["api"] = store.collect(client, args.query, args.limit, args.pages,
-                                              args.min_budget, args.max_budget)
+                                              args.min_budget, args.max_budget,
+                                              model_scope=args.model_scope or None)
             except (APIError, OSError, ValueError) as exc:
                 logger.error("API collection failed: %s", exc)
                 output["api"] = {"error": str(exc)}
@@ -416,7 +426,8 @@ def main(argv=None):
                     known_uidvalidity=previous_uidvalidity)
                 output["email"] = freelancer_email.EmailStore(args.data_dir).save(
                     messages, previous_unified=previous_unified,
-                    previous_canonical_ids=known_canonical_ids)
+                    previous_canonical_ids=known_canonical_ids,
+                    model_scope=args.model_scope or None)
             except (freelancer_email.EmailError, OSError, ValueError) as exc:
                 logger.error("QQ email collection failed: %s", exc)
                 output["email"] = {"error": str(exc)}

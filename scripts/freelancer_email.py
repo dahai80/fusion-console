@@ -484,7 +484,7 @@ class EmailStore:
             self._lock_file = None
             logger.info("Released evidence store lock: root=%s", self.root)
 
-    def save(self, messages, previous_unified=None, previous_canonical_ids=None):
+    def save(self, messages, previous_unified=None, previous_canonical_ids=None, model_scope=None):
         if isinstance(messages, dict):
             scan = messages
             messages = scan.get("messages", [])
@@ -492,11 +492,11 @@ class EmailStore:
             scan = None
         self._lock()
         try:
-            return self._save_locked(messages, scan, previous_unified, previous_canonical_ids)
+            return self._save_locked(messages, scan, previous_unified, previous_canonical_ids, model_scope)
         finally:
             self._unlock()
 
-    def _save_locked(self, messages, scan=None, previous_unified=None, previous_canonical_ids=None):
+    def _save_locked(self, messages, scan=None, previous_unified=None, previous_canonical_ids=None, model_scope=None):
         if previous_unified is None:
             previous_unified = load_json_lines(self.root / "unified_leads.jsonl", quarantine=True)
             previous_canonical_ids = unified_canonical_ids(previous_unified)
@@ -615,9 +615,11 @@ class EmailStore:
             (self.root / "email_state.json", json.dumps(state, indent=2, sort_keys=True) + "\n"),
         ]
         writes.append((self.root / "unified_leads.jsonl", render_unified_leads(
-            load_json_lines(self.root / "leads.jsonl", quarantine=True), list(existing.values()), previous_unified)))
+            load_json_lines(self.root / "leads.jsonl", quarantine=True), list(existing.values()),
+            previous_unified, model_scope=model_scope)))
         unified_records = merge_unified_leads(
-            previous_unified, load_json_lines(self.root / "leads.jsonl", quarantine=True), list(existing.values()))
+            previous_unified, load_json_lines(self.root / "leads.jsonl", quarantine=True),
+            list(existing.values()), model_scope=model_scope)
         new = sum(1 for record in unified_records
                   if record["canonical_id"] not in previous_canonical_ids)
         try:
@@ -674,7 +676,19 @@ def unified_canonical_ids(records):
     return keys
 
 
-def merge_unified_leads(existing_unified, api_leads, email_leads):
+MODEL_SCOPES = ("auto", "local_first", "cloud_first", "cloud_only", "explicit")
+
+
+def validate_model_scope(value):
+    # The fusion-guard admission vocabulary (contract 01). Fail visible at
+    # collection time — a typo must not silently rule every lead
+    # unknown_scope at the guard gate later.
+    if value not in MODEL_SCOPES:
+        raise EmailError("model_scope must be one of %s, got %r" % (", ".join(MODEL_SCOPES), value))
+    return value
+
+
+def merge_unified_leads(existing_unified, api_leads, email_leads, model_scope=None):
     records = {}
     seen_times = {}
     email_targets = {}
@@ -845,6 +859,12 @@ def merge_unified_leads(existing_unified, api_leads, email_leads):
         earliest = min(candidates) if candidates else parse_observation_time(write_time)
         record["first_seen_at"] = earliest.strftime("%Y-%m-%dT%H:%M:%SZ")
         record["canonical_id"] = canonical_id
+    if model_scope:
+        validate_model_scope(model_scope)
+        for record in records.values():
+            # Existing stamps win (a lead keeps the scope it was collected
+            # under); only scopeless records pick up the current declaration.
+            record.setdefault("model_scope", model_scope)
     return [records[key] for key in sorted(records)]
 
 
@@ -861,8 +881,8 @@ def parse_observation_time(value):
     return parsed
 
 
-def render_unified_leads(api_leads, email_leads, existing_unified=()):
-    unified = merge_unified_leads(existing_unified, api_leads, email_leads)
+def render_unified_leads(api_leads, email_leads, existing_unified=(), model_scope=None):
+    unified = merge_unified_leads(existing_unified, api_leads, email_leads, model_scope=model_scope)
     return "".join(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n" for record in unified)
 
 

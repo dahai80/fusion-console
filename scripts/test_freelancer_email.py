@@ -819,6 +819,20 @@ EmailStore(root).save([lead])
         self.assertEqual(sum(len(record["sources"][name]) for record in records
                              for name in ("api", "email")), 2)
 
+    def test_unified_leads_model_scope_stamped_from_argument(self):
+        api = {"project_id": 42, "collected_at": "2026-12-22T01:00:00Z"}
+        records = merge_unified_leads([], [api], [], model_scope="auto")
+        self.assertEqual(records[0]["model_scope"], "auto")
+        # Legacy default: no scope argument -> no field (old wire shape).
+        plain = merge_unified_leads([], [dict(api)], [])
+        self.assertNotIn("model_scope", plain[0])
+        # Existing records keep their original stamp on re-merge; a scope
+        # change applies to records that do not carry one yet.
+        restamped = merge_unified_leads(records, [dict(api)], [], model_scope="explicit")
+        self.assertEqual(restamped[0]["model_scope"], "auto")
+        fresh = merge_unified_leads([], [dict(api, project_id=43)], [], model_scope="explicit")
+        self.assertEqual(fresh[0]["model_scope"], "explicit")
+
     def test_unified_leads_first_seen_survives_late_and_reordered_evidence(self):
         api = {"project_id": 42, "collected_at": "2026-12-20T01:00:00Z"}
         newer_email = {
