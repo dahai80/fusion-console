@@ -213,20 +213,23 @@ func TestBusinessComplianceRoutes(t *testing.T) {
 	}
 }
 
-func TestBusinessOwnershipRoutes(t *testing.T) {
+func TestBusinessOwnershipRequiresIdentity(t *testing.T) {
+	// P7 gated deletion: the legacy factory-ai ownership proxy is gone (the
+	// daemon unregistered the lease verbs). Without config.identity the
+	// ownership routes fail visible 503 on both legs and factory-ai is
+	// never called.
 	s, cookie, fb := newBusinessTestServer(t, okRespond)
 	w := doBusiness(t, s, cookie, http.MethodGet, "/api/business/ownership?tenant_id=tenant-a&resource=imap", "")
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "identity ownership authority not configured") {
 		t.Fatalf("get status=%d body=%s", w.Code, w.Body.String())
 	}
 	w = doBusiness(t, s, cookie, http.MethodPost, "/api/business/ownership/issue",
 		`{"tenant_id":"tenant-a","resource":"imap"}`)
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("issue status=%d body=%s", w.Code, w.Body.String())
 	}
-	reqs := fakeRequestMethods(t, fb)
-	if len(reqs) != 2 || reqs[0] != "ownership.get" || reqs[1] != "ownership.issue" {
-		t.Fatalf("methods=%v", reqs)
+	if reqs := fakeRequestMethods(t, fb); len(reqs) != 0 {
+		t.Fatalf("factory-ai must not receive ownership calls: %v", reqs)
 	}
 }
 

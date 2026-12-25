@@ -272,9 +272,11 @@ type GuardConfig struct {
 }
 
 // IdentityConfig is the optional fusion-identity authority integration
-// (settlement P5). When base_url is set, the commercial workbench ownership
-// routes cut over to the identity ownership plane (declare/get); empty keeps
-// the legacy factory-ai ownership proxy. The service token never lives in
+// (settlement P5, P7). The commercial workbench ownership routes answer only
+// from the identity ownership plane (declare/get); an empty base_url is a
+// fail-visible 503 on the ownership routes (the legacy factory-ai proxy was
+// deleted in P7 — the daemon unregistered the lease verbs). The service
+// token never lives in
 // the config file — it resolves from FUSION_IDENTITY_SERVICE_TOKEN.
 type IdentityConfig struct {
 	BaseURL string `json:"base_url"`

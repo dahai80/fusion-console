@@ -118,13 +118,12 @@ func (s *Server) handleBusinessRoute(route businessRoute) http.HandlerFunc {
 			}
 		}
 		method := route.rpc
-		// P5 cutover (fusion-identity#137): when the identity plane is
-		// configured, ownership routes leave the factory-ai proxy — the
-		// identity ownership authority answers declare/get, missing is a
-		// structured state. Unconfigured keeps the legacy proxy (gated
-		// deletion discipline).
-		if s.cfg != nil && s.cfg.Identity.BaseURL != "" &&
-			(route.rpc == "ownership.get" || route.rpc == "ownership.issue") {
+		// P5 cutover (fusion-identity#137) + P7 gated deletion: the ownership
+		// routes answer ONLY from the identity plane. The legacy factory-ai
+		// proxy is gone — factory-ai unregistered the lease verbs (P5 kept
+		// declare/get only), so the fallback proxied a dead -32601 route.
+		// Unconfigured identity fails visible instead.
+		if route.rpc == "ownership.get" || route.rpc == "ownership.issue" {
 			s.handleIdentityOwnership(w, route.rpc == "ownership.issue", params)
 			return
 		}

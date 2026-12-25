@@ -70,6 +70,16 @@ func (s *Server) identityOwnershipCall(method, path string, body any) (int, map[
 // fail-visible. Authority failures: the read leg degrades like other
 // commercial reads, the mutation leg fails visible 502.
 func (s *Server) handleIdentityOwnership(w http.ResponseWriter, issue bool, params map[string]any) {
+	if s.cfg == nil || s.cfg.Identity.BaseURL == "" {
+		// P7: the legacy factory-ai ownership proxy is deleted (the daemon
+		// unregistered the lease verbs); an unconfigured identity plane is a
+		// fail-visible misconfiguration, never a silent fallback.
+		log.Printf("server: business ownership route refused: identity authority not configured")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "identity ownership authority not configured (set config.identity.base_url)",
+		})
+		return
+	}
 	if !issue {
 		ref, _ := params["resource_ref"].(string)
 		if strings.TrimSpace(ref) == "" {
