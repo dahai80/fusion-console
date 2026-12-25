@@ -12,6 +12,8 @@ import (
 // (dispatch, frozen-run budget release) get the full record.
 
 // StopRequest identifies why and when a stop was requested.
+// Deprecated: stop-evidence recording moves to fusion-harness lifecycle hooks
+// (dahai80/fusion-harness#474). Delete at P3 cutover per settlement plan section 4.
 type StopRequest struct {
 	Reason      string // "cancel" | "timeout" | "budget_cap"
 	RequestedAt time.Time

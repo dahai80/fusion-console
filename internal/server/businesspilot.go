@@ -226,6 +226,8 @@ var approvedMaterialScopes = map[string]bool{
 
 // materialScopeBlocked reports the contract-01 interception reason for a
 // fact set, or "" when the material scope is cleared for pilot import.
+// Deprecated: single authority moves to fusion-guard (dahai80/fusion-guard#62).
+// Delete this gate at P2 cutover per architecture/fusion-factory-platform-settlement-2026-12-25.md section 4.
 func materialScopeBlocked(facts map[string]any) string {
 	if v, ok := facts["restricted"]; ok {
 		if b, isBool := v.(bool); isBool && b {

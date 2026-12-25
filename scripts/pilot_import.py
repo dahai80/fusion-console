@@ -115,6 +115,8 @@ def _scope_block_reason(facts):
     return None
 
 
+# Deprecated: scope ruling moves to fusion-guard (dahai80/fusion-guard#62) and journal
+# import to fusion-evidence (dahai80/fusion-evidence#1). Delete at P1+P2 cutover.
 def filter_scope_blocked(events):
     """Split events into (importable, scope_blocked). The material-scope
     gate (contract 01) applies to acquisition material only — matching the
