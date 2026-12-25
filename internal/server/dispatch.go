@@ -18,6 +18,7 @@ import (
 
 	"github.com/dahai80/fusion-console/internal/agent"
 	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/harness"
 	"github.com/dahai80/fusion-console/internal/store"
 )
 
@@ -820,11 +821,26 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 				usage = ev
 			case agent.EventStopEvidence:
 				// Contract 03 ST-04: the four-item stop record is evidence
-				// for frozen-run budget release — keep it in the log.
+				// for frozen-run budget release. P3 cutover: forward to the
+				// harness authority (stop_evidence.report) in addition to
+				// the log line; a forwarding failure never fails the run —
+				// the log line stays the local record.
 				if ev.Stop != nil {
 					log.Printf("orchestrator: stop evidence agent=%s request=%s@%s receipt=%s terminal=%s final_cost=%.4f",
 						args.Agent, ev.Stop.Request.Reason, ev.Stop.Request.RequestedAt.Format(time.RFC3339),
 						ev.Stop.Receipt, ev.Stop.Terminal, ev.Stop.FinalCost)
+					if rep, err := s.harness.ReportStopEvidence(ctx, harness.StopEvidenceReport{
+						Reason:      ev.Stop.Request.Reason,
+						Receipt:     ev.Stop.Receipt,
+						Terminal:    ev.Stop.Terminal,
+						FinalCost:   ev.Stop.FinalCost,
+						SessionID:   fmt.Sprintf("%d", convID),
+						RequestedAt: ev.Stop.Request.RequestedAt,
+					}); err != nil {
+						log.Printf("orchestrator: stop evidence forward to harness failed (local log keeps the record): %v", err)
+					} else if !rep.Emitted {
+						log.Printf("orchestrator: harness did not journal stop evidence (natural completion or validation declined)")
+					}
 				}
 			case agent.EventNotice:
 				// Non-fatal visibility signal (drift/version hints): pass

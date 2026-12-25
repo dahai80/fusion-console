@@ -203,3 +203,63 @@ func TestErrorEnvelopeSurfacesTyped(t *testing.T) {
 		t.Fatalf("err = %v, want typed RPCError", err)
 	}
 }
+
+func TestReportStopEvidenceMapsReasonAndParsesResult(t *testing.T) {
+	var gotMethod string
+	var gotParams map[string]any
+	sock, cleanup := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
+		gotMethod = method
+		gotParams = params
+		return map[string]any{"ok": true, "emitted": true}, nil
+	})
+	defer cleanup()
+	c := New(sock)
+	got, err := c.ReportStopEvidence(context.Background(), StopEvidenceReport{
+		Reason: "cancel", Receipt: "process-group kill", Terminal: "killed", FinalCost: 0.42, SessionID: "run-7",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != "stop_evidence.report" {
+		t.Fatalf("method=%s", gotMethod)
+	}
+	if gotParams["reason"] != "cancel_or_timeout" {
+		t.Fatalf("cancel must map to harness vocabulary: %v", gotParams["reason"])
+	}
+	if gotParams["session_id"] != "run-7" || gotParams["receipt"] != "process-group kill" || gotParams["terminal"] != "killed" {
+		t.Fatalf("params=%v", gotParams)
+	}
+	if !got.Emitted {
+		t.Fatalf("expected emitted=true: %+v", got)
+	}
+}
+
+func TestReportStopEvidenceBudgetAndTimeoutMap(t *testing.T) {
+	cases := map[string]string{"timeout": "cancel_or_timeout", "budget_cap": "budget_cap"}
+	for in, want := range cases {
+		var gotParams map[string]any
+		sock, cleanup := startFakeHarness(t, 0, func(method string, params map[string]any) (any, *RPCError) {
+			gotParams = params
+			return map[string]any{"ok": true, "emitted": true}, nil
+		})
+		_, err := New(sock).ReportStopEvidence(context.Background(), StopEvidenceReport{
+			Reason: in, Receipt: "r", Terminal: "exited_error", FinalCost: 0, SessionID: "s",
+		})
+		cleanup()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotParams["reason"] != want {
+			t.Fatalf("reason %q mapped to %v, want %s", in, gotParams["reason"], want)
+		}
+	}
+}
+
+func TestReportStopEvidenceUnavailableSurfaces(t *testing.T) {
+	c := New(filepath.Join(t.TempDir(), "absent.sock"))
+	if _, err := c.ReportStopEvidence(context.Background(), StopEvidenceReport{
+		Reason: "cancel", Receipt: "r", Terminal: "killed", FinalCost: 0, SessionID: "s",
+	}); err == nil {
+		t.Fatal("unreachable harness must surface")
+	}
+}
