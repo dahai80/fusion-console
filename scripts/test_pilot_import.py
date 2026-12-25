@@ -33,7 +33,7 @@ class LoadEventsTests(unittest.TestCase):
             jp = os.path.join(d, "events.jsonl")
             write_journal(jp, [make_event("e1"), make_event("e2")])
             state = {}
-            events, cursor, quarantine = load_events(jp, state)
+            events, _revisions, cursor, quarantine = load_events(jp, state)
             self.assertEqual(len(events), 2)
             self.assertEqual(cursor, 2)
             self.assertEqual(quarantine, [])
@@ -44,8 +44,8 @@ class LoadEventsTests(unittest.TestCase):
             write_journal(jp, [make_event("e1"), make_event("e2")])
             state = {"cursor": 0, "event_hashes": {}}
             load_events(jp, state)
-            state = {"cursor": 1, "event_hashes": dict(state["event_hashes"])}
-            events, cursor, _ = load_events(jp, state)
+            state = {"cursor": 1, "event_hashes": dict(state["event_hashes"]), "line_hashes": dict(state["line_hashes"])}
+            events, _rev, cursor, _ = load_events(jp, state)
             self.assertEqual(len(events), 1)
             self.assertEqual(cursor, 2)
 
@@ -55,7 +55,7 @@ class LoadEventsTests(unittest.TestCase):
             write_journal(jp, [make_event("e1", minutes=30), make_event("e2", minutes=10)])
             state = {"cursor": 0, "event_hashes": {}}
             load_events(jp, state)
-            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"])}
+            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"]), "line_hashes": dict(state["line_hashes"])}
             # Mutate an already-imported line: diverging evidence must pause.
             lines = open(jp, encoding="utf-8").read().split("\n")
             mutated = json.loads(lines[0])
@@ -82,7 +82,7 @@ class LoadEventsTests(unittest.TestCase):
             write_journal(jp, [make_event("e1"), make_event("e2")])
             state = {"cursor": 0, "event_hashes": {}}
             load_events(jp, state)
-            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"])}
+            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"]), "line_hashes": dict(state["line_hashes"])}
             lines = open(jp, encoding="utf-8").read().split("\n")
             lines[0] = "not json anymore"
             with open(jp, "w", encoding="utf-8") as f:
@@ -96,8 +96,8 @@ class LoadEventsTests(unittest.TestCase):
             write_journal(jp, [make_event("e1"), make_event("e2"), make_event("e3")])
             state = {"cursor": 0, "event_hashes": {}}
             load_events(jp, state)
-            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"])}
-            events, cursor, _ = load_events(jp, state)
+            state = {"cursor": 2, "event_hashes": dict(state["event_hashes"]), "line_hashes": dict(state["line_hashes"])}
+            events, _rev, cursor, _ = load_events(jp, state)
             self.assertEqual([e["event_id"] for e in events], ["e3"])
             self.assertEqual(cursor, 3)
 
@@ -108,7 +108,7 @@ class LoadEventsTests(unittest.TestCase):
             with open(jp, "a", encoding="utf-8") as f:
                 f.write('{"event_id":"e2","kind":"lab')
             state = {}
-            events, cursor, quarantine = load_events(jp, state)
+            events, _revisions, cursor, quarantine = load_events(jp, state)
             self.assertEqual(len(events), 1)
             self.assertEqual(cursor, 1)
             self.assertEqual(len(quarantine), 1)
@@ -123,22 +123,51 @@ class LoadEventsTests(unittest.TestCase):
                 f.write("not json\n")
                 f.write(json.dumps(make_event("e2")) + "\n")
             state = {}
-            events, cursor, quarantine = load_events(jp, state)
+            events, _revisions, cursor, quarantine = load_events(jp, state)
             self.assertEqual(len(events), 1)
             self.assertEqual(cursor, 1)
             self.assertEqual(len(quarantine), 1)
 
-    def test_same_event_id_different_content_pauses_import(self):
+    def test_same_event_id_different_content_is_a_revision(self):
+        # Contract (fusion-console#204, aligned with fusion-evidence#1): the
+        # journal re-observes the same fact id with evolved decision content
+        # as a lifecycle update. Same-id/different-content above the cursor
+        # is a revision — recorded, never a pause. The diverging-evidence
+        # pause is reserved for byte changes below the checkpoint cursor.
         with tempfile.TemporaryDirectory() as d:
             jp = os.path.join(d, "events.jsonl")
             write_journal(jp, [make_event("e1", minutes=30)])
-            state = {"cursor": 0, "event_hashes": {}}
-            load_events(jp, state)
-            # Same ID, mutated content — diverging evidence.
+            state = {"cursor": 0, "event_hashes": {}, "line_hashes": {}}
+            _, _, cursor0, _ = load_events(jp, state)
+            state["cursor"] = cursor0
             with open(jp, "a", encoding="utf-8") as f:
                 f.write(json.dumps(make_event("e1", minutes=90)) + "\n")
-            with self.assertRaises(ImportPaused):
-                load_events(jp, state)
+            events, revisions, cursor, quarantine = load_events(jp, state)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(revisions, [{"event_id": "e1", "line_index": 1}])
+            self.assertEqual(cursor, 2)
+            self.assertEqual(quarantine, [])
+
+    def test_exact_replay_is_not_a_revision(self):
+        with tempfile.TemporaryDirectory() as d:
+            jp = os.path.join(d, "events.jsonl")
+            write_journal(jp, [make_event("e1", minutes=30)])
+            state = {"cursor": 0, "event_hashes": {}, "line_hashes": {}}
+            _, _, cursor0, _ = load_events(jp, state)
+            state["cursor"] = cursor0
+            with open(jp, "a", encoding="utf-8") as f:
+                f.write(json.dumps(make_event("e1", minutes=30)) + "\n")
+            events, revisions, cursor, _ = load_events(jp, state)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(revisions, [])
+            self.assertEqual(cursor, 2)
+
+    def test_revision_never_double_counts_totals(self):
+        e1 = make_event("e1", minutes=30)
+        e1b = make_event("e1", minutes=30)
+        e1b["facts"]["minutes"] = 90  # revision of the same fact
+        result = reconcile([e1, e1b], {"events": 1, "minutes": 30})
+        self.assertTrue(result["match"], result["diffs"])
 
     def test_unicode_safe_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:
@@ -146,7 +175,7 @@ class LoadEventsTests(unittest.TestCase):
             e = make_event("e1")
             e["facts"]["title"] = "数据看板开发 / ダッシュボード"
             write_journal(jp, [e])
-            events, _, _ = load_events(jp, {})
+            events, _rev, _, _ = load_events(jp, {})
             self.assertEqual(events[0]["facts"]["title"], "数据看板开发 / ダッシュボード")
 
 
@@ -189,7 +218,7 @@ class LegacyReadonlyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             jp = os.path.join(d, "events.jsonl")
             write_journal(jp, [make_event("e1", minutes=30)])
-            events, _, _ = load_events(jp, {})
+            events, _rev, _, _ = load_events(jp, {})
             report = reconcile(events, {"events": 1, "minutes": 30})
             self.assertTrue(report["match"])
             mark_legacy_readonly(jp)

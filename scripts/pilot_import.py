@@ -31,44 +31,44 @@ def _content_hash(event):
 def load_events(journal_path, state):
     """Read journal lines after the checkpoint cursor.
 
-    Lines below the cursor are hash-verified against the persisted event
-    ledger: a modified, reordered, or corrupted already-imported line is
-    diverging evidence and pauses the import. Raises ImportPaused when the
-    same event ID appears with different content (diverging evidence —
-    needs a human), quarantines malformed lines without advancing the
-    cursor, and returns (events, new_cursor).
+    Contract (fusion-console#204, aligned with fusion-evidence#1): the
+    journal re-observes the same fact id with evolved content as a
+    lifecycle update, so same-id/different-content above the cursor is a
+    revision — recorded and returned, never a pause; totals dedupe
+    first-seen-wins so a revision never double-counts. The
+    diverging-evidence pause is reserved for actual tampering: every line
+    below the cursor is hash-verified against the persisted raw-line
+    ledger (state["line_hashes"]); a changed, reordered, or corrupted
+    already-imported line pauses. A checkpoint that predates the
+    line-hash ledger also pauses (re-baseline required). Quarantines
+    malformed lines without advancing the cursor. Returns
+    (events, revisions, new_cursor, quarantine).
     """
     events = []
+    revisions = []
     with open(journal_path, "r", encoding="utf-8") as f:
         data = f.read()
     lines = data.split("\n")
     cursor = state.get("cursor", 0)
     seen = state.get("event_hashes", {})
+    line_hashes = state.get("line_hashes", {})
     quarantine = []
     processed = cursor
     for idx, line in enumerate(lines):
         if idx < cursor:
             if not line.strip():
                 continue
-            try:
-                old_event = json.loads(line)
-            except json.JSONDecodeError:
+            recorded = line_hashes.get(str(idx))
+            if recorded is None:
                 raise ImportPaused(
-                    "line %d below checkpoint is not valid JSON; journal "
-                    "may have been mutated; import paused for operator "
-                    "resolution" % idx
+                    "line %d below checkpoint has no recorded hash; "
+                    "checkpoint predates the line-hash ledger; re-baseline "
+                    "required" % idx
                 )
-            old_id = old_event.get("event_id") or _content_hash(old_event)
-            if old_id not in seen:
+            if recorded != _content_hash(line):
                 raise ImportPaused(
-                    "event %s below checkpoint is not in the import "
-                    "ledger; journal may have been rewritten; import "
-                    "paused for operator resolution" % old_id
-                )
-            if seen[old_id] != _content_hash(old_event):
-                raise ImportPaused(
-                    "event %s below checkpoint was modified after import; "
-                    "import paused for operator resolution" % old_id
+                    "line %d below checkpoint changed after import; "
+                    "import paused for operator resolution" % idx
                 )
             continue
         if not line.strip():
@@ -80,19 +80,18 @@ def load_events(journal_path, state):
         except json.JSONDecodeError as err:
             quarantine.append({"line_index": idx, "error": str(err), "bytes": line[:200]})
             state.setdefault("quarantined", []).extend(quarantine)
-            return events, processed, quarantine
+            return events, revisions, processed, quarantine
         event_id = event.get("event_id") or _content_hash(event)
         content_hash = _content_hash(event)
         if event_id in seen and seen[event_id] != content_hash:
-            raise ImportPaused(
-                "event %s already imported with different content; "
-                "import paused for operator resolution" % event_id
-            )
+            revisions.append({"event_id": event_id, "line_index": idx})
         seen[event_id] = content_hash
         state["event_hashes"] = seen
+        line_hashes[str(idx)] = _content_hash(line)
+        state["line_hashes"] = line_hashes
         events.append(event)
         processed = idx + 1
-    return events, processed, quarantine
+    return events, revisions, processed, quarantine
 
 
 APPROVED_MODEL_SCOPES = frozenset({"auto", "local_first", "cloud_first", "cloud_only", "explicit"})
@@ -249,7 +248,7 @@ def main(argv=None):
 
     state = load_state(args.checkpoint)
     try:
-        events, new_cursor, quarantine = load_events(args.journal, state)
+        events, revisions, new_cursor, quarantine = load_events(args.journal, state)
     except ImportPaused as err:
         print(json.dumps({"paused": str(err), "cursor": state.get("cursor", 0)}, ensure_ascii=False))
         return PAUSE_EXIT
@@ -257,7 +256,9 @@ def main(argv=None):
         expected = json.load(f)
     # Cumulative reconciliation: expected totals cover everything imported
     # so far, so an interrupted import resumes by merging the delta into the
-    # persisted totals and re-checking the grand totals.
+    # persisted totals and re-checking the grand totals. Revisions are
+    # lifecycle re-observations: recorded in the report, collapsed by the
+    # first-seen-wins dedupe so they never double-count.
     imported, scope_blocked = filter_scope_blocked(events)
     deduped, opportunities = dedupe_and_merge(imported)
     delta = totals_of(deduped)
@@ -268,6 +269,7 @@ def main(argv=None):
         "diffs": diffs,
         "actual": accumulated,
         "delta": delta,
+        "revisions": revisions,
         "opportunities": opportunities,
         "scope_blocked": scope_blocked,
         "quarantined": quarantine,

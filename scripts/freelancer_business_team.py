@@ -112,7 +112,7 @@ def role_definitions():
             "capabilities": ["freelancer-business", role_id],
             "safety_level": "L2",
             "tags": ["freelancer-local", "freelancer-business", role_id],
-            "status": "active",
+            "status": "published",
             "visibility": "private",
             "web_search_enabled": False,
             "deep_research_enabled": False,

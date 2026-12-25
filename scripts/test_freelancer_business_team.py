@@ -106,6 +106,11 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn("teams.add_task", studio.calls)
         self.assertNotIn("teams.run_member", studio.calls)
         self.assertNotIn("teams.lead_start", studio.calls)
+        # Documented agent lifecycle only (agent-studio AgentDefinition.validate):
+        # draft | published | archived. "active" is not a create-time state and
+        # is rejected by agent-studio #960.
+        registered = [a["status"] for a in studio.agents.values()]
+        self.assertEqual(registered, ["published"] * 6)
 
     def test_repeat_does_not_duplicate_roles_or_team(self):
         studio = FakeStudio()
