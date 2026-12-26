@@ -58,9 +58,17 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
 |---|---|---|
 | P1 leg A: evidence service surface | RESOLVED 2026-12-25 — UDS JSON-RPC shipped v0.1.1 (a7adac2), verified+accepted live (append/verify/status + -32001 auth probes) | dahai80/fusion-evidence#2 (closed) |
 | P1 leg B: console pilot_import importer cutover | RESOLVED 2026-12-25 — evidence#3 shipped v0.1.2 (ImportResult + migrate_pilot_state); `migrate_pilot_state` defect found+fixed upstream (branch fix/pilot-state-migration f723b42); console cutover `--evidence-state` landed df3197f (35 pytest + 277 unittest green, parity checked) | dahai80/fusion-evidence#3 (closed) |
-| P1 leg C: factory-ai blob-store cutover | service `evidence.publish/recover` lack tenant scope, hold_refs[], declared sha256, typed RecoveryReport — a swap drops legal-hold protection | dahai80/fusion-evidence#4 (blob-store contract) |
-| P7 leg: gateway-registered factory-ai surface | factory-ai daemon is UDS JSON-RPC only; gateway is TCP HTTP and cannot register it | dahai80/factory-ai#27 (TCP HTTP control-plane + gateway registration) |
-| P7 leg: cowork factory-ring DAG template | no upstream template exists; console bids/delivery/watch Go orchestration (~150K) cuts over only after it is live | dahai80/fusion-cowork#902 (factory-ring template consuming fusion-flow#8 nodes) |
+| P1 leg C: factory-ai blob-store cutover | RESOLVED 2026-12-26 — evidence#4 closed (v0.1.2 blob contract, live-verified); factory-ai cutover landed `feat/p1-evidence-blob-cutover` 0f0aa51 (`FUSION_EVIDENCE_SOCK` env switch, 546/546 + live E2E) | dahai80/fusion-evidence#4 (closed) |
+| P7 leg: gateway-registered factory-ai surface | factory-ai daemon is UDS JSON-RPC only; gateway is TCP HTTP and cannot register it | dahai80/factory-ai#27 (TCP HTTP control-plane + gateway registration) — still OPEN 2026-12-26 |
+| P7 leg: cowork factory-ring DAG template | RESOLVED 2026-12-26 — cowork#902 closed (v0.5.196 `factory_ring` built-in: 8 linear stages, G1 HITL before bid, guard delegate on admit, 45 factory tests green, accepted comment 8080721558) | dahai80/fusion-cowork#902 (closed) |
+
+### P7 orchestration cutover (opened, not landed)
+
+`factory_ring` is live, so the console's `businessbids/delivery/watch` Go orchestration
+(~150K source) may cut over to a cowork dispatch on the template id. That cutover is a
+standalone landing (template dispatch wiring + deletion in the same commit + E2E) and is
+staged as the next P7 work item — the console keeps its current orchestration until it
+lands (gated-deletion discipline).
 
 
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
