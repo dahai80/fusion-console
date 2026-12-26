@@ -1,10 +1,5 @@
-import json
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-import scripts.freelancer_email as freelancer_email
 from scripts.freelancer_email import merge_unified_leads
 
 
@@ -71,4 +66,5 @@ class UnifiedMigrationTests(unittest.TestCase):
         self.assertTrue(all(len(record["sources"]["api"]) == 1 for record in unified))
 
 
+if __name__ == "__main__":
     unittest.main()
