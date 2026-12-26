@@ -74,9 +74,23 @@ error, no silent legacy fallback); flag off → legacy path byte-for-byte.
 Tests: `businesscowork_test.go` (fake cowork web plane fixture, 3 cases),
 full suite 864/864.
 
+**Real-use validation (2026-12-26)**: `factory_ring` dispatched on the live
+cowork web plane (0.5.197) in fixtures mode — 8/8 nodes success including both
+HITL approvals (`gate_g1`, `stage_bid`) resolved via
+`/api/permissions/pending/{id}/confirm {"once":true}` and the evidence chain
+written; the console seam then dispatched the ring live at watcher startup
+(`business ring dispatched to cowork workflow=factory_ring job=run_7cd2d49114f5`,
+run record written, legacy pass never ran); missing-source fails visibly
+(`factory stage 'scout' has no source`).
+
 Full legacy skeleton deletion (businessbids/businessdelivery/legacy watcher
-legs, ~150K Go) stays gated until the factory_ring ring is proven in real
-use end to end.
+legs, ~150K Go) stays gated: the ring's LIVE stage source does not exist — the
+cowork factory node's `POST {factory_api_url}/v1/factory/stages/{stage}`
+contract has no server anywhere in the monorepo (factory-ai is JSON-RPC only;
+factory-ai#30 tracks the decision). Enabling the flag in production today
+stops lead scouting entirely (explicit-only seam, no fallback), so the
+production config stays flag-off until the live source ships; deletion lands
+in the same commit as the live wiring.
 
 
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
