@@ -137,10 +137,8 @@ jobs:
           path: internal/server/webdist
       - name: Cross compile ${{ matrix.target }}
         run: ./scripts/build.sh ${{ matrix.target }}
-      - name: Include the matching harness sidecar
-        run: |
-          mkdir -p bin/sidecar
-          cp sidecar/harnessd.py bin/sidecar/
+      # No harness sidecar since v1.6 (c940eb4): the harness is a shared UDS
+      # client now; the stale copy step broke cross-build on every push.
       - uses: actions/upload-artifact@v4
         with:
           name: fusion-console-${{ matrix.target }}
