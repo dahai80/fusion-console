@@ -339,3 +339,42 @@ func loadTestConfig(t *testing.T, body string) *config.Config {
 	}
 	return cfg
 }
+
+func TestFactoryAICostsReportAggregatesProjectsAndRejectsMalformedRows(t *testing.T) {
+	t.Run("aggregate", func(t *testing.T) {
+		f := startFakeFactoryAI(t, func(method string) string {
+			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"project_id":"p-open","tokens_in":100,"tokens_out":30,"est_cost":1.25},{"project_id":"p-open","tokens_in":50,"tokens_out":20,"est_cost":0.75},{"project_id":"p-closed","tokens_in":5,"tokens_out":2,"est_cost":0.1}]}}`
+		})
+		got, err := testFactoryAIClient(f.sock).costsReport()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["p-open"].TokensIn != 150 || got["p-open"].TokensOut != 50 || got["p-open"].ModelCost != 2 || !got["p-open"].Recorded {
+			t.Fatalf("p-open aggregation = %+v", got["p-open"])
+		}
+		if got["p-closed"].ModelCost != 0.1 || !got["p-closed"].Recorded {
+			t.Fatalf("closed project must survive client aggregation: %+v", got["p-closed"])
+		}
+		if !strings.Contains(f.requests()[0], `"method":"costs.report"`) || strings.Contains(f.requests()[0], `"project_id"`) {
+			t.Fatalf("cost report must be one unfiltered call: %s", f.requests()[0])
+		}
+	})
+	t.Run("missing project id fails visibly", func(t *testing.T) {
+		f := startFakeFactoryAI(t, func(method string) string {
+			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"project_id":"","tokens_in":1,"tokens_out":1,"est_cost":0}]}}`
+		})
+		if _, err := testFactoryAIClient(f.sock).costsReport(); err == nil {
+			t.Fatal("expected malformed cost row error")
+		}
+	})
+	t.Run("missing or malformed rows fails visibly", func(t *testing.T) {
+		for _, result := range []string{`{}`, `{"rows":{}}`} {
+			f := startFakeFactoryAI(t, func(method string) string {
+				return `{"jsonrpc":"2.0","id":1,"result":` + result + `}`
+			})
+			if _, err := testFactoryAIClient(f.sock).costsReport(); err == nil {
+				t.Fatalf("expected malformed costs response error for %s", result)
+			}
+		}
+	})
+}

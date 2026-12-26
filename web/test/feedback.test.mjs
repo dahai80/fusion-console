@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
 
 const errorText = "Worker exited before returning a result";
 const draft = {
@@ -17,7 +18,7 @@ const provider = { id: "test", name: "Test", type: "gateway", model: "test-model
 let vite;
 let browser;
 before(async () => {
-  vite = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  vite = await createServer({ root: fileURLToPath(new URL("..", import.meta.url)), server: { host: "127.0.0.1", port: 0, hmr: false } });
   await vite.listen();
   browser = await chromium.launch();
 });
@@ -41,6 +42,8 @@ async function openConsole(t, { chatEvent, respondToDraft }) {
         return route.fulfill({ json: { user: "test" } });
       case "/api/settings/providers":
         return route.fulfill({ json: { providers: [provider] } });
+      case "/api/settings/orchestration":
+        return route.fulfill({ json: { orchestrator: { brain_provider_id: "test", brain_model: "test-model", workers: [] } } });
       case "/api/conversations":
         return route.fulfill({ json: request.method() === "POST" ? { id: 1 } : { conversations: [] } });
       case "/api/chat":

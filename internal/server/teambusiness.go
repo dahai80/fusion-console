@@ -1,0 +1,1400 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	freelancerBusinessTeam = "freelancer-business"
+	businessLeadLimit      = 100
+	businessFileLimit      = 16 * 1024 * 1024
+	businessLineLimit      = 1024 * 1024
+)
+
+type businessEvidence struct {
+	Kind       string  `json:"kind"`
+	RawFile    *string `json:"raw_file"`
+	RawSHA256  *string `json:"raw_sha256"`
+	ObservedAt *string `json:"observed_at"`
+}
+
+type businessQuoteSuggestion struct {
+	Amount        *float64 `json:"amount"`
+	Currency      *string  `json:"currency"`
+	DurationDays  *int64   `json:"duration_days"`
+	EstimatedCost *float64 `json:"estimated_cost,omitempty"`
+	Pitch         *string  `json:"pitch"`
+	Rationale     *string  `json:"rationale"`
+}
+
+type businessAnalysis struct {
+	FitTier         *string                  `json:"fit_tier"`
+	FitScore        *float64                 `json:"fit_score"`
+	Recommendation  *string                  `json:"recommendation"`
+	Summary         *string                  `json:"summary"`
+	AnalyzedAt      *string                  `json:"analyzed_at"`
+	QuoteSuggestion *businessQuoteSuggestion `json:"quote_suggestion,omitempty"`
+}
+
+type businessQuote struct {
+	Status       *string  `json:"status"`
+	Submission   *string  `json:"submission"`
+	Amount       *float64 `json:"amount"`
+	Currency     *string  `json:"currency"`
+	DurationDays *int64   `json:"duration_days"`
+	ApprovedBy   *string  `json:"approved_by"`
+	DraftedAt    *string  `json:"drafted_at"`
+}
+
+type businessLead struct {
+	CanonicalID   string             `json:"canonical_id"`
+	Platform      string             `json:"platform"`
+	ProjectID     *int64             `json:"project_id"`
+	Title         string             `json:"title"`
+	Description   string             `json:"description"`
+	URL           *string            `json:"url"`
+	Currency      *string            `json:"currency"`
+	Budget        json.RawMessage    `json:"budget"`
+	Jobs          []string           `json:"jobs"`
+	Status        *string            `json:"status"`
+	BidStats      json.RawMessage    `json:"bid_stats"`
+	CollectedAt   *string            `json:"collected_at"`
+	UpdatedAt     *string            `json:"updated_at"`
+	Stage         string             `json:"stage"`
+	ProjectDir    string             `json:"project_dir,omitempty"`
+	Sources       []businessEvidence `json:"sources"`
+	Analysis      *businessAnalysis  `json:"analysis,omitempty"`
+	Quote         *businessQuote     `json:"quote,omitempty"`
+	DeliveryFacts *DeliveryFacts     `json:"delivery_facts,omitempty"`
+	Rejected      *businessRejection `json:"rejected,omitempty"`
+	ReadWarning   string             `json:"read_warning,omitempty"`
+}
+
+type businessRole struct {
+	ID         string  `json:"id"`
+	Status     string  `json:"status"`
+	Evidence   string  `json:"evidence"`
+	RecordedAt *string `json:"recorded_at"`
+	HumanGate  string  `json:"human_gate,omitempty"`
+	Artifact   *string `json:"artifact"`
+}
+
+type businessCard struct {
+	Role        string `json:"role"`
+	Count       int    `json:"count"`
+	Description string `json:"description"`
+}
+
+type teamBusinessResponse struct {
+	Source    string         `json:"source"`
+	Team      string         `json:"team"`
+	FetchedAt string         `json:"fetched_at"`
+	UpdatedAt *string        `json:"updated_at"`
+	Total     int            `json:"total"`
+	Returned  int            `json:"returned"`
+	Truncated bool           `json:"truncated"`
+	Leads     []businessLead `json:"leads"`
+	Roles     []businessRole `json:"roles"`
+	Cards     []businessCard `json:"cards"`
+	Warnings  []string       `json:"warnings"`
+}
+
+func businessText(value any, limit int) string {
+	text, ok := value.(string)
+	if !ok {
+		return ""
+	}
+	text = strings.TrimSpace(text)
+	if limit > 0 && utf8.RuneCountInString(text) > limit {
+		runes := []rune(text)
+		text = string(runes[:limit])
+	}
+	return text
+}
+
+func businessTime(value any) *string {
+	text := businessText(value, 64)
+	if text == "" {
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return nil
+	}
+	result := parsed.UTC().Format(time.RFC3339)
+	return &result
+}
+
+func businessNumber(value any) *int64 {
+	switch number := value.(type) {
+	case float64:
+		if number >= 0 && number <= 1<<53 && number == float64(int64(number)) {
+			result := int64(number)
+			return &result
+		}
+	case json.Number:
+		if result, err := number.Int64(); err == nil && result >= 0 {
+			return &result
+		}
+	}
+	return nil
+}
+
+func businessScalar(value any) json.RawMessage {
+	switch value.(type) {
+	case string, float64, json.Number:
+		encoded, err := json.Marshal(value)
+		if err == nil {
+			return encoded
+		}
+	}
+	return nil
+}
+
+func businessObject(value any, keys ...string) json.RawMessage {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	filtered := map[string]any{}
+	for _, key := range keys {
+		if number := businessNumber(object[key]); number != nil {
+			filtered[key] = *number
+			continue
+		}
+		if scalar := businessScalar(object[key]); scalar != nil {
+			filtered[key] = json.RawMessage(scalar)
+		}
+	}
+	encoded, err := json.Marshal(filtered)
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+
+func businessCurrency(value any) *string {
+	var code string
+	switch currency := value.(type) {
+	case string:
+		code = currency
+	case map[string]any:
+		code = businessText(currency["code"], 12)
+	}
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if len(code) < 3 || len(code) > 12 {
+		return nil
+	}
+	for _, char := range code {
+		if char < 'A' || char > 'Z' {
+			return nil
+		}
+	}
+	return &code
+}
+
+func businessURL(value any) *string {
+	text := businessText(value, 2048)
+	parsed, err := url.Parse(text)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" {
+		return nil
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != "freelancer.com" && !strings.HasSuffix(host, ".freelancer.com") {
+		return nil
+	}
+	result := parsed.String()
+	return &result
+}
+
+func businessSHA(value any) *string {
+	text := strings.ToLower(businessText(value, 64))
+	if len(text) != 64 {
+		return nil
+	}
+	for _, char := range text {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return nil
+		}
+	}
+	return &text
+}
+
+func businessRawFile(value any) *string {
+	text := businessText(value, 1024)
+	if text == "" || strings.ContainsRune(text, '\x00') {
+		return nil
+	}
+	name := filepath.Base(filepath.FromSlash(text))
+	if name == "." || name == ".." || name == string(filepath.Separator) || strings.ContainsAny(name, `/\`) {
+		return nil
+	}
+	result := businessText(name, 255)
+	return &result
+}
+
+func businessJobs(value any) []string {
+	items, ok := value.([]any)
+	if !ok {
+		return []string{}
+	}
+	jobs := make([]string, 0, 12)
+	seen := map[string]bool{}
+	for _, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := businessText(object["name"], 120)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		jobs = append(jobs, name)
+		if len(jobs) == 12 {
+			break
+		}
+	}
+	return jobs
+}
+
+func businessCanonicalIdentity(record map[string]any) (string, *int64, bool) {
+	identity := businessText(record["canonical_id"], 256)
+	var projectID *int64
+	if strings.HasPrefix(identity, "freelancer:") {
+		projectID = businessNumber(record["project_id"])
+		if projectID == nil || fmt.Sprintf("freelancer:%d", *projectID) != identity {
+			return "", nil, false
+		}
+	} else if strings.HasPrefix(identity, "freelancer_email:") && len(identity) > len("freelancer_email:") {
+		suffix := strings.TrimPrefix(identity, "freelancer_email:")
+		if strings.ContainsAny(suffix, `/\`) || strings.Contains(suffix, "..") || strings.TrimSpace(suffix) != suffix {
+			return "", nil, false
+		}
+	} else {
+		return "", nil, false
+	}
+	return identity, projectID, true
+}
+
+func businessPlatform(canonicalID string) string {
+	if strings.HasPrefix(canonicalID, "freelancer:") || strings.HasPrefix(canonicalID, "freelancer_email:") {
+		return "Freelancer"
+	}
+	namespace, _, ok := strings.Cut(canonicalID, ":")
+	if !ok || namespace == "" {
+		return "Unknown"
+	}
+	return namespace
+}
+
+func projectBusinessLead(record map[string]any) (businessLead, error) {
+	identity, projectID, valid := businessCanonicalIdentity(record)
+	if !valid {
+		return businessLead{}, errors.New("invalid canonical lead identity")
+	}
+	title := businessText(record["title"], 300)
+	if title == "" {
+		title = identity
+	}
+	lead := businessLead{
+		CanonicalID: identity, Platform: businessPlatform(identity), ProjectID: projectID, Title: title,
+		Description: businessText(record["description"], 2000),
+		URL:         businessURL(record["url"]), Currency: businessCurrency(record["currency"]),
+		Budget: businessObject(record["budget"], "minimum", "maximum"),
+		Jobs:   businessJobs(record["jobs"]), CollectedAt: businessTime(record["collected_at"]),
+		UpdatedAt: businessTime(record["time_updated"]), Stage: "scouted",
+		Status: nil, Sources: []businessEvidence{},
+	}
+	lead.BidStats = businessObject(record["bid_stats"], "bid_count", "bid_avg")
+	if status := businessText(record["status"], 64); status != "" {
+		lead.Status = &status
+	}
+	if lead.UpdatedAt == nil {
+		if seconds := businessNumber(record["time_updated"]); seconds != nil && *seconds > 0 {
+			value := time.Unix(*seconds, 0).UTC().Format(time.RFC3339)
+			lead.UpdatedAt = &value
+		}
+	}
+	sources, _ := record["sources"].(map[string]any)
+	for _, kind := range []string{"api", "email"} {
+		observations, _ := sources[kind].([]any)
+		for _, item := range observations {
+			observation, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			observedAt := businessTime(observation["observed_at"])
+			if observedAt == nil {
+				observedAt = businessTime(observation["collected_at"])
+			}
+			lead.Sources = append(lead.Sources, businessEvidence{
+				Kind: kind, RawFile: businessRawFile(observation["raw_file"]),
+				RawSHA256: businessSHA(observation["raw_sha256"]), ObservedAt: observedAt,
+			})
+		}
+		if kind == "api" && lead.CollectedAt == nil && len(observations) > 0 {
+			if observation, ok := observations[0].(map[string]any); ok {
+				lead.CollectedAt = businessTime(observation["collected_at"])
+			}
+		}
+	}
+	if lead.CollectedAt == nil && lead.UpdatedAt != nil {
+		lead.CollectedAt = lead.UpdatedAt
+	}
+	if len(lead.Sources) == 0 {
+		return businessLead{}, errors.New("lead has no source provenance")
+	}
+	return lead, nil
+}
+
+func businessRoles(leads []businessLead) []businessRole {
+	roles := make([]businessRole, 0, 6)
+	for _, id := range []string{"lead", "scout", "analyst", "bidder", "builder", "acceptor"} {
+		role := businessRole{ID: id, Status: "not_started", Evidence: "No role artifact or execution record is available"}
+		if id == "bidder" {
+			role.HumanGate = "quote_approval_required"
+		}
+		roles = append(roles, role)
+	}
+	if len(leads) > 0 {
+		var latest *string
+		for _, lead := range leads {
+			if lead.CollectedAt != nil && (latest == nil || *lead.CollectedAt > *latest) {
+				latest = lead.CollectedAt
+			}
+		}
+		roles[0].Status = "recorded"
+		roles[0].Evidence = "Canonical business leads are available"
+		roles[0].RecordedAt = latest
+		roles[1].Status = "recorded"
+		roles[1].Evidence = "Read-only Scout observations are available; no downstream role is implied"
+		roles[1].RecordedAt = latest
+
+		var analyzedLatest *string
+		analyzed := 0
+		var quotedLatest *string
+		quoted := 0
+		for _, lead := range leads {
+			if lead.Analysis != nil {
+				analyzed++
+				if lead.Analysis.AnalyzedAt != nil && (analyzedLatest == nil || *lead.Analysis.AnalyzedAt > *analyzedLatest) {
+					analyzedLatest = lead.Analysis.AnalyzedAt
+				}
+			}
+			if lead.Quote != nil {
+				quoted++
+				if lead.Quote.DraftedAt != nil && (quotedLatest == nil || *lead.Quote.DraftedAt > *quotedLatest) {
+					quotedLatest = lead.Quote.DraftedAt
+				}
+			}
+		}
+		if analyzed > 0 {
+			roles[2].Status = "recorded"
+			roles[2].Evidence = fmt.Sprintf("Deterministic analysis artifacts for %d lead(s); no quoting is implied", analyzed)
+			roles[2].RecordedAt = analyzedLatest
+			artifact := fmt.Sprintf("analysis/*.jsonl (%d)", analyzed)
+			roles[2].Artifact = &artifact
+		}
+		if quoted > 0 {
+			roles[3].Status = "recorded"
+			roles[3].Evidence = fmt.Sprintf("Quote drafts for %d lead(s); human review still required before any external submission", quoted)
+			roles[3].RecordedAt = quotedLatest
+			artifact := fmt.Sprintf("quotes/*.json (%d)", quoted)
+			roles[3].Artifact = &artifact
+		}
+	}
+	return roles
+}
+
+var businessBasenamePattern = regexp.MustCompile(`[^a-zA-Z0-9_.@-]+`)
+
+func businessArtifactBasename(canonicalID string) (string, bool) {
+	if strings.HasPrefix(canonicalID, "freelancer:") {
+		rest := strings.TrimPrefix(canonicalID, "freelancer:")
+		for _, ch := range rest {
+			if ch < '0' || ch > '9' {
+				return "", false
+			}
+		}
+		if rest == "" {
+			return "", false
+		}
+		return "freelancer_" + rest, true
+	}
+	if strings.HasPrefix(canonicalID, "freelancer_email:") {
+		rest := strings.TrimPrefix(canonicalID, "freelancer_email:")
+		if rest == "" || strings.ContainsAny(rest, "/\\") || strings.Contains(rest, "..") {
+			return "", false
+		}
+		return "freelancer_email_" + businessBasenamePattern.ReplaceAllString(rest, "_"), true
+	}
+	return "", false
+}
+
+func readBusinessAnalysis(root, canonicalID string) *businessAnalysis {
+	base, ok := businessArtifactBasename(canonicalID)
+	if !ok {
+		return nil
+	}
+	path := filepath.Join(root, "business-team", "analysis", base+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	if len(data) > 1024*1024 {
+		return nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil
+	}
+	if businessText(raw["canonical_id"], 256) != canonicalID {
+		return nil
+	}
+	out := &businessAnalysis{}
+	if v := businessText(raw["fit_tier"], 32); v != "" {
+		out.FitTier = &v
+	}
+	if v, ok := raw["fit_score"].(float64); ok {
+		out.FitScore = &v
+	}
+	if v := businessText(raw["recommendation"], 64); v != "" {
+		out.Recommendation = &v
+	}
+	if v := businessText(raw["summary"], 600); v != "" {
+		out.Summary = &v
+	}
+	if v := businessTime(raw["analyzed_at"]); v != nil {
+		out.AnalyzedAt = v
+	}
+	if rawQ, ok := raw["quote_suggestion"].(map[string]any); ok && rawQ != nil {
+		q := &businessQuoteSuggestion{}
+		if v, ok := rawQ["amount"].(float64); ok && v > 0 {
+			q.Amount = &v
+		}
+		if v := businessText(rawQ["currency"], 8); v != "" {
+			q.Currency = &v
+		}
+		if v, ok := rawQ["duration_days"].(float64); ok && v > 0 {
+			n := int64(v)
+			q.DurationDays = &n
+		}
+		if v, ok := rawQ["estimated_cost"].(float64); ok && v >= 0 {
+			q.EstimatedCost = &v
+		}
+		if v := businessText(rawQ["pitch"], 2000); v != "" {
+			q.Pitch = &v
+		}
+		if v := businessText(rawQ["rationale"], 400); v != "" {
+			q.Rationale = &v
+		}
+		if q.Amount != nil && q.Pitch != nil {
+			out.QuoteSuggestion = q
+		}
+	}
+	return out
+}
+
+func readBusinessQuote(root, canonicalID string) *businessQuote {
+	base, ok := businessArtifactBasename(canonicalID)
+	if !ok {
+		return nil
+	}
+	path := filepath.Join(root, "business-team", "quotes", base+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	if len(data) > 1024*1024 {
+		return nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil
+	}
+	if businessText(raw["canonical_id"], 256) != canonicalID {
+		return nil
+	}
+	out := &businessQuote{}
+	if v := businessText(raw["status"], 32); v != "" {
+		out.Status = &v
+	}
+	if v := businessText(raw["submission"], 32); v != "" {
+		out.Submission = &v
+	}
+	if v, ok := raw["amount"].(float64); ok {
+		out.Amount = &v
+	}
+	if v := businessText(raw["currency"], 12); v != "" {
+		out.Currency = &v
+	}
+	if v, ok := raw["duration_days"].(float64); ok {
+		days := int64(v)
+		out.DurationDays = &days
+	}
+	if v := businessText(raw["approved_by"], 120); v != "" {
+		out.ApprovedBy = &v
+	}
+	if v := businessTime(raw["drafted_at"]); v != nil {
+		out.DraftedAt = v
+	}
+	return out
+}
+
+func readTeamBusiness(root string, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
+	response := teamBusinessResponse{
+		Source: "empty", Team: freelancerBusinessTeam,
+		FetchedAt: time.Now().UTC().Format(time.RFC3339),
+		Leads:     []businessLead{}, Warnings: []string{},
+	}
+	path := filepath.Join(root, "business-team", "scout", "unified_leads.jsonl")
+	file, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			response.Roles = businessRoles(nil)
+			return response
+		}
+		log.Printf("server: business workbench evidence unavailable: %v", err)
+		response.Source = "offline"
+		response.Warnings = append(response.Warnings, "Scout evidence is unreadable; no business results are substituted")
+		response.Roles = businessRoles(nil)
+		return response
+	}
+	defer file.Close()
+	if info, statErr := file.Stat(); statErr == nil {
+		updatedAt := info.ModTime().UTC().Format(time.RFC3339)
+		response.UpdatedAt = &updatedAt
+	}
+	reader := io.LimitReader(file, businessFileLimit+1)
+	content, err := io.ReadAll(reader)
+	if err != nil {
+		log.Printf("server: business workbench evidence read failed: %v", err)
+		response.Source = "offline"
+		response.Warnings = append(response.Warnings, "Scout evidence could not be read; no business results are substituted")
+		response.Roles = businessRoles(nil)
+		return response
+	}
+	if len(content) > businessFileLimit {
+		content = content[:businessFileLimit]
+		response.Warnings = append(response.Warnings, "Scout evidence exceeds the 16 MiB read limit; the projection is partial")
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(content))
+	scanner.Buffer(make([]byte, 64*1024), businessLineLimit)
+	identities := map[string]bool{}
+	invalid := 0
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		decoder := json.NewDecoder(bytes.NewReader(line))
+		decoder.UseNumber()
+		var record map[string]any
+		if err := decoder.Decode(&record); err != nil {
+			invalid++
+			continue
+		}
+		lead, err := projectBusinessLead(record)
+		if err != nil || identities[lead.CanonicalID] {
+			invalid++
+			continue
+		}
+		identities[lead.CanonicalID] = true
+		response.Total++
+		if len(response.Leads) < businessLeadLimit {
+			response.Leads = append(response.Leads, lead)
+		} else {
+			response.Truncated = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		log.Printf("server: business workbench evidence parse failed: %v", err)
+		response.Warnings = append(response.Warnings, "Scout evidence contains an oversized line; later records were not read")
+	}
+	if invalid > 0 {
+		response.Warnings = append(response.Warnings, fmt.Sprintf("%d malformed or duplicate Scout records were not projected", invalid))
+	}
+	if response.Truncated {
+		response.Warnings = append(response.Warnings, "Business lead history exceeds 100; the workbench shows the first 100 only")
+	}
+	sort.SliceStable(response.Leads, func(i, j int) bool {
+		left, right := response.Leads[i], response.Leads[j]
+		if left.CollectedAt != nil && right.CollectedAt != nil && *left.CollectedAt != *right.CollectedAt {
+			return *left.CollectedAt > *right.CollectedAt
+		}
+		if (left.CollectedAt == nil) != (right.CollectedAt == nil) {
+			return left.CollectedAt != nil
+		}
+		return left.CanonicalID < right.CanonicalID
+	})
+	response.Returned = len(response.Leads)
+	response.Source = "api"
+	if len(response.Warnings) > 0 {
+		response.Source = "partial"
+	}
+	for idx := range response.Leads {
+		if analysis := readBusinessAnalysis(root, response.Leads[idx].CanonicalID); analysis != nil {
+			response.Leads[idx].Analysis = analysis
+			if response.Leads[idx].Stage == "scouted" {
+				response.Leads[idx].Stage = "analyzed"
+			}
+		}
+		if quote := readBusinessQuote(root, response.Leads[idx].CanonicalID); quote != nil {
+			response.Leads[idx].Quote = quote
+			response.Leads[idx].Stage = "quote_drafted"
+		}
+		tombstone, tombErr := readBusinessRejectTombstone(root, response.Leads[idx].CanonicalID)
+		if tombErr != nil {
+			log.Printf("server: business read tombstone corrupt canonical=%s err=%v", response.Leads[idx].CanonicalID, tombErr)
+			response.Leads[idx].Stage = "unknown"
+			response.Leads[idx].ReadWarning = "tombstone unreadable"
+			response.Leads[idx].Quote = nil
+			response.Leads[idx].Analysis = nil
+			continue
+		}
+		if tombstone != nil {
+			// Rejected is terminal: the tombstone wins over project.json.
+			response.Leads[idx].Stage = "rejected"
+			response.Leads[idx].Rejected = tombstone
+			continue
+		}
+		// Post-bid stage truth lives in the project work directory's
+		// project.json; it overrides the artifact-derived stage. ProjectDir
+		// comes from the recorded dir_name, never recomputed from the
+		// lead's current title.
+		projectStageValue, dirName, found, err := projectRecord(response.Leads[idx].CanonicalID)
+		if err != nil {
+			log.Printf("server: business project stage read failed canonical=%s err=%v", response.Leads[idx].CanonicalID, err)
+		} else if found {
+			response.Leads[idx].Stage = projectStageValue
+			if dirName != "" {
+				response.Leads[idx].ProjectDir = dirName
+			}
+		}
+		if deliveryRecord != nil && (response.Leads[idx].Stage == "delivered" || response.Leads[idx].Stage == "delivery_verification") {
+			stage, facts, deliveryFound := deliveryRecord(response.Leads[idx].CanonicalID)
+			if !deliveryFound {
+				log.Printf("server: business delivery facts unavailable canonical=%s", response.Leads[idx].CanonicalID)
+				response.Leads[idx].Stage = "delivery_verification"
+				response.Leads[idx].ReadWarning = "delivery verification evidence unreadable"
+			} else {
+				response.Leads[idx].Stage = stage
+				response.Leads[idx].DeliveryFacts = &facts
+			}
+		}
+	}
+	response.Roles = businessRoles(response.Leads)
+	response.Cards = businessCards(response.Leads)
+	return response
+}
+
+func businessCards(leads []businessLead) []businessCard {
+	var scouted, analyzed, quoteDrafted, bidSubmitted, building, acceptorReady, delivered, closed, rejected int
+	for _, l := range leads {
+		switch l.Stage {
+		case "scouted":
+			scouted++
+		case "analyzed":
+			analyzed++
+		case "quote_drafted":
+			quoteDrafted++
+		case "bid_submitted", "awarded":
+			bidSubmitted++
+		case "building", "builder_done":
+			building++
+		case "accepted", "delivery_verification":
+			acceptorReady++
+		case "delivered":
+			delivered++
+		case "closed":
+			closed++
+		case "rejected":
+			rejected++
+		}
+	}
+	return []businessCard{
+		{Role: "scout", Count: len(leads), Description: "Collected leads"},
+		{Role: "analyst", Count: analyzed, Description: "Analysis complete"},
+		{Role: "bidder", Count: quoteDrafted, Description: "Quote drafted"},
+		{Role: "bid", Count: bidSubmitted, Description: "Bids submitted"},
+		{Role: "builder", Count: building, Description: "In build"},
+		{Role: "acceptor", Count: acceptorReady, Description: "Awaiting acceptance"},
+		{Role: "delivery", Count: delivered, Description: "Delivered"},
+		{Role: "closed", Count: closed, Description: "Closed"},
+		{Role: "rejected", Count: rejected, Description: "Terminal — refused by reviewer"},
+	}
+}
+
+type businessAdvanceRequest struct {
+	Team         string   `json:"team"`
+	Stage        string   `json:"stage"`
+	LeadIDs      []string `json:"lead_ids"`
+	Approved     bool     `json:"approved"`
+	ApprovedBy   string   `json:"approved_by"`
+	Amount       *float64 `json:"amount"`
+	Currency     string   `json:"currency"`
+	DurationDays *int64   `json:"duration_days"`
+	Pitch        string   `json:"pitch"`
+}
+
+type businessAdvanceResult struct {
+	CanonicalID string `json:"canonical_id"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail,omitempty"`
+}
+
+type businessAdvanceResponse struct {
+	Team    string                  `json:"team"`
+	Stage   string                  `json:"stage"`
+	Results []businessAdvanceResult `json:"results"`
+	Errors  []businessAdvanceResult `json:"errors"`
+}
+
+var businessPythonCandidates = []string{"python3", "python"}
+
+func locateBusinessScriptDir() string {
+	candidates := []string{}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for i := 0; i < 6; i++ {
+			candidates = append(candidates, filepath.Join(dir, "scripts"))
+			dir = filepath.Dir(dir)
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		dir := wd
+		for i := 0; i < 6; i++ {
+			candidates = append(candidates, filepath.Join(dir, "scripts"))
+			dir = filepath.Dir(dir)
+		}
+	}
+	for _, cand := range candidates {
+		if _, err := os.Stat(filepath.Join(cand, "freelancer_analyst.py")); err == nil {
+			return cand
+		}
+	}
+	return ""
+}
+
+func resolveBusinessPython() string {
+	for _, name := range businessPythonCandidates {
+		if path, err := exec.LookPath(name); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+func (s *Server) runBusinessScript(ctx context.Context, script string, args ...string) (string, string, error) {
+	python := resolveBusinessPython()
+	if python == "" {
+		return "", "", errors.New("python interpreter not found on host")
+	}
+	full := append([]string{script}, args...)
+	cmd := exec.CommandContext(ctx, python, full...)
+	cmd.Env = append(os.Environ(), "FUSION_CONSOLE_DIR="+s.cfg.Server.DataDir)
+	if filepath.Base(script) == "freelancer_analyst.py" {
+		cmd.Env = append(cmd.Env, s.analystProviderEnv()...)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+// analystProviderEnv resolves gateway URL + key + model for the analyst
+// subprocess, using the console's own [business] config + the configured
+// providers/gateway-key. The analyst NEVER calls upstream model providers
+// directly; traffic always flows through fusion-gateway.
+func (s *Server) analystProviderEnv() []string {
+	key, err := s.gatewayKey()
+	if err != nil || strings.TrimSpace(key) == "" {
+		return nil
+	}
+	base := s.gatewayBase()
+	model := s.businessAnalystModel()
+	return []string{
+		"FUSION_GATEWAY_URL=" + base,
+		"FUSION_GATEWAY_API_KEY=" + key,
+		"FUSION_ANALYST_MODEL=" + model,
+	}
+}
+
+// businessAnalystModel picks the analyst model:
+//  1. business.model when set explicitly
+//  2. the provider's default model when business.provider_id is set
+//  3. the first enabled gateway provider's default model
+//  4. the first enabled provider's default model
+//  5. empty string (Python falls back to its built-in default)
+func (s *Server) businessAnalystModel() string {
+	if m := strings.TrimSpace(s.cfg.Business.Model); m != "" {
+		return m
+	}
+	if pid := strings.TrimSpace(s.cfg.Business.ProviderID); pid != "" {
+		for i := range s.cfg.Provider {
+			if s.cfg.Provider[i].ID == pid {
+				return strings.TrimSpace(s.cfg.Provider[i].DefaultModel())
+			}
+		}
+	}
+	for i := range s.cfg.Provider {
+		p := &s.cfg.Provider[i]
+		if p.Enabled && p.Type == "gateway" {
+			if m := strings.TrimSpace(p.DefaultModel()); m != "" {
+				return m
+			}
+		}
+	}
+	for i := range s.cfg.Provider {
+		p := &s.cfg.Provider[i]
+		if p.Enabled {
+			if m := strings.TrimSpace(p.DefaultModel()); m != "" {
+				return m
+			}
+		}
+	}
+	return ""
+}
+
+var requireBusinessOwnershipForTest = func(s *Server, ctx context.Context, resourceType, resourceKey, action string) (BusinessLease, error) {
+	return s.requireBusinessOwnership(ctx, resourceType, resourceKey, action)
+}
+
+func (s *Server) handleTeamBusinessAdvance(w http.ResponseWriter, r *http.Request) {
+	var req businessAdvanceRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.Team != freelancerBusinessTeam {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "business workbench unavailable for this team"})
+		return
+	}
+	stage := strings.ToLower(strings.TrimSpace(req.Stage))
+	if stage != "analyst" && stage != "bidder" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "stage must be 'analyst' or 'bidder'"})
+		return
+	}
+	if len(req.LeadIDs) == 0 || len(req.LeadIDs) > 25 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "lead_ids must contain 1..25 canonical ids"})
+		return
+	}
+	for _, id := range req.LeadIDs {
+		if _, _, ok := businessCanonicalIdentity(map[string]any{"canonical_id": id, "project_id": json.Number(strings.TrimPrefix(id, "freelancer:"))}); !ok && strings.HasPrefix(id, "freelancer:") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid canonical_id: " + id})
+			return
+		}
+		if !strings.HasPrefix(id, "freelancer:") && !strings.HasPrefix(id, "freelancer_email:") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid canonical_id: " + id})
+			return
+		}
+	}
+	if stage == "bidder" {
+		if !req.Approved || strings.TrimSpace(req.ApprovedBy) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bidder stage requires approved=true and approved_by"})
+			return
+		}
+		if req.Amount == nil || *req.Amount <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bidder stage requires amount > 0"})
+			return
+		}
+		if req.DurationDays == nil || *req.DurationDays <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bidder stage requires duration_days > 0"})
+			return
+		}
+		if strings.TrimSpace(req.Pitch) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bidder stage requires pitch"})
+			return
+		}
+	}
+
+	scriptDir := locateBusinessScriptDir()
+	if scriptDir == "" {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "script directory unavailable"})
+		return
+	}
+	analysisRoot := filepath.Join(s.cfg.Server.DataDir, "business-team", "analysis")
+	quoteRoot := filepath.Join(s.cfg.Server.DataDir, "business-team", "quotes")
+
+	resp := businessAdvanceResponse{Team: req.Team, Stage: stage, Results: []businessAdvanceResult{}, Errors: []businessAdvanceResult{}}
+
+	if stage == "analyst" {
+		// Lock in sorted canonical-id order: two concurrent batch requests
+		// with overlapping leads in different orders would otherwise ABBA-
+		// deadlock while the analyst script runs under the held locks.
+		orderedIDs := append([]string(nil), req.LeadIDs...)
+		sort.Strings(orderedIDs)
+		filtered := make([]string, 0, len(req.LeadIDs))
+		heldLocks := make([]*sync.Mutex, 0, len(req.LeadIDs))
+		defer func() {
+			for _, mu := range heldLocks {
+				mu.Unlock()
+			}
+		}()
+		for _, id := range orderedIDs {
+			mu := s.businessLeadLock(id)
+			mu.Lock()
+			tomb, tombErr := readBusinessRejectTombstone(s.cfg.Server.DataDir, id)
+			if tombErr != nil {
+				mu.Unlock()
+				log.Printf("server: business analyst tombstone failed canonical=%s err=%v", id, tombErr)
+				if len(req.LeadIDs) == 1 {
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "tombstone read failed: " + tombErr.Error(), "canonical_id": id})
+					return
+				}
+				resp.Errors = append(resp.Errors, businessAdvanceResult{CanonicalID: id, Status: "error", Detail: "tombstone read failed"})
+				continue
+			}
+			if tomb != nil {
+				mu.Unlock()
+				if len(req.LeadIDs) == 1 {
+					writeJSON(w, http.StatusConflict, map[string]string{"error": "lead is rejected", "canonical_id": id})
+					return
+				}
+				resp.Errors = append(resp.Errors, businessAdvanceResult{CanonicalID: id, Status: "rejected"})
+				continue
+			}
+			if _, err := archiveBusinessArtifacts(s.cfg.Server.DataDir, id); err != nil {
+				mu.Unlock()
+				log.Printf("server: business analyst archive failed canonical=%s err=%v", id, err)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "archive failed: " + err.Error()})
+				return
+			}
+			heldLocks = append(heldLocks, mu)
+			filtered = append(filtered, id)
+		}
+		if len(filtered) == 0 {
+			log.Printf("server: business advance stage=analyst all filtered rejected=%d", len(resp.Errors))
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+		args := []string{filepath.Join(scriptDir, "freelancer_analyst.py"), "--data-root", analysisRoot}
+		for _, id := range filtered {
+			args = append(args, "--lead-id", id)
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		stdout, stderr, runErr := s.runBusinessScript(ctx, args[0], args[1:]...)
+		if runErr != nil {
+			log.Printf("server: business analyst failed: %v stderr=%s", runErr, strings.TrimSpace(stderr))
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "analyst execution failed", "detail": strings.TrimSpace(stderr)})
+			return
+		}
+		var summary struct {
+			Written []struct {
+				CanonicalID string `json:"canonical_id"`
+				FitTier     string `json:"fit_tier"`
+				Path        string `json:"path"`
+			} `json:"written"`
+			Missing []string `json:"missing"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &summary); err != nil {
+			log.Printf("server: business analyst stdout parse failed: %v", err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "analyst output unreadable"})
+			return
+		}
+		for _, row := range summary.Written {
+			resp.Results = append(resp.Results, businessAdvanceResult{CanonicalID: row.CanonicalID, Status: "analyzed", Detail: row.FitTier})
+		}
+		for _, cid := range summary.Missing {
+			resp.Errors = append(resp.Errors, businessAdvanceResult{CanonicalID: cid, Status: "missing_lead"})
+		}
+		log.Printf("server: business advance stage=analyst analyzed=%d missing=%d", len(resp.Results), len(resp.Errors))
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
+	if currency == "" {
+		currency = "USD"
+	}
+	for _, id := range req.LeadIDs {
+		lease, err := requireBusinessOwnershipForTest(s, r.Context(), "freelancer_account", "freelancer:authenticated-user", "bidder.draft")
+		if err != nil {
+			log.Printf("server: business bidder ownership denied canonical=%s err=%v", id, err)
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "canonical_id": id})
+			return
+		}
+		mu := s.businessLeadLock(id)
+		mu.Lock()
+		outcome, isErr, detail, hardFail := func() (string, bool, string, bool) {
+			defer mu.Unlock()
+			tomb, tombErr := readBusinessRejectTombstone(s.cfg.Server.DataDir, id)
+			if tombErr != nil {
+				log.Printf("server: business bidder tombstone failed canonical=%s err=%v", id, tombErr)
+				return "error", true, "tombstone read failed: " + tombErr.Error(), len(req.LeadIDs) == 1
+			}
+			if tomb != nil {
+				return "rejected", true, "lead is rejected", len(req.LeadIDs) == 1
+			}
+			if err := s.guardBusinessExecutionSnapshot(r.Context(), lease, "bidder.archive"); err != nil {
+				log.Printf("server: business bidder archive ownership denied canonical=%s err=%v", id, err)
+				return "ownership_denied", true, err.Error(), true
+			}
+			if _, err := archiveBusinessQuote(s.cfg.Server.DataDir, id); err != nil {
+				log.Printf("server: business bidder archive failed canonical=%s err=%v", id, err)
+				return "error", true, "archive failed: " + err.Error(), true
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+			stdout, stderr, runErr := s.runBusinessScript(ctx,
+				filepath.Join(scriptDir, "freelancer_bidder.py"),
+				"--lead-id", id,
+				"--amount", fmt.Sprintf("%.2f", *req.Amount),
+				"--currency", currency,
+				"--duration-days", fmt.Sprintf("%d", *req.DurationDays),
+				"--pitch", req.Pitch,
+				"--approved-by", req.ApprovedBy,
+				"--analysis-root", analysisRoot,
+				"--quote-root", quoteRoot,
+			)
+			cancel()
+			if runErr != nil {
+				return "bidder_failed", true, strings.TrimSpace(stderr), false
+			}
+			var summary struct {
+				CanonicalID string `json:"canonical_id"`
+				Status      string `json:"status"`
+				Written     string `json:"written"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &summary); err != nil {
+				return "bidder_output_unreadable", true, "", false
+			}
+			return summary.Status, false, summary.Written, false
+		}()
+		if hardFail {
+			code := http.StatusBadGateway
+			if outcome == "rejected" || outcome == "ownership_denied" {
+				code = http.StatusConflict
+			}
+			writeJSON(w, code, map[string]string{"error": detail, "canonical_id": id})
+			return
+		}
+		if isErr {
+			resp.Errors = append(resp.Errors, businessAdvanceResult{CanonicalID: id, Status: outcome, Detail: detail})
+			continue
+		}
+		resp.Results = append(resp.Results, businessAdvanceResult{CanonicalID: id, Status: outcome, Detail: detail})
+	}
+	log.Printf("server: business advance stage=bidder drafted=%d failed=%d", len(resp.Results), len(resp.Errors))
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
+	team := r.URL.Query().Get("team")
+	if team == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "team required"})
+		return
+	}
+	if team != freelancerBusinessTeam {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "business workbench unavailable for this team"})
+		return
+	}
+	response := readTeamBusiness(s.cfg.Server.DataDir, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+	response.Team = team
+	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleTeamBusinessHistory(w http.ResponseWriter, r *http.Request) {
+	team := r.URL.Query().Get("team")
+	if team == "" || team != freelancerBusinessTeam {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "team must be freelancer-business"})
+		return
+	}
+	canonicalID := strings.TrimSpace(r.URL.Query().Get("lead_id"))
+	if canonicalID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "lead_id required"})
+		return
+	}
+	if err := businessCanonicalIDValid(canonicalID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lead_id: " + err.Error()})
+		return
+	}
+	if businessCanonicalSafe(canonicalID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lead_id: not encodable"})
+		return
+	}
+	historyRoot := businessHistoryRoot(s.cfg.Server.DataDir, canonicalID)
+	entries, err := os.ReadDir(historyRoot)
+	if err != nil && !os.IsNotExist(err) {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "history unreadable: " + err.Error()})
+		return
+	}
+	type versionEntry struct {
+		Version     string               `json:"version"`
+		HasAnalysis bool                 `json:"has_analysis"`
+		HasQuote    bool                 `json:"has_quote"`
+		Rework      *businessReworkAudit `json:"rework"`
+		Reject      *businessRejection   `json:"reject"`
+	}
+	versions := make([]versionEntry, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "v") {
+			continue
+		}
+		vdir := filepath.Join(historyRoot, e.Name())
+		ve := versionEntry{Version: e.Name()}
+		if _, err := os.Stat(filepath.Join(vdir, "analysis.json")); err == nil {
+			ve.HasAnalysis = true
+		}
+		if _, err := os.Stat(filepath.Join(vdir, "quote.json")); err == nil {
+			ve.HasQuote = true
+		}
+		if data, err := os.ReadFile(filepath.Join(vdir, "rework.json")); err == nil {
+			var rw businessReworkAudit
+			if json.Unmarshal(data, &rw) == nil {
+				ve.Rework = &rw
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(vdir, "reject.json")); err == nil {
+			var rj businessRejection
+			if json.Unmarshal(data, &rj) == nil {
+				ve.Reject = &rj
+			}
+		}
+		versions = append(versions, ve)
+	}
+	currentVersion := ""
+	if len(versions) > 0 {
+		currentVersion = versions[len(versions)-1].Version
+	}
+	log.Printf("server: business history read canonical=%s versions=%d", canonicalID, len(versions))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"team":            team,
+		"canonical_id":    canonicalID,
+		"current_version": currentVersion,
+		"versions":        versions,
+	})
+}
+
+type businessRejectRequest struct {
+	Team       string   `json:"team"`
+	LeadIDs    []string `json:"lead_ids"`
+	Reason     string   `json:"reason"`
+	RejectedBy string   `json:"rejected_by"`
+}
+
+type businessRejectResult struct {
+	CanonicalID string `json:"canonical_id"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail,omitempty"`
+}
+
+type businessRejectResponse struct {
+	Team    string                 `json:"team"`
+	Results []businessRejectResult `json:"results"`
+}
+
+type businessReworkRequest struct {
+	Team       string `json:"team"`
+	LeadID     string `json:"lead_id"`
+	Reason     string `json:"reason"`
+	ReworkedBy string `json:"reworked_by"`
+}
+
+type businessReworkResponse struct {
+	Team            string `json:"team"`
+	CanonicalID     string `json:"canonical_id"`
+	Status          string `json:"status"`
+	ArchivedVersion string `json:"archived_version"`
+}
+
+func (s *Server) businessLeadStageFor(canonicalID string) (string, error) {
+	// The reject tombstone is always the later human decision: it wins over
+	// a project.json stage written before the reject, so a tombstoned lead
+	// can never re-enter the bid gate.
+	r, err := readBusinessRejectTombstone(s.cfg.Server.DataDir, canonicalID)
+	if err != nil {
+		return "", fmt.Errorf("tombstone read failed: %w", err)
+	}
+	if r != nil {
+		return "rejected", nil
+	}
+	if stage, found, err := s.readBusinessProjectStage(canonicalID); err != nil {
+		return "", fmt.Errorf("project stage read failed: %w", err)
+	} else if found {
+		return stage, nil
+	}
+	analysisPath, quotePath := businessLiveArtifactPaths(s.cfg.Server.DataDir, canonicalID)
+	_, qErr := os.Stat(quotePath)
+	if qErr == nil {
+		return "quote_drafted", nil
+	}
+	_, aErr := os.Stat(analysisPath)
+	if aErr == nil {
+		return "analyzed", nil
+	}
+	return "scouted", nil
+}
+
+func (s *Server) handleTeamBusinessReject(w http.ResponseWriter, r *http.Request) {
+	var req businessRejectRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.Team != freelancerBusinessTeam {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "business workbench unavailable for this team"})
+		return
+	}
+	if len(req.LeadIDs) == 0 || len(req.LeadIDs) > 25 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "lead_ids must contain 1..25 canonical ids"})
+		return
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" || len(reason) > 500 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reason must be 1..500 chars"})
+		return
+	}
+	rejectedBy := strings.TrimSpace(req.RejectedBy)
+	if rejectedBy == "" || len(rejectedBy) > 120 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rejected_by must be 1..120 chars"})
+		return
+	}
+	resp := businessRejectResponse{Team: req.Team, Results: []businessRejectResult{}}
+	for _, id := range req.LeadIDs {
+		if err := businessCanonicalIDValid(id); err != nil {
+			resp.Results = append(resp.Results, businessRejectResult{CanonicalID: id, Status: "invalid", Detail: err.Error()})
+			continue
+		}
+		if businessCanonicalSafe(id) == "" {
+			resp.Results = append(resp.Results, businessRejectResult{CanonicalID: id, Status: "invalid", Detail: "canonical id not encodable"})
+			continue
+		}
+		mu := s.businessLeadLock(id)
+		mu.Lock()
+		result := func() businessRejectResult {
+			defer mu.Unlock()
+			stage, stageErr := s.businessLeadStageFor(id)
+			if stageErr != nil {
+				return businessRejectResult{CanonicalID: id, Status: "error", Detail: stageErr.Error()}
+			}
+			if stage == "rejected" {
+				return businessRejectResult{CanonicalID: id, Status: "already_rejected"}
+			}
+			if stage != "analyzed" && stage != "quote_drafted" {
+				return businessRejectResult{CanonicalID: id, Status: "skipped", Detail: "lead in stage " + stage}
+			}
+			version, err := archiveBusinessArtifacts(s.cfg.Server.DataDir, id)
+			if err != nil {
+				log.Printf("server: business reject archive failed canonical=%s err=%v", id, err)
+				return businessRejectResult{CanonicalID: id, Status: "error", Detail: "archive failed: " + err.Error()}
+			}
+			if version == "" {
+				version = "v001"
+			}
+			if err := writeBusinessRejectTombstone(s.cfg.Server.DataDir, id, rejectedBy, reason, stage, version); err != nil {
+				log.Printf("server: business reject tombstone failed canonical=%s err=%v", id, err)
+				return businessRejectResult{CanonicalID: id, Status: "error", Detail: "tombstone failed: " + err.Error()}
+			}
+			// Keep the project workdir stage in sync: rejected is terminal
+			// and must win over any pre-bid stage recorded in project.json.
+			if dir, found := findBusinessProjectDir(s.cfg.Server.DataDir, id); found {
+				if err := s.setBusinessProjectStage(id, dir, "rejected"); err != nil {
+					log.Printf("server: business reject project stage sync failed canonical=%s err=%v", id, err)
+					return businessRejectResult{CanonicalID: id, Status: "error", Detail: "project stage sync failed: " + err.Error()}
+				}
+			}
+			return businessRejectResult{CanonicalID: id, Status: "rejected", Detail: version}
+		}()
+		resp.Results = append(resp.Results, result)
+	}
+	log.Printf("server: business reject team=%s results=%d", req.Team, len(resp.Results))
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleTeamBusinessRework(w http.ResponseWriter, r *http.Request) {
+	var req businessReworkRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.Team != freelancerBusinessTeam {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "business workbench unavailable for this team"})
+		return
+	}
+	cid := strings.TrimSpace(req.LeadID)
+	if cid == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "lead_id required"})
+		return
+	}
+	if err := businessCanonicalIDValid(cid); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lead_id: " + err.Error()})
+		return
+	}
+	if businessCanonicalSafe(cid) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lead_id: not encodable"})
+		return
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" || len(reason) > 500 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reason must be 1..500 chars"})
+		return
+	}
+	reworkedBy := strings.TrimSpace(req.ReworkedBy)
+	if reworkedBy == "" || len(reworkedBy) > 120 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reworked_by must be 1..120 chars"})
+		return
+	}
+	mu := s.businessLeadLock(cid)
+	mu.Lock()
+	defer mu.Unlock()
+	stage, stageErr := s.businessLeadStageFor(cid)
+	if stageErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stage read failed: " + stageErr.Error()})
+		return
+	}
+	if stage == "rejected" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "lead is rejected"})
+		return
+	}
+	if stage != "quote_drafted" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rework requires quote_drafted stage, got " + stage})
+		return
+	}
+	version, err := archiveBusinessArtifacts(s.cfg.Server.DataDir, cid)
+	if err != nil {
+		log.Printf("server: business rework archive failed canonical=%s err=%v", cid, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "archive failed: " + err.Error()})
+		return
+	}
+	if version == "" {
+		version = "v001"
+	}
+	if err := writeBusinessReworkAudit(s.cfg.Server.DataDir, cid, version, reworkedBy, reason); err != nil {
+		log.Printf("server: business rework audit failed canonical=%s err=%v", cid, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "rework audit failed: " + err.Error()})
+		return
+	}
+	// Rework sends the lead back to the analyst: the project workdir stage
+	// must follow, otherwise the lead stays bidable at quote_drafted.
+	if dir, found := findBusinessProjectDir(s.cfg.Server.DataDir, cid); found {
+		if err := s.setBusinessProjectStage(cid, dir, "analyzed"); err != nil {
+			log.Printf("server: business rework project stage sync failed canonical=%s err=%v", cid, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "project stage sync failed: " + err.Error()})
+			return
+		}
+	}
+	log.Printf("server: business rework canonical=%s version=%s by=%s", cid, version, reworkedBy)
+	writeJSON(w, http.StatusOK, businessReworkResponse{Team: req.Team, CanonicalID: cid, Status: "reworked", ArchivedVersion: version})
+}

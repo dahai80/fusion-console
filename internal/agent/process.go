@@ -60,6 +60,8 @@ type processHandle struct {
 	stderr      strings.Builder
 	parser      func(map[string]any, *parseState) []Event
 	state       parseState
+	stop        *StopEvidence
+	lastCost    float64
 }
 
 // launch builds and starts the subprocess for an adapter. parser maps one
@@ -79,17 +81,19 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 		}
 	}
 	setProcessGroup(cmd)
+	out := make(chan Event, 128)
+	h := &processHandle{cmd: cmd, cancel: cancel, budget: opts.MaxBudgetUSD, tokenBudget: opts.MaxBudgetTokens, parser: parser}
 	// CommandContext's default Cancel kills only the direct child; route the
 	// timeout/cancel path through the group kill so spawned shells die too
 	// (spec 5.3). WaitDelay bounds the wait when an orphan holds the pipes.
 	cmd.Cancel = func() error {
+		// Contract 03 ST-04: a context cancel or timeout is a stop request —
+		// record it with the group-kill receipt before the tree dies.
+		h.recordStop("cancel_or_timeout", "process_group_kill")
 		killTree(cmd)
 		return nil
 	}
 	cmd.WaitDelay = 5 * time.Second
-
-	out := make(chan Event, 128)
-	h := &processHandle{cmd: cmd, cancel: cancel, budget: opts.MaxBudgetUSD, tokenBudget: opts.MaxBudgetTokens, parser: parser}
 
 	var err error
 	if feedTask {
@@ -149,7 +153,22 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 		h.mu.Lock()
 		stderrText := h.stderr.String()
 		killed := h.killed
+		stop := h.stop
+		lastCost := h.lastCost
 		h.mu.Unlock()
+		if stop != nil {
+			// Contract 03 ST-04: fill the actual terminal state and final
+			// cost, then surface the four-item record before done.
+			terminal := "killed"
+			if err == nil {
+				terminal = "exited_clean_after_kill"
+			} else if !killed {
+				terminal = "exited_error"
+			}
+			stop.Terminal = terminal
+			stop.FinalCost = lastCost
+			out <- Event{Type: EventStopEvidence, Stop: stop}
+		}
 		if err != nil && !killed {
 			detail := strings.TrimSpace(stderrText)
 			if detail == "" {
@@ -186,6 +205,7 @@ func (h *processHandle) handleLine(line string) []Event {
 		}
 		if ev.CostUSD > 0 {
 			h.state.costSeen = true
+			h.noteCost(ev.CostUSD)
 		}
 		switch ev.Type {
 		case EventTool, EventResult:
@@ -222,6 +242,8 @@ func (h *processHandle) kill() {
 		pid = h.cmd.Process.Pid
 	}
 	h.mu.Unlock()
+	// Contract 03 ST-04: budget-cap kill is a stop request with a receipt.
+	h.recordStop("budget_cap", "process_group_kill")
 	if !started {
 		return
 	}

@@ -3,9 +3,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -15,47 +17,56 @@ import (
 	"github.com/dahai80/fusion-console/internal/auth"
 	"github.com/dahai80/fusion-console/internal/chat"
 	"github.com/dahai80/fusion-console/internal/config"
+	"github.com/dahai80/fusion-console/internal/guard"
 	"github.com/dahai80/fusion-console/internal/harness"
 	"github.com/dahai80/fusion-console/internal/store"
 )
 
 // Server holds shared dependencies for all handlers.
 type Server struct {
-	updates          consoleUpdateGate
-	cfg              *config.Config
-	cfgDir           string
-	auth             *auth.Manager
-	store            *store.Store
-	models           *chat.ModelList
-	agents           map[string]agent.Adapter
-	agentSema        chan struct{}                // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
-	approvals        sync.Map                     // confirm-mode dispatch gates: id -> chan bool
-	turns            chatTurnRegistry             // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
-	harness          *harness.Client              // shared fusion-harness service client (usage.query / gates.query / tool_admit)
-	lookupGatewayKey func(string) (string, error) // test seam over config.GetAPIKey (#147)
-	autoToken        string                       // one-time auto-login token for --open; empty = disabled
-	ragInstall       ragInstallState              // background fusion-rag install job (zero value = idle)
-	studioInstall    ragInstallState              // background agent-studio install job (same job-state shape)
-	codeInstall      ragInstallState              // background fusion-code install job (same job-state shape)
-	memoryInstall    ragInstallState              // background fusion-memory install job (same job-state shape)
-	runs             workerRuns                   // live worker dispatch registry (busy/idle + current task)
-	bg               dispatchRegistry             // background dispatch runs (queued/running/done)
-	dispatchTok      string                       // loopback secret for MCP background-dispatch handoff
-	team             teamDialer                   // agent-studio team observer (poller + snapshot cache)
-	pipeSetup        pipelineSetupState           // Pipeline one-click setup job + supervisor
-	factoryAI        *factoryAIClient             // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
-	cowork           *coworkClient                // fusion-cowork dispatch UDS proxy (v1.6 orchestration handoff)
-	verMu            sync.Mutex                   // guards verLast + verCache (CLI version fingerprint)
-	verLast          map[string]string            // agent name -> last-seen CLI version
-	verCache         map[string]verCacheEntry     // command -> --version result (TTL)
-	gwAdmin          gatewayAdminSession          // shared, cached gateway admin login (lockout-safe)
-	catMu            sync.Mutex                   // guards catalog cache (model-catalog reachability)
-	catCache         []modelCatalogItem           // nil = cache empty
-	catAt            time.Time                    // when the cache was filled
-	marketMu         sync.Mutex                   // guards marketCache (fusion-skills registry)
-	marketCache      *marketRegistry              // nil = never fetched
-	srcInstall       ragInstallState              // background source install job (macfabric stage-1)
-	mux              *http.ServeMux
+	updates                consoleUpdateGate
+	cfg                    *config.Config
+	cfgDir                 string
+	auth                   *auth.Manager
+	store                  *store.Store
+	models                 *chat.ModelList
+	agents                 map[string]agent.Adapter
+	agentSema              chan struct{}                                                                    // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
+	approvals              sync.Map                                                                         // confirm-mode dispatch gates: id -> chan bool
+	turns                  chatTurnRegistry                                                                 // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
+	harness                *harness.Client                                                                  // shared fusion-harness service client (usage.query / gates.query / tool_admit)
+	lookupGatewayKey       func(string) (string, error)                                                     // test seam over config.GetAPIKey (#147)
+	lookupNtfyToken        func(string) (string, error)                                                     // test seam over the business ntfy keychain read
+	scoutScriptRunner      func(ctx context.Context, script string, args ...string) (string, string, error) // test seam over runBusinessScript for the scout tick
+	notifyCalls            []businessNotifyCall                                                             // test-only capture of business notifications (nil in production)
+	autoToken              string                                                                           // one-time auto-login token for --open; empty = disabled
+	ragInstall             ragInstallState                                                                  // background fusion-rag install job (zero value = idle)
+	studioInstall          ragInstallState                                                                  // background agent-studio install job (same job-state shape)
+	codeInstall            ragInstallState                                                                  // background fusion-code install job (same job-state shape)
+	memoryInstall          ragInstallState                                                                  // background fusion-memory install job (same job-state shape)
+	runs                   workerRuns                                                                       // live worker dispatch registry (busy/idle + current task)
+	bg                     dispatchRegistry                                                                 // background dispatch runs (queued/running/done)
+	dispatchTok            string                                                                           // loopback secret for MCP background-dispatch handoff
+	team                   teamDialer                                                                       // agent-studio team observer (poller + snapshot cache)
+	pipeSetup              pipelineSetupState                                                               // Pipeline one-click setup job + supervisor
+	factoryAI              *factoryAIClient                                                                 // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
+	cowork                 *coworkClient                                                                    // fusion-cowork dispatch UDS proxy (v1.6 orchestration handoff)
+	verMu                  sync.Mutex                                                                       // guards verLast + verCache (CLI version fingerprint)
+	verLast                map[string]string                                                                // agent name -> last-seen CLI version
+	verCache               map[string]verCacheEntry                                                         // command -> --version result (TTL)
+	gwAdmin                gatewayAdminSession                                                              // shared, cached gateway admin login (lockout-safe)
+	catMu                  sync.Mutex                                                                       // guards catalog cache (model-catalog reachability)
+	catCache               []modelCatalogItem                                                               // nil = cache empty
+	catAt                  time.Time                                                                        // when the cache was filled
+	marketMu               sync.Mutex                                                                       // guards marketCache (fusion-skills registry)
+	marketCache            *marketRegistry                                                                  // nil = never fetched
+	businessLockShards     [maxBusinessLeadLocks]sync.Mutex                                                 // fixed sharded per-lead mutex table (bounded memory, no eviction races)
+	businessAccountLocksMu sync.Mutex
+	businessAccountLocks   map[string]*businessOwnershipLock
+	businessOwnershipNow   func() time.Time
+	pilotReviews           *pilotReviewTracker
+	srcInstall             ragInstallState // background source install job (macfabric stage-1)
+	mux                    *http.ServeMux
 }
 
 // verCacheEntry is a cached `--version` probe result.
@@ -74,16 +85,33 @@ const maxConcurrentAgentRuns = 4
 func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 	s := &Server{
 		cfg: cfg, cfgDir: cfgDir,
-		auth:        auth.NewManager(),
-		store:       st,
-		models:      chat.NewModelList(),
-		agents:      map[string]agent.Adapter{},
-		agentSema:   make(chan struct{}, maxConcurrentAgentRuns),
-		harness:     harness.New(cfg.Harness.SocketPath),
-		verLast:     map[string]string{},
-		verCache:    map[string]verCacheEntry{},
-		dispatchTok: dispatchToken(cfgDir),
+		auth:                 auth.NewManager(),
+		store:                st,
+		models:               chat.NewModelList(),
+		agents:               map[string]agent.Adapter{},
+		agentSema:            make(chan struct{}, maxConcurrentAgentRuns),
+		harness:              harness.New(cfg.Harness.SocketPath),
+		verLast:              map[string]string{},
+		verCache:             map[string]verCacheEntry{},
+		dispatchTok:          dispatchToken(cfgDir),
+		businessAccountLocks: make(map[string]*businessOwnershipLock),
+		businessOwnershipNow: func() time.Time { return time.Now().UTC() },
+		pilotReviews:         newPilotReviewTracker(),
 	}
+	// P2 cutover (fusion-guard#62): the guard daemon owns the
+	// material-scope admission ruling; the console keeps no local
+	// duplicate. Gate unavailability fails closed inside PilotAdmitLead.
+	guardClient := guard.New(cfg.Guard.SocketPath, os.Getenv("FUSION_GUARD_SHARED_SECRET"), cfg.Guard.Tenant)
+	SetScopeGate(func(kind string, facts map[string]any, source string) (string, error) {
+		d, err := guardClient.AdmitMaterial(source, kind, facts)
+		if err != nil {
+			return "", err
+		}
+		if d.Decision == "blocked_scope" {
+			return d.Reason, nil
+		}
+		return "", nil
+	})
 	s.factoryAI = &factoryAIClient{cfg: cfg}
 	if cfg.FactoryAI.Enabled {
 		log.Printf("server: factory-ai client enabled (socket=%s)", factoryAISocketPath(cfg))
@@ -249,6 +277,24 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/team/run_usage", s.auth.Require(s.handleTeamRunUsage))
 	// Per-member cumulative spend (agent-studio #872): read-only ledger view.
 	m.HandleFunc("GET /api/team/spend", s.auth.Require(s.handleTeamSpend))
+	m.HandleFunc("GET /api/team/display-names", s.auth.Require(s.handleTeamDisplayNames))
+	m.HandleFunc("GET /api/team/operations", s.auth.Require(s.handleTeamOperations))
+	m.HandleFunc("GET /api/team/business", s.auth.Require(s.handleTeamBusiness))
+	m.HandleFunc("POST /api/team/business/advance", s.auth.Require(s.handleTeamBusinessAdvance))
+	m.HandleFunc("POST /api/team/business/reject", s.auth.Require(s.handleTeamBusinessReject))
+	m.HandleFunc("POST /api/team/business/rework", s.auth.Require(s.handleTeamBusinessRework))
+	m.HandleFunc("POST /api/team/business/bid", s.auth.Require(s.handleTeamBusinessBid))
+	m.HandleFunc("POST /api/team/business/bid/award-check", s.auth.Require(s.handleTeamBusinessAwardCheck))
+	m.HandleFunc("POST /api/team/business/builder/run", s.auth.Require(s.handleTeamBusinessBuilderRun))
+	m.HandleFunc("POST /api/team/business/builder/rework", s.auth.Require(s.handleTeamBusinessBuilderRework))
+	m.HandleFunc("POST /api/team/business/acceptor/run", s.auth.Require(s.handleTeamBusinessAcceptorRun))
+	m.HandleFunc("POST /api/team/business/delivery/build", s.auth.Require(s.handleTeamBusinessDeliveryBuild))
+	m.HandleFunc("POST /api/team/business/delivery/confirm", s.auth.Require(s.handleTeamBusinessDeliveryConfirm))
+	m.HandleFunc("POST /api/team/business/close", s.auth.Require(s.handleTeamBusinessClose))
+	m.HandleFunc("GET /api/team/business/history", s.auth.Require(s.handleTeamBusinessHistory))
+	m.HandleFunc("GET /api/team/business/retro", s.auth.Require(s.handleTeamBusinessRetro))
+	m.HandleFunc("GET /api/team/business/daily-report", s.auth.Require(s.handleTeamBusinessDailyReport))
+	m.HandleFunc("PUT /api/team/display-names", s.auth.Require(s.handleTeamDisplayNames))
 	m.HandleFunc("POST /api/team/op", s.auth.Require(s.handleTeamOp))
 	m.HandleFunc("POST /api/team/send", s.auth.Require(s.handleTeamSend))
 	m.HandleFunc("POST /api/team/create", s.auth.Require(s.handleTeamCreate))
@@ -271,6 +317,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/pipeline/team", s.auth.Require(s.requirePipeline(s.handlePipelineTeamGet)))
 	m.HandleFunc("POST /api/pipeline/team", s.auth.Require(s.requirePipeline(s.handlePipelineTeamUpdate)))
 	m.HandleFunc("POST /api/pipeline/intake", s.auth.Require(s.requirePipeline(s.handlePipelineIntake)))
+	m.HandleFunc("GET /api/dashboard/projects", s.auth.Require(s.handleDashboardProjects))
 	m.HandleFunc("GET /api/pipeline/state", s.auth.Require(s.requirePipeline(s.handlePipelineState)))
 	m.HandleFunc("GET /api/pipeline/daemon/status", s.auth.Require(s.requirePipeline(s.handlePipelineDaemonStatus)))
 	m.HandleFunc("POST /api/pipeline/daemon/start", s.auth.Require(s.requirePipeline(s.handlePipelineDaemonStart)))
@@ -297,6 +344,10 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/pipeline/source/{id}/rules/apply", s.auth.Require(s.requirePipeline(s.handlePipelineSourceRulesApply)))
 	m.HandleFunc("GET /api/pipeline/outbound/config", s.auth.Require(s.requirePipeline(s.handlePipelineOutboundConfigGet)))
 	m.HandleFunc("POST /api/pipeline/outbound/config", s.auth.Require(s.requirePipeline(s.handlePipelineOutboundConfigUpdate)))
+
+	// V2.2.1 commercial workbench: authenticated thin proxy to the
+	// factory-ai commercial RPC plane (no console-side commercial state).
+	s.registerBusinessRoutes(m)
 
 	m.HandleFunc("GET /", s.handleStatic)
 }

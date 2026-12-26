@@ -259,6 +259,31 @@ type HarnessConfig struct {
 	SocketPath   string `json:"socket_path"`
 }
 
+// GuardConfig points at the fusion-guard daemon — the single
+// material-scope admission authority (fusion-guard#62, settlement P2).
+// An empty SocketPath resolves the guard default (/tmp/fusion-guard.sock);
+// the shared secret never lives in the config file — it resolves from
+// FUSION_GUARD_SHARED_SECRET (guard §12.1 keychain/env model). Gate
+// unavailability fails closed, so the daemon must run wherever the
+// freelancer pilot intake is used.
+type GuardConfig struct {
+	SocketPath string `json:"socket_path"`
+	Tenant     string `json:"tenant"`
+}
+
+// IdentityConfig is the optional fusion-identity authority integration
+// (settlement P5, P7). The commercial workbench ownership routes answer only
+// from the identity ownership plane (declare/get); an empty base_url is a
+// fail-visible 503 on the ownership routes (the legacy factory-ai proxy was
+// deleted in P7 — the daemon unregistered the lease verbs). The service
+// token never lives in
+// the config file — it resolves from FUSION_IDENTITY_SERVICE_TOKEN.
+type IdentityConfig struct {
+	BaseURL string `json:"base_url"`
+	// TimeoutSeconds bounds one ownership HTTP round trip. 0 = 10s default.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+}
+
 // RagConfig is the optional fusion-rag knowledge base integration. Nothing
 // is downloaded or started until the user installs it from the Knowledge
 // Base menu; the section only records the decision. The RAG UI is proxied
@@ -373,6 +398,10 @@ type FactoryAIConfig struct {
 	Invite string `json:"invite,omitempty"`
 	// Issued lists the member codes this console minted (admin consoles only).
 	Issued []IssuedInvite `json:"issued,omitempty"`
+	// TenantID is the commercial tenant this console acts for (V2.2.1).
+	// Business RPC requests carrying a different tenant_id are rejected
+	// locally with 403 and never proxied. Empty defaults to "default".
+	TenantID string `json:"tenant_id,omitempty"`
 }
 
 // CoworkConfig holds the fusion-cowork orchestrator integration settings.
@@ -395,6 +424,18 @@ type CoworkConfig struct {
 
 // DefaultCoworkSocketPath is the fallback socket when no config is present.
 const DefaultCoworkSocketPath = "/tmp/fusion-cowork.sock"
+
+// BusinessConfig holds the freelancer-business workbench model selection.
+// The analyst role always talks to fusion-gateway :11432; these fields pick
+// which configured provider/model to use for analysis. Empty means the
+// first enabled loopback gateway provider and its default model.
+type BusinessConfig struct {
+	// ProviderID is the provider (from the console [providers] section) the
+	// analyst runs against. Empty = first enabled gateway provider.
+	ProviderID string `json:"provider_id,omitempty"`
+	// Model is the model id served by that provider. Empty = provider default.
+	Model string `json:"model,omitempty"`
+}
 
 // CoworkSocket returns the configured socket path, or the default.
 func (c *Config) CoworkSocket() string {
@@ -456,6 +497,7 @@ type Config struct {
 	Chat     ChatConfig      `json:"chat"`
 	Features FeaturesConfig  `json:"features"`
 	Cowork   CoworkConfig    `json:"cowork"`
+	Business BusinessConfig  `json:"business"`
 
 	// builtinMerged counts built-in agent entries MergeBuiltinAgents appended
 	// during Load (not serialized; the entrypoint persists the merge once).
@@ -465,6 +507,8 @@ type Config struct {
 	Code          CodeConfig         `json:"code"`
 	Memory        MemoryConfig       `json:"memory"`
 	AgentStudio   AgentStudioConfig  `json:"agentstudio"`
+	Guard         GuardConfig        `json:"guard"`
+	Identity      IdentityConfig     `json:"identity"`
 	FactoryAI     FactoryAIConfig    `json:"factory_ai"`
 	MLX           MLXConfig          `json:"mlx"`
 }

@@ -1,17 +1,38 @@
 import { useEffect, useState } from "react";
-import { Activity, RefreshCw, ShieldAlert, Download } from "lucide-react";
+import { Activity, BriefcaseBusiness, RefreshCw, ShieldAlert, Download, Users } from "lucide-react";
 import { api, type FailureRow, type UsageRange } from "./api";
 import TaskOverview from "./dashboard/TaskOverview";
+import ProjectsOverview from "./dashboard/ProjectsOverview";
+import TeamsOverview from "./dashboard/TeamsOverview";
+import BusinessWorkbench from "./team/BusinessWorkbench";
+import CommercialPanel from "./business/CommercialPanel";
+import ProductionVerification from "./business/ProductionVerification";
+import { BUSINESS_TEAM } from "./team/business";
+import { shouldReadDashboardProjects, type DashboardProjects } from "./dashboard/operations";
 import { Button, Card } from "./components/ui";
 import { tl } from "./i18n";
 
-export default function Dashboard() {
-  const [tab, setTab] = useState<"overview" | "failures">("overview");
+export default function Dashboard({ onOpenTeam, onOpenPipeline }: { onOpenTeam: (team: string) => void; onOpenPipeline: () => void }) {
+  const [tab, setTab] = useState<"overview" | "projects" | "teams" | "business" | "failures">("overview");
   const [range, setRange] = useState<UsageRange>("week");
+  const [projects, setProjects] = useState<DashboardProjects | null>(null);
+  const [projectError, setProjectError] = useState("");
+  const loadProjects = () => {
+    if (!shouldReadDashboardProjects(tab, document.visibilityState)) return;
+    setProjectError("");
+    api.dashboardProjects().then(setProjects).catch((e) => { setProjects(null); setProjectError((e as Error).message); });
+  };
+  useEffect(() => {
+    if (!shouldReadDashboardProjects(tab, document.visibilityState)) return;
+    loadProjects();
+    const timer = setInterval(loadProjects, 15000);
+    document.addEventListener("visibilitychange", loadProjects);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", loadProjects); };
+  }, [tab]);
   return (
     <div className="h-full overflow-y-auto">
       <div className="flex overflow-x-auto items-center gap-1 border-b border-zinc-200/80 px-6 pt-4 dark:border-zinc-800">
-        {([["overview", "Overview", Activity], ["failures", "Failures", ShieldAlert]] as const).map(([id, label, Icon]) => (
+        {([["overview", "Overview", Activity], ["projects", "Projects", BriefcaseBusiness], ["teams", "Teams", Users], ["business", tl("Business"), BriefcaseBusiness], ["failures", "Failures", ShieldAlert]] as const).map(([id, label, Icon]) => (
           <button
             key={id}
             aria-pressed={tab === id}
@@ -26,7 +47,17 @@ export default function Dashboard() {
           </button>
         ))}
       </div>
-      {tab === "overview" ? <TaskOverview range={range} onRange={setRange} /> : <FailuresTab />}
+      {tab === "overview" && <TaskOverview range={range} onRange={setRange} />}
+      {tab === "projects" && <ProjectsOverview data={projects} error={projectError} onRefresh={loadProjects} onOpenProject={onOpenPipeline} />}
+      {tab === "teams" && <TeamsOverview onOpenTeam={onOpenTeam} />}
+      {tab === "business" && (
+        <div className="space-y-4 p-6">
+          <BusinessWorkbench team={BUSINESS_TEAM} />
+          <CommercialPanel />
+          <ProductionVerification />
+        </div>
+      )}
+      {tab === "failures" && <FailuresTab />}
     </div>
   );
 }

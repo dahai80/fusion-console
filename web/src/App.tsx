@@ -13,6 +13,7 @@ import TopBar from "./components/TopBar";
 import FeedbackToastHost from "./components/FeedbackToastHost";
 import CommandPalette from "./components/CommandPalette";
 import { buildPaletteItems } from "./lib/palette";
+import { teamHref } from "./lib/teamLink";
 import { useHotkeys } from "./hooks/useHotkeys";
 import { useLang, tl } from "./i18n";
 
@@ -244,7 +245,7 @@ function Shell() {
           />
         )}
         {page === "agents" && <AgentsSurface />}
-        {page === "dashboard" && <Dashboard />}
+        {page === "dashboard" && <Dashboard onOpenTeam={(team) => { window.location.href = teamHref(team); }} onOpenPipeline={() => setPage("pipeline")} />}
         {page === "pipeline" && <PipelinePage />}
         {page === "setup" && <SetupPage />}
         {feedbackOpen && (

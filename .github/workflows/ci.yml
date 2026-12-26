@@ -111,7 +111,11 @@ jobs:
             go test ./internal/harness -count=1
           done
       - name: Test updater artifact selection and verification
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+        run: |
+          # Stdlib unittest only (no pytest). The evidence-backed import leg
+          # skips itself when the in-tree fusion-evidence package is absent
+          # (workspace editable install, not on PyPI).
+          python3 -m unittest discover -s scripts -p 'test_*.py'
 
   cross-build:
     runs-on: ubuntu-latest
@@ -133,10 +137,8 @@ jobs:
           path: internal/server/webdist
       - name: Cross compile ${{ matrix.target }}
         run: ./scripts/build.sh ${{ matrix.target }}
-      - name: Include the matching harness sidecar
-        run: |
-          mkdir -p bin/sidecar
-          cp sidecar/harnessd.py bin/sidecar/
+      # No harness sidecar since v1.6 (c940eb4): the harness is a shared UDS
+      # client now; the stale copy step broke cross-build on every push.
       - uses: actions/upload-artifact@v4
         with:
           name: fusion-console-${{ matrix.target }}

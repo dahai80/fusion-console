@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Brain, CheckCircle, CirclePause, Clock, Download, ExternalLink, Loader2, Maximize2, Receipt, X, XCircle } from "lucide-react";
-import type { DispatchRun, HarnessReport } from "../api";
-import { api } from "../api";
+import type { DispatchRun } from "../api";
 import { artifactUrl, extractArtifactPaths } from "./artifactLinks";
 import DispatchBill from "./DispatchBill";
 import type { BrainActivity } from "./brainActivity";
@@ -136,47 +135,6 @@ export function DispatchCard({ run, liveDetail, actions, onExpand }: {
   </div>;
 }
 
-function DispatchGuardReport({ convId }: { convId: number }) {
-  const [report, setReport] = useState<HarnessReport | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    api.harnessReport(convId)
-      .then(rep => { if (!cancelled) setReport(rep); })
-      .catch(() => { /* guard off or sidecar down — section stays hidden */ });
-    return () => { cancelled = true; };
-  }, [convId]);
-  if (!report) return null;
-  const meter = report.snapshot.llm_meter ?? {};
-  const num = (key: string) => typeof meter[key] === "number" ? meter[key] as number : null;
-  const stats = [
-    ["LLM calls", num("calls")], ["Prompt tokens", num("prompt_tokens")],
-    ["Cache hit", num("cache_hit_rate") === null ? null : Math.round((meter.cache_hit_rate as number) * 100) + "%"],
-    ["Failures", num("failures")], ["Loops", num("loops_detected")],
-    ["Budget", report.snapshot.budget.limit > 0
-      ? `${report.snapshot.budget.spent.toLocaleString()} / ${report.snapshot.budget.limit.toLocaleString()}${report.snapshot.budget.exceeded ? " (exceeded)" : ""}`
-      : null],
-  ].filter(([, v]) => v !== null && v !== undefined) as [string, string | number][];
-  const runs = Object.entries(report.attribution.runs ?? {});
-  if (!stats.length && !runs.length) return null;
-  return <section className="dispatch-report">
-    <h3>{tl("Guard report")}</h3>
-    {stats.length > 0 && <dl className="dispatch-report-stats">
-      {stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-    </dl>}
-    {runs.map(([runId, run]) => <div key={runId} className="dispatch-report-run">
-      <div className="dispatch-report-run-head">
-        <strong>{runId}</strong>
-        {run.responsible_agent && <span className="dispatch-report-agent">{run.responsible_agent}</span>}
-        {(run.verdicts ?? []).map((v, i) => v.mode && <span key={i} className="dispatch-report-mode">{v.mode}</span>)}
-      </div>
-      {run.decisive_moment != null && Object.keys(run.decisive_moment).length > 0 &&
-        <p className="dispatch-report-decisive">{tl("Decisive:")} {JSON.stringify(run.decisive_moment)}</p>}
-      {(run.handoff_candidates?.length ?? 0) > 0 &&
-        <p className="dispatch-report-handoff">{tl("Handoff candidates:")} {run.handoff_candidates!.length}</p>}
-    </div>)}
-  </section>;
-}
-
 export function DispatchDetails({ run, liveDetail, initialShowBill = false, onClose, onConversation }: {
   run: DispatchRun; liveDetail?: string; initialShowBill?: boolean; onClose: () => void; onConversation?: () => void;
 }) {
@@ -239,7 +197,6 @@ export function DispatchDetails({ run, liveDetail, initialShowBill = false, onCl
           );
         })()}
         {showBill && run.work_item_id && <DispatchBill workItemId={run.work_item_id} />}
-        <DispatchGuardReport convId={run.conversation_id} />
       </div>
       <footer className="flex items-center gap-3">
         {/* Task-efficiency bill (issue #163): expands the work item's attempt

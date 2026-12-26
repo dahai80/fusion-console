@@ -258,3 +258,57 @@ func (c *Client) ToolAdmit(ctx context.Context, sessionID, user, tool string, ar
 	}
 	return admit, nil
 }
+
+// StopEvidenceReport is the contract-03 ST-04 four-item record the console
+// forwards to the harness authority (fusion-harness#474, #477; settlement
+// P3). Reason uses the console vocabulary ("cancel" | "timeout" |
+// "budget_cap"); ReportStopEvidence maps it onto the harness vocabulary.
+type StopEvidenceReport struct {
+	Reason      string
+	Receipt     string
+	Terminal    string
+	FinalCost   float64
+	SessionID   string
+	RequestedAt time.Time
+}
+
+// mapStopReason translates the console stop vocabulary onto the harness
+// contract reasons (cancel_or_timeout | budget_cap | natural).
+func mapStopReason(reason string) string {
+	switch reason {
+	case "budget_cap":
+		return "budget_cap"
+	default:
+		// "cancel" and "timeout" are both forced stops under the harness
+		// cancel_or_timeout reason.
+		return "cancel_or_timeout"
+	}
+}
+
+// ReportStopEvidence forwards one stop record to the harness daemon
+// (stop_evidence.report). The harness validates and journals it; the
+// returned Emitted flag is false for natural completion (nothing journaled).
+func (c *Client) ReportStopEvidence(ctx context.Context, r StopEvidenceReport) (struct {
+	OK      bool `json:"ok"`
+	Emitted bool `json:"emitted"`
+}, error,
+) {
+	var res struct {
+		OK      bool `json:"ok"`
+		Emitted bool `json:"emitted"`
+	}
+	params := map[string]any{
+		"reason":     mapStopReason(r.Reason),
+		"receipt":    r.Receipt,
+		"terminal":   r.Terminal,
+		"final_cost": r.FinalCost,
+		"session_id": r.SessionID,
+	}
+	if !r.RequestedAt.IsZero() {
+		params["requested_at"] = r.RequestedAt.Format(time.RFC3339)
+	}
+	if err := c.call(ctx, "stop_evidence.report", params, &res); err != nil {
+		return res, err
+	}
+	return res, nil
+}

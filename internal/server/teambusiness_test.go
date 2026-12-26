@@ -1,0 +1,946 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dahai80/fusion-console/internal/config"
+)
+
+type businessTestRole struct {
+	ID         string  `json:"id"`
+	Status     string  `json:"status"`
+	Evidence   string  `json:"evidence"`
+	RecordedAt *string `json:"recorded_at"`
+	HumanGate  string  `json:"human_gate"`
+	Artifact   *string `json:"artifact"`
+}
+
+type businessResponse struct {
+	Source    string             `json:"source"`
+	Team      string             `json:"team"`
+	FetchedAt string             `json:"fetched_at"`
+	Total     int                `json:"total"`
+	Returned  int                `json:"returned"`
+	Truncated bool               `json:"truncated"`
+	Leads     []businessTestLead `json:"leads"`
+	Roles     []businessTestRole `json:"roles"`
+	Warnings  []string           `json:"warnings"`
+}
+
+type businessTestLead struct {
+	CanonicalID string          `json:"canonical_id"`
+	Platform    string          `json:"platform"`
+	Title       string          `json:"title"`
+	URL         *string         `json:"url"`
+	Description string          `json:"description"`
+	Budget      json.RawMessage `json:"budget"`
+	Currency    *string         `json:"currency"`
+	CollectedAt *string         `json:"collected_at"`
+	Sources     []struct {
+		Kind       string  `json:"kind"`
+		RawFile    *string `json:"raw_file"`
+		RawSHA256  *string `json:"raw_sha256"`
+		ObservedAt *string `json:"observed_at"`
+	} `json:"sources"`
+	Stage      string `json:"stage"`
+	ProjectDir string `json:"project_dir"`
+	Analysis   *struct {
+		FitTier        *string  `json:"fit_tier"`
+		FitScore       *float64 `json:"fit_score"`
+		Recommendation *string  `json:"recommendation"`
+		AnalyzedAt     *string  `json:"analyzed_at"`
+	} `json:"analysis"`
+	Quote *struct {
+		Status       *string  `json:"status"`
+		Submission   *string  `json:"submission"`
+		Amount       *float64 `json:"amount"`
+		Currency     *string  `json:"currency"`
+		DurationDays *int64   `json:"duration_days"`
+		ApprovedBy   *string  `json:"approved_by"`
+		DraftedAt    *string  `json:"drafted_at"`
+	} `json:"quote"`
+}
+
+func writeBusinessEvidence(t *testing.T, s *Server, lines string) string {
+	t.Helper()
+	path := filepath.Join(s.cfg.Server.DataDir, "business-team", "scout", "unified_leads.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func getBusiness(t *testing.T, s *Server, cookie *http.Cookie, target string) (int, businessResponse, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	var out businessResponse
+	if w.Code == http.StatusOK {
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w.Code, out, w.Body.String()
+}
+
+func TestTeamBusinessRequiresAuthenticationAndTeam(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	req := httptest.NewRequest(http.MethodGet, "/api/team/business?team=freelancer-business", nil)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status=%d body=%s", w.Code, w.Body.String())
+	}
+	code, _, body := getBusiness(t, s, cookie, "/api/team/business")
+	if code != http.StatusBadRequest || !strings.Contains(body, "team required") {
+		t.Fatalf("missing team status=%d body=%s", code, body)
+	}
+}
+
+func TestTeamBusinessMissingEvidenceIsHonestEmpty(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Source != "empty" || out.Team != "freelancer-business" || len(out.Leads) != 0 {
+		t.Fatalf("empty status=%d body=%s", code, body)
+	}
+	ids := make([]string, 0, len(out.Roles))
+	for _, role := range out.Roles {
+		ids = append(ids, role.ID)
+		if role.Status != "not_started" || role.RecordedAt != nil || role.Artifact != nil {
+			t.Fatalf("empty role inferred completion: %+v", role)
+		}
+		if role.ID == "bidder" && role.HumanGate != "quote_approval_required" {
+			t.Fatalf("quote gate missing: %+v", role)
+		}
+	}
+	if strings.Join(ids, ",") != "lead,scout,analyst,bidder,builder,acceptor" {
+		t.Fatalf("role order=%v", ids)
+	}
+	if _, err := time.Parse(time.RFC3339, out.FetchedAt); err != nil {
+		t.Fatalf("invalid fetched_at: %v", err)
+	}
+}
+
+func TestTeamBusinessProjectsCanonicalEvidenceWithoutCommercialInference(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	longDescription := strings.Repeat("需求", 1300)
+	record := map[string]any{
+		"canonical_id": "freelancer:12345", "project_id": 12345,
+		"title": "Build a local dashboard", "description": longDescription,
+		"url":      "https://www.freelancer.com/projects/example/dashboard",
+		"currency": "USD", "budget": map[string]any{"minimum": 100, "maximum": 200, "currency": "USD"},
+		"collected_at": "2026-12-22T10:00:00Z", "raw_file": "/private/raw.json",
+		"authorization_code": "never-return", "token": "never-return",
+		"quote": 2400, "revenue": 9999, "delivery_status": "accepted",
+		"sources": map[string]any{
+			"api":   []any{map[string]any{"collected_at": "2026-12-22T10:00:00Z", "raw_file": "raw/api-page.json", "token": "never-return"}},
+			"email": []any{map[string]any{"observed_at": "2026-12-22T10:01:00Z", "raw_file": "raw/email/message.eml", "raw_sha256": strings.Repeat("a", 64), "authorization_code": "never-return"}},
+		},
+	}
+	emailOnly := map[string]any{
+		"canonical_id": "freelancer_email:one@example", "title": "Email-only project",
+		"description": "No API record yet", "sources": map[string]any{
+			"api": []any{}, "email": []any{map[string]any{"raw_file": "raw/email/only.eml", "raw_sha256": strings.Repeat("d", 64)}},
+		},
+	}
+	var lines strings.Builder
+	for _, item := range []map[string]any{record, emailOnly} {
+		encoded, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines.Write(encoded)
+		lines.WriteByte('\n')
+	}
+	path := writeBusinessEvidence(t, s, lines.String())
+	if err := os.Chtimes(path, time.Date(2026, 12, 22, 10, 2, 0, 0, time.UTC), time.Date(2026, 12, 22, 10, 2, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Source != "api" || len(out.Leads) != 2 || out.Total != 2 {
+		t.Fatalf("projection status=%d body=%s", code, body)
+	}
+	lead := out.Leads[0]
+	if lead.CanonicalID != "freelancer:12345" || lead.Stage != "scouted" || len(lead.Sources) != 2 || len([]rune(lead.Description)) > 2000 {
+		t.Fatalf("lead projection wrong: %+v", lead)
+	}
+	if lead.Budget == nil || lead.Currency == nil || *lead.Currency != "USD" {
+		t.Fatalf("observed commercial fields lost: %+v", lead)
+	}
+	for _, source := range lead.Sources {
+		if source.RawFile == nil || strings.Contains(*source.RawFile, "/") {
+			t.Fatalf("private path exposed: %+v", source)
+		}
+	}
+	if out.Leads[1].CanonicalID != "freelancer_email:one@example" || len(out.Leads[1].Sources) != 1 {
+		t.Fatalf("email-only identity lost: %+v", out.Leads[1])
+	}
+	for _, item := range out.Leads {
+		if item.Platform != "Freelancer" {
+			t.Fatalf("official platform not normalized: %+v", item)
+		}
+	}
+	if out.Roles[0].Status != "recorded" || out.Roles[1].Status != "recorded" {
+		t.Fatalf("lead/scout evidence not visible: %+v", out.Roles[:2])
+	}
+	for _, role := range out.Roles[2:] {
+		if role.Status != "not_started" || role.RecordedAt != nil || role.Artifact != nil {
+			t.Fatalf("downstream work inferred: %+v", role)
+		}
+	}
+	for _, forbidden := range []string{"never-return", "authorization_code", "revenue", "delivery_status", "/private/"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("forbidden evidence %q in %s", forbidden, body)
+		}
+	}
+}
+
+func TestTeamBusinessMalformedLineIsPartialAndVisible(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer:1\",\"project_id\":1,\"title\":\"Valid\",\"sources\":{\"api\":[{\"raw_file\":\"api.json\"}],\"email\":[]}}\nnot-json\n")
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Source != "partial" || len(out.Leads) != 1 || len(out.Warnings) == 0 {
+		t.Fatalf("malformed evidence status=%d body=%s", code, body)
+	}
+}
+
+func TestTeamBusinessInvalidIdentityDoesNotVanish(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	writeBusinessEvidence(t, s, "{\"canonical_id\":\"../../secret\",\"title\":\"Unsafe\",\"sources\":{}}\n")
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Source != "partial" || len(out.Leads) != 0 || len(out.Warnings) == 0 {
+		t.Fatalf("invalid identity status=%d body=%s", code, body)
+	}
+}
+
+func TestTeamBusinessUnreadableEvidenceFailsVisibly(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	path := writeBusinessEvidence(t, s, "")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Source != "offline" || len(out.Leads) != 0 || len(out.Warnings) == 0 {
+		t.Fatalf("unreadable evidence status=%d body=%s", code, body)
+	}
+}
+
+func TestTeamBusinessBoundsLeadsAndRejectsOtherTeams(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	var lines strings.Builder
+	for i := 0; i < 105; i++ {
+		lines.WriteString("{\"canonical_id\":\"freelancer_email:lead-")
+		lines.WriteString(strings.Repeat("x", 1))
+		lines.WriteString(string(rune('a' + i%26)))
+		lines.WriteString(string(rune('a' + i/26)))
+		lines.WriteString("\",\"title\":\"Lead\",\"sources\":{\"api\":[{\"raw_file\":\"api.json\"}],\"email\":[]}}\n")
+	}
+	writeBusinessEvidence(t, s, lines.String())
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Returned != 100 || out.Total != 105 || !out.Truncated || len(out.Warnings) == 0 {
+		t.Fatalf("bound status=%d body=%s", code, body)
+	}
+	code, _, body = getBusiness(t, s, cookie, "/api/team/business?team=pair")
+	if code != http.StatusNotFound || !strings.Contains(body, "workbench unavailable") {
+		t.Fatalf("other team status=%d body=%s", code, body)
+	}
+}
+
+func TestTeamBusinessDownstreamArtifactsPromoteStagesAndRoles(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	leadLine := "{\"canonical_id\":\"freelancer:777\",\"project_id\":777,\"title\":\"AI bot\",\"sources\":{\"api\":[{\"raw_file\":\"api.json\"}],\"email\":[]}}\n"
+	writeBusinessEvidence(t, s, leadLine)
+	analysisRoot := filepath.Join(s.cfg.Server.DataDir, "business-team", "analysis")
+	quoteRoot := filepath.Join(s.cfg.Server.DataDir, "business-team", "quotes")
+	if err := os.MkdirAll(analysisRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(quoteRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	analysis := map[string]any{
+		"schema_version": 1, "canonical_id": "freelancer:777",
+		"fit_tier": "strong", "fit_score": 11, "recommendation": "proceed_to_quote_draft",
+		"analyzed_at": "2026-12-22T14:00:00Z",
+	}
+	encoded, _ := json.Marshal(analysis)
+	if err := os.WriteFile(filepath.Join(analysisRoot, "freelancer_777.json"), encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || len(out.Leads) != 1 {
+		t.Fatalf("analysis read status=%d body=%s", code, body)
+	}
+	lead := out.Leads[0]
+	if lead.Stage != "analyzed" || lead.Analysis == nil || lead.Analysis.FitTier == nil || *lead.Analysis.FitTier != "strong" {
+		t.Fatalf("analysis not projected: %+v", lead)
+	}
+	if out.Roles[2].Status != "recorded" || out.Roles[2].Artifact == nil {
+		t.Fatalf("analyst role not promoted: %+v", out.Roles[2])
+	}
+	for _, idx := range []int{3, 4, 5} {
+		if out.Roles[idx].Status != "not_started" {
+			t.Fatalf("later role inferred: %+v", out.Roles[idx])
+		}
+	}
+
+	quote := map[string]any{
+		"schema_version": 1, "canonical_id": "freelancer:777",
+		"amount": 480.0, "currency": "USD", "duration_days": 7,
+		"approved_by": "dahai", "drafted_at": "2026-12-22T14:05:00Z",
+		"status": "draft_only", "submission": "not_submitted",
+	}
+	encoded, _ = json.Marshal(quote)
+	if err := os.WriteFile(filepath.Join(quoteRoot, "freelancer_777.json"), encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, body = getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK {
+		t.Fatalf("quote read status=%d body=%s", code, body)
+	}
+	lead = out.Leads[0]
+	if lead.Stage != "quote_drafted" || lead.Quote == nil || lead.Quote.Amount == nil || *lead.Quote.Amount != 480.0 {
+		t.Fatalf("quote not projected: %+v", lead)
+	}
+	if lead.Quote.Submission == nil || *lead.Quote.Submission != "not_submitted" {
+		t.Fatalf("submission status wrong: %+v", lead.Quote)
+	}
+	if out.Roles[3].Status != "recorded" || out.Roles[3].HumanGate != "quote_approval_required" {
+		t.Fatalf("bidder role not promoted with gate: %+v", out.Roles[3])
+	}
+	for _, idx := range []int{4, 5} {
+		if out.Roles[idx].Status != "not_started" {
+			t.Fatalf("builder/acceptor must remain not_started: %+v", out.Roles[idx])
+		}
+	}
+}
+
+func TestTeamBusinessAdvanceValidation(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"wrong team", `{"team":"other","stage":"analyst","lead_ids":["freelancer:1"]}`, "workbench unavailable"},
+		{"bad stage", `{"team":"freelancer-business","stage":"builder","lead_ids":["freelancer:1"]}`, "stage must be"},
+		{"empty ids", `{"team":"freelancer-business","stage":"analyst","lead_ids":[]}`, "lead_ids"},
+		{"bad id", `{"team":"freelancer-business","stage":"analyst","lead_ids":["bogus"]}`, "invalid canonical_id"},
+		{"bidder no approval", `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:1"],"amount":100,"duration_days":3,"pitch":"x"}`, "approved=true"},
+		{"bidder no amount", `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:1"],"approved":true,"approved_by":"u","duration_days":3,"pitch":"x"}`, "amount"},
+		{"bidder no duration", `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:1"],"approved":true,"approved_by":"u","amount":100,"pitch":"x"}`, "duration_days"},
+		{"bidder no pitch", `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:1"],"approved":true,"approved_by":"u","amount":100,"duration_days":3}`, "pitch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/team/business/advance", strings.NewReader(tc.body))
+			req.AddCookie(cookie)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, req)
+			if w.Code == http.StatusOK {
+				t.Fatalf("expected rejection for %s: %s", tc.name, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), tc.want) {
+				t.Fatalf("body missing %q: %s", tc.want, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestTeamBusinessAdvanceAnalystInvokesScript(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	leadLine := "{\"canonical_id\":\"freelancer:888\",\"project_id\":888,\"title\":\"AI bot\",\"sources\":{\"api\":[{\"raw_file\":\"api.json\"}],\"email\":[]}}\n"
+	writeBusinessEvidence(t, s, leadLine)
+	payload := `{"team":"freelancer-business","stage":"analyst","lead_ids":["freelancer:888"]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/team/business/advance", strings.NewReader(payload))
+	req.AddCookie(cookie)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("analyst advance status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp businessAdvanceResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Results) != 1 || resp.Results[0].CanonicalID != "freelancer:888" || resp.Results[0].Status != "analyzed" {
+		t.Fatalf("advance result wrong: %+v", resp)
+	}
+	analysisPath := filepath.Join(s.cfg.Server.DataDir, "business-team", "analysis", "freelancer_888.json")
+	if _, err := os.Stat(analysisPath); err != nil {
+		t.Fatalf("analysis file missing: %v", err)
+	}
+}
+
+func TestAnalystProviderEnvUsesGatewayKeyAndConfiguredModel(t *testing.T) {
+	s, _ := newTeamOperationsServer(t, "")
+	s.lookupGatewayKey = func(id string) (string, error) { return "test-gw-key", nil }
+	s.cfg.Business.ProviderID = "gw"
+	s.cfg.Business.Model = "glm-5.3-flash"
+	s.cfg.Provider = []config.Provider{
+		{ID: "gw", Type: "gateway", Enabled: true, BaseURL: "http://127.0.0.1:11432/v1", Model: "glm-5-default"},
+	}
+	env := s.analystProviderEnv()
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "FUSION_GATEWAY_URL=http://127.0.0.1:11432") {
+		t.Fatalf("gateway url missing/wrong: %v", env)
+	}
+	if !strings.Contains(joined, "FUSION_GATEWAY_API_KEY=test-gw-key") {
+		t.Fatalf("gateway key not propagated: %v", env)
+	}
+	if !strings.Contains(joined, "FUSION_ANALYST_MODEL=glm-5.3-flash") {
+		t.Fatalf("business.model not used: %v", env)
+	}
+}
+
+func TestAnalystProviderEnvFallsBackToProviderDefault(t *testing.T) {
+	s, _ := newTeamOperationsServer(t, "")
+	s.lookupGatewayKey = func(id string) (string, error) { return "test-gw-key", nil }
+	s.cfg.Provider = []config.Provider{
+		{ID: "gw", Type: "gateway", Enabled: true, BaseURL: "http://127.0.0.1:11432/v1", Model: "glm-5-default"},
+	}
+	env := s.analystProviderEnv()
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "FUSION_ANALYST_MODEL=glm-5-default") {
+		t.Fatalf("provider default model not used: %v", env)
+	}
+}
+
+func TestAnalystProviderEnvMissingKeyYieldsEmpty(t *testing.T) {
+	s, _ := newTeamOperationsServer(t, "")
+	s.lookupGatewayKey = func(id string) (string, error) { return "", os.ErrNotExist }
+	env := s.analystProviderEnv()
+	if len(env) != 0 {
+		t.Fatalf("expected empty env when gateway key missing, got %v", env)
+	}
+}
+
+func seedScoutedLead(t *testing.T, s *Server, canonicalID string) {
+	t.Helper()
+	var line string
+	if strings.HasPrefix(canonicalID, "freelancer:") {
+		pid := strings.TrimPrefix(canonicalID, "freelancer:")
+		line = "{\"canonical_id\":\"" + canonicalID + "\",\"project_id\":" + pid + ",\"title\":\"AI bot\",\"sources\":{\"api\":[{\"raw_file\":\"api.json\"}],\"email\":[]}}\n"
+	} else {
+		line = "{\"canonical_id\":\"" + canonicalID + "\",\"title\":\"AI bot\",\"sources\":{\"api\":[],\"email\":[{\"raw_file\":\"mail.eml\"}]}}\n"
+	}
+	writeBusinessEvidence(t, s, line)
+}
+
+func seedAnalyzedLead(t *testing.T, s *Server, canonicalID string) {
+	t.Helper()
+	seedScoutedLead(t, s, canonicalID)
+	analysisPath, _ := businessLiveArtifactPaths(s.cfg.Server.DataDir, canonicalID)
+	body := []byte(`{"canonical_id":"` + canonicalID + `","fit_tier":"strong","fit_score":0.9,"recommendation":"bid","summary":"s","analyzed_at":"2026-12-22T22:00:00Z","quote_suggestion":{"amount":480,"currency":"USD","duration_days":10,"pitch":"p","rationale":"r"}}`)
+	if err := os.MkdirAll(filepath.Dir(analysisPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(analysisPath, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedAnalyzedLeadWithCost(t *testing.T, s *Server, canonicalID string, amount, cost float64) {
+	t.Helper()
+	seedScoutedLead(t, s, canonicalID)
+	analysisPath, _ := businessLiveArtifactPaths(s.cfg.Server.DataDir, canonicalID)
+	body := []byte(`{"canonical_id":"` + canonicalID + `","fit_tier":"strong","fit_score":0.9,"recommendation":"bid","summary":"s","analyzed_at":"2026-12-22T22:00:00Z","quote_suggestion":{"amount":` + strconv.FormatFloat(amount, 'f', -1, 64) + `,"estimated_cost":` + strconv.FormatFloat(cost, 'f', -1, 64) + `,"currency":"USD","duration_days":10,"pitch":"p","rationale":"r"}}`)
+	if err := os.MkdirAll(filepath.Dir(analysisPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(analysisPath, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedQuoteDraftedLead(t *testing.T, s *Server, canonicalID string) {
+	t.Helper()
+	seedAnalyzedLead(t, s, canonicalID)
+	_, quotePath := businessLiveArtifactPaths(s.cfg.Server.DataDir, canonicalID)
+	body := []byte(`{"canonical_id":"` + canonicalID + `","status":"draft_only","amount":480,"currency":"USD","duration_days":10,"pitch":"p","approved_by":"dahai","drafted_at":"2026-12-22T22:01:00Z"}`)
+	if err := os.MkdirAll(filepath.Dir(quotePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(quotePath, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func postBusinessJSON(t *testing.T, s *Server, cookie *http.Cookie, target string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	req.AddCookie(cookie)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	return w
+}
+
+func TestReadBusinessAnalysisPassesEstimatedCost(t *testing.T) {
+	s, _ := newTestServerWithSocket(t, "")
+	seedAnalyzedLeadWithCost(t, s, "freelancer:40877696", 480, 150)
+	analysis := readBusinessAnalysis(s.cfg.Server.DataDir, "freelancer:40877696")
+	if analysis == nil || analysis.QuoteSuggestion == nil {
+		t.Fatal("analysis or quote_suggestion missing")
+	}
+	if analysis.QuoteSuggestion.EstimatedCost == nil || *analysis.QuoteSuggestion.EstimatedCost != 150 {
+		t.Fatalf("estimated_cost = %v, want 150", analysis.QuoteSuggestion.EstimatedCost)
+	}
+}
+
+func TestReadBusinessAnalysisEstimatedCostOptional(t *testing.T) {
+	s, _ := newTestServerWithSocket(t, "")
+	seedAnalyzedLead(t, s, "freelancer:40877696")
+	analysis := readBusinessAnalysis(s.cfg.Server.DataDir, "freelancer:40877696")
+	if analysis == nil || analysis.QuoteSuggestion == nil {
+		t.Fatal("analysis or quote_suggestion missing")
+	}
+	if analysis.QuoteSuggestion.EstimatedCost != nil {
+		t.Fatalf("estimated_cost = %v, want nil", *analysis.QuoteSuggestion.EstimatedCost)
+	}
+}
+
+func TestTeamBusinessRejectHappyPath(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_ids":["freelancer:40877696"],"reason":"budget too low","rejected_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/reject", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Results []struct {
+			CanonicalID string `json:"canonical_id"`
+			Status      string `json:"status"`
+			Detail      string `json:"detail"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Results) != 1 || out.Results[0].Status != "rejected" {
+		t.Fatalf("unexpected: %+v", out)
+	}
+	r, err := readBusinessRejectTombstone(s.cfg.Server.DataDir, "freelancer:40877696")
+	if err != nil || r == nil || r.Reason != "budget too low" {
+		t.Fatalf("tombstone: r=%v err=%v", r, err)
+	}
+}
+
+func TestTeamBusinessRejectSkipsWrongStage(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedScoutedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_ids":["freelancer:40877696"],"reason":"nope","rejected_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/reject", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Results []struct {
+			Status string `json:"status"`
+		} `json:"results"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Results) == 0 || out.Results[0].Status != "skipped" {
+		t.Fatalf("expected skipped, got %+v", out)
+	}
+}
+
+func TestTeamBusinessRejectIsIdempotent(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_ids":["freelancer:40877696"],"reason":"first","rejected_by":"dahai"}`
+	postBusinessJSON(t, s, cookie, "/api/team/business/reject", body)
+	body2 := `{"team":"freelancer-business","lead_ids":["freelancer:40877696"],"reason":"second","rejected_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/reject", body2)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Results []struct {
+			Status string `json:"status"`
+		} `json:"results"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Results) == 0 || out.Results[0].Status != "already_rejected" {
+		t.Fatalf("expected already_rejected, got %+v", out)
+	}
+}
+
+func TestTeamBusinessReworkWrongStageReturns400(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_id":"freelancer:40877696","reason":"redo","reworked_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/rework", body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestTeamBusinessReworkHappyPath(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_id":"freelancer:40877696","reason":"redo","reworked_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/rework", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	analysis, quote := businessLiveArtifactPaths(s.cfg.Server.DataDir, "freelancer:40877696")
+	if _, err := os.Stat(analysis); !os.IsNotExist(err) {
+		t.Fatalf("analysis should be cleared, err=%v", err)
+	}
+	if _, err := os.Stat(quote); !os.IsNotExist(err) {
+		t.Fatalf("quote should be cleared, err=%v", err)
+	}
+	root := businessHistoryRoot(s.cfg.Server.DataDir, "freelancer:40877696")
+	if _, err := os.Stat(filepath.Join(root, "v001", "rework.json")); err != nil {
+		t.Fatalf("rework audit missing: %v", err)
+	}
+}
+
+func TestTeamBusinessAnalystArchivesBeforeOverwrite(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:888")
+	payload := `{"team":"freelancer-business","stage":"analyst","lead_ids":["freelancer:888"]}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/advance", payload)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	root := businessHistoryRoot(s.cfg.Server.DataDir, "freelancer:888")
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected archived version, entries=%d err=%v", len(entries), err)
+	}
+}
+
+func TestTeamBusinessAnalystRefusesRejectedLead(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:888")
+	if err := writeBusinessRejectTombstone(s.cfg.Server.DataDir, "freelancer:888", "dahai", "nope", "analyzed", "v001"); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"team":"freelancer-business","stage":"analyst","lead_ids":["freelancer:888"]}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/advance", payload)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestTeamBusinessBidderRefusesRejectedLead(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:888")
+	if err := writeBusinessRejectTombstone(s.cfg.Server.DataDir, "freelancer:888", "dahai", "nope", "analyzed", "v001"); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:888"],"approved":true,"approved_by":"dahai","amount":100,"duration_days":3,"pitch":"x"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/advance", payload)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestTeamBusinessBidderRejectsMissingOwnershipBeforeQuoteArchive(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	s.businessOwnershipNow = func() time.Time { return time.Unix(testOwnershipNow, 0).UTC() }
+	seedQuoteDraftedLead(t, s, "freelancer:888")
+	_, quotePath := businessLiveArtifactPaths(s.cfg.Server.DataDir, "freelancer:888")
+	before, err := os.ReadFile(quotePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	s.scoutScriptRunner = func(ctx context.Context, script string, args ...string) (string, string, error) {
+		called = true
+		return "", "", nil
+	}
+	payload := `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:888"],"approved":true,"approved_by":"dahai","amount":100,"duration_days":3,"pitch":"x"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/advance", payload)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "ownership_missing") {
+		t.Fatalf("expected ownership conflict, got %d body=%s", w.Code, w.Body.String())
+	}
+	after, err := os.ReadFile(quotePath)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("quote changed or archived: err=%v", err)
+	}
+	history := filepath.Join(s.cfg.Server.DataDir, "business-team", "history", "freelancer_888")
+	if entries, err := os.ReadDir(history); err == nil && len(entries) != 0 {
+		t.Fatalf("quote archived despite missing ownership: %d entries", len(entries))
+	}
+	if called {
+		t.Fatal("bidder script ran despite missing ownership")
+	}
+}
+
+func TestTeamBusinessBidderRechecksOwnershipBeforeQuoteArchive(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	installDeliveryTestOwnership(t, s)
+	seedQuoteDraftedLead(t, s, "freelancer:888")
+	originalRequire := requireBusinessOwnershipForTest
+	t.Cleanup(func() { requireBusinessOwnershipForTest = originalRequire })
+	revoke := func() {
+		if _, err := s.revokeBusinessOwnership(BusinessOwnershipRevoke{
+			ResourceType: "freelancer_account",
+			ResourceKey:  "freelancer:authenticated-user",
+			Owner:        "test-operator",
+			Epoch:        1,
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	requireBusinessOwnershipForTest = func(server *Server, ctx context.Context, resourceType, resourceKey, action string) (BusinessLease, error) {
+		lease, err := originalRequire(server, ctx, resourceType, resourceKey, action)
+		revoke()
+		return lease, err
+	}
+	payload := `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:888"],"approved":true,"approved_by":"dahai","amount":100,"duration_days":3,"pitch":"x"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/advance", payload)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "ownership_revoked") {
+		t.Fatalf("expected revoked ownership conflict, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func getBusinessJSON(t *testing.T, s *Server, cookie *http.Cookie, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	return w
+}
+
+func TestTeamBusinessHistoryListsVersions(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40877696")
+	postBusinessJSON(t, s, cookie, "/api/team/business/rework",
+		`{"team":"freelancer-business","lead_id":"freelancer:40877696","reason":"redo","reworked_by":"dahai"}`)
+	w := getBusinessJSON(t, s, cookie,
+		"/api/team/business/history?team=freelancer-business&lead_id=freelancer:40877696")
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		CanonicalID string `json:"canonical_id"`
+		Versions    []struct {
+			Version     string `json:"version"`
+			HasAnalysis bool   `json:"has_analysis"`
+			HasQuote    bool   `json:"has_quote"`
+			Rework      *struct {
+				Reason string `json:"reason"`
+			} `json:"rework"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Versions) != 1 || out.Versions[0].Version != "v001" {
+		t.Fatalf("unexpected versions: %+v", out)
+	}
+	if !out.Versions[0].HasAnalysis || !out.Versions[0].HasQuote {
+		t.Fatalf("expected both artifacts in v001: %+v", out.Versions[0])
+	}
+	if out.Versions[0].Rework == nil || out.Versions[0].Rework.Reason != "redo" {
+		t.Fatalf("expected rework audit: %+v", out.Versions[0].Rework)
+	}
+}
+
+func TestTeamBusinessHistoryEmptyWhenNoHistory(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedScoutedLead(t, s, "freelancer:40877696")
+	w := getBusinessJSON(t, s, cookie,
+		"/api/team/business/history?team=freelancer-business&lead_id=freelancer:40877696")
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Versions []any `json:"versions"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Versions) != 0 {
+		t.Fatalf("expected empty versions, got %+v", out.Versions)
+	}
+}
+
+func TestTeamBusinessListIncludesRejectedCardAndStage(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:40877696")
+	if err := writeBusinessRejectTombstone(s.cfg.Server.DataDir,
+		"freelancer:40877696", "dahai", "nope", "analyzed", "v001"); err != nil {
+		t.Fatal(err)
+	}
+	w := getBusinessJSON(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Cards []struct {
+			Role  string `json:"role"`
+			Count int    `json:"count"`
+		} `json:"cards"`
+		Leads []struct {
+			CanonicalID string `json:"canonical_id"`
+			Stage       string `json:"stage"`
+			Rejected    *struct {
+				Reason string `json:"reason"`
+			} `json:"rejected"`
+		} `json:"leads"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	rejectedCard := -1
+	for _, c := range out.Cards {
+		if c.Role == "rejected" {
+			rejectedCard = c.Count
+		}
+	}
+	if rejectedCard != 1 {
+		t.Fatalf("expected rejected card count=1, got %d (cards=%+v body=%s)", rejectedCard, out.Cards, w.Body.String())
+	}
+	found := false
+	for _, l := range out.Leads {
+		if l.CanonicalID == "freelancer:40877696" {
+			found = true
+			if l.Stage != "rejected" || l.Rejected == nil || l.Rejected.Reason != "nope" {
+				t.Fatalf("lead mismatch: %+v", l)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("lead not in response")
+	}
+}
+
+func TestTeamBusinessRejectTraversalIDRejected(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	body := `{"team":"freelancer-business","lead_ids":["freelancer_email:../etc/passwd"],"reason":"nope","rejected_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/reject", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 with invalid result, got %d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Results []struct {
+			Status string `json:"status"`
+		} `json:"results"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Results) == 0 || out.Results[0].Status != "invalid" {
+		t.Fatalf("expected invalid, got %+v", out)
+	}
+}
+
+func TestTeamBusinessReworkTraversalIDRejected(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	body := `{"team":"freelancer-business","lead_id":"freelancer_email:a/b","reason":"nope","reworked_by":"dahai"}`
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/rework", body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestTeamBusinessHistoryTraversalIDRejected(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	w := getBusinessJSON(t, s, cookie, "/api/team/business/history?team=freelancer-business&lead_id=freelancer_email%3A..%2Fetc")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestTeamBusinessHistoryEmptyVersionsIsArray(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	w := getBusinessJSON(t, s, cookie, "/api/team/business/history?team=freelancer-business&lead_id=freelancer%3A99999999")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"versions":[]`) {
+		t.Fatalf("expected versions:[], got %s", w.Body.String())
+	}
+}
+
+func TestTeamBusinessConcurrentRejectIsIdempotent(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_ids":["freelancer:40877696"],"reason":"race","rejected_by":"dahai"}`
+	const workers = 8
+	results := make(chan string, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			w := postBusinessJSON(t, s, cookie, "/api/team/business/reject", body)
+			var out struct {
+				Results []struct {
+					Status string `json:"status"`
+				} `json:"results"`
+			}
+			json.Unmarshal(w.Body.Bytes(), &out)
+			if len(out.Results) > 0 {
+				results <- out.Results[0].Status
+			} else {
+				results <- "empty"
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	counts := map[string]int{}
+	for status := range results {
+		counts[status]++
+	}
+	if counts["rejected"] != 1 {
+		t.Fatalf("expected exactly one 'rejected', got counts=%v", counts)
+	}
+	if counts["already_rejected"] != workers-1 {
+		t.Fatalf("expected %d 'already_rejected', got counts=%v", workers-1, counts)
+	}
+}
+
+func TestTeamBusinessConcurrentReworkSingleWinner(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40877696")
+	body := `{"team":"freelancer-business","lead_id":"freelancer:40877696","reason":"redo","reworked_by":"dahai"}`
+	const workers = 6
+	codes := make(chan int, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			w := postBusinessJSON(t, s, cookie, "/api/team/business/rework", body)
+			codes <- w.Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	counts := map[int]int{}
+	for c := range codes {
+		counts[c]++
+	}
+	if counts[http.StatusOK] != 1 {
+		t.Fatalf("expected exactly one 200, got counts=%v", counts)
+	}
+}

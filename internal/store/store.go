@@ -93,6 +93,13 @@ func (s *Store) migrate() error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS team_display_names (
+			team TEXT NOT NULL,
+			member TEXT NOT NULL,
+			alias TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY(team, member)
+		)`,
 		`CREATE TABLE IF NOT EXISTS dispatch_runs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			conv_id INTEGER NOT NULL DEFAULT 0,

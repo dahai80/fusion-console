@@ -34,7 +34,7 @@ let vite;
 let browser;
 before(async () => {
   if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
-  vite = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  vite = await createServer({ root: new URL("..", import.meta.url).pathname, server: { host: "127.0.0.1", port: 0, hmr: false } });
   await vite.listen();
   browser = await chromium.launch();
 });

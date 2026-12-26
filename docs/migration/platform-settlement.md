@@ -1,0 +1,94 @@
+# Platform settlement — console cleanup inventory
+
+Status 2026-12-25: P1 fusion-evidence#1 ACCEPTED (library+CLI, HTTP surface deferred);
+P4 source ready fusion-commerce#19 ACCEPTED; P6 source ready fusion-channel#10 ACCEPTED;
+flow nodes ready fusion-flow#8 ACCEPTED; P3 fusion-harness#474 ACCEPTED (13/13 CAS +
+stop-evidence contract tests, suite 2039/2039, v0.74.0) and #477 ACCEPTED (contract-03
+terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
+(40/40 compliance crate incl. differential fuzz, fg-ipc/fg-store/pyo3, v0.2.0-rc.19).
+
+## Landed consumer cutovers (this branch)
+
+- P3 (Python, agent-studio 271a71c): StopEvidenceRecorder emits through the
+  harness LifecycleBus (`<studio_home>/stop_evidence_runs/<run_id>.jsonl`,
+  reason mapped agent_cancel_task/operator_cancel → cancel_or_timeout, unknown
+  fails visible, None final_cost → 0.0); enriched stop_evidence.jsonl stays as
+  the local projection (executor/run_id).
+- P3 (Go, console 33b16ed): EventStopEvidence forwards through
+  `stop_evidence.report` on the harness daemon UDS (internal/harness client,
+  cancel/timeout → cancel_or_timeout); forwarding failure never fails the
+  run — the log line keeps the local record. Verified end to end after
+  fusion-harness#482 fixed the daemon journal sink (v0.75.1): a daemon
+  started with `--jsonl-dir`/`FUSION_HARNESS_JSONL_DIR` returns
+  `{ok, emitted: true}` and the contract-03 record lands in the LifecycleBus
+  journal. Deploy harness with the jsonl sink wherever stop-evidence
+  consumers run.
+- P2 Python (console 3af995c): `filter_scope_blocked` consults the guard daemon
+  (fg-pyo3 NativeGuardClient); guard unavailability fails closed via
+  ImportPaused; deprecated local duplicate kept behind `--scope-admit legacy`.
+- P2 Go (console 0ce5051): `PilotAdmitLead` consults the guard-backed
+  ScopeGate (internal/guard UDS client, FUSION_GUARD_SHARED_SECRET); nil gate
+  or gate error = blocked_scope fail closed. Requires a running guard daemon
+  wherever pilot intake is used.
+- P2 E2E fixes (console 470e227): the lead projection now forwards
+  `model_scope` to the guard authority (it previously dropped the field, so
+  every acquisition ruled unknown_scope), `build_guard_admit` defaults tenant
+  to `default` (matches the Go client and the daemon bootstrap) and takes
+  `socket_path` for parity with `GuardConfig.SocketPath`.
+- P5 (console 7c075b2): commercial ownership routes (`GET
+  /api/business/ownership`, `POST /api/business/ownership/issue`) cut over to
+  the fusion-identity ownership plane (dahai80/fusion-identity#137) when
+  `config.identity.base_url` is set — missing resource is a structured
+  `ownership_missing` at HTTP 200 (red-team defect fixed), epoch regression
+  relays 409 `epoch_below_floor`. Unconfigured consoles keep the legacy
+  factory-ai proxy until the factory-ai side retires (factory-ai#21).
+
+## Completed upstream
+
+| Phase | Issue | Status |
+|---|---|---|
+| P1 evidence | dahai80/fusion-evidence#1 | accepted (35/35, CLI tamper/resume proven) |
+| P4 commerce | dahai80/fusion-commerce#19 | accepted (7 contract cases + idempotent bind) |
+| P6 channel | dahai80/fusion-channel#10 | accepted (252 tests; scout source, email IMAP, ntfy sink, ingest) |
+| P7 flow nodes | dahai80/fusion-flow#8 | accepted (127 tests, 90.5% cov; admit/gate/evidence/scout nodes) |
+
+## Open upstream blockers
+
+| Gate | Blocker | Tracking |
+|---|---|---|
+| P1 leg A: evidence service surface | RESOLVED 2026-12-25 — UDS JSON-RPC shipped v0.1.1 (a7adac2), verified+accepted live (append/verify/status + -32001 auth probes) | dahai80/fusion-evidence#2 (closed) |
+| P1 leg B: console pilot_import importer cutover | RESOLVED 2026-12-25 — evidence#3 shipped v0.1.2 (ImportResult + migrate_pilot_state); `migrate_pilot_state` defect found+fixed upstream (branch fix/pilot-state-migration f723b42); console cutover `--evidence-state` landed df3197f (35 pytest + 277 unittest green, parity checked) | dahai80/fusion-evidence#3 (closed) |
+| P1 leg C: factory-ai blob-store cutover | service `evidence.publish/recover` lack tenant scope, hold_refs[], declared sha256, typed RecoveryReport — a swap drops legal-hold protection | dahai80/fusion-evidence#4 (blob-store contract) |
+| P7 leg: gateway-registered factory-ai surface | factory-ai daemon is UDS JSON-RPC only; gateway is TCP HTTP and cannot register it | dahai80/factory-ai#27 (TCP HTTP control-plane + gateway registration) |
+| P7 leg: cowork factory-ring DAG template | no upstream template exists; console bids/delivery/watch Go orchestration (~150K) cuts over only after it is live | dahai80/fusion-cowork#902 (factory-ring template consuming fusion-flow#8 nodes) |
+
+
+Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
+
+Principle: nothing in use is deleted before its replacement service is live; each
+deletion lands in the same commit as the new service call, with suites green.
+
+## Deprecation markers added (this commit)
+
+| Site | Target | Issue |
+|---|---|---|
+| `internal/server/businesspilot.go` `materialScopeBlocked` | fusion-guard material gate | dahai80/fusion-guard#62 |
+| `internal/agent/stop.go` stop evidence | fusion-harness lifecycle hook | dahai80/fusion-harness#474 |
+| `scripts/pilot_import.py` `filter_scope_blocked` / `_scope_block_reason` | fusion-guard + fusion-evidence | fusion-guard#62, fusion-evidence#1 |
+
+## Pending deletions (gated)
+
+| Item | Trigger |
+|---|---|
+| `pilotReviews` in-memory tracker | P3: harness gates + evidence persistence |
+| EV client-side authority (`web/src/business/ev.ts` computes) | P4: commerce quote API (UI keeps rendering only) |
+| `scripts/freelancer_scout.py` loop | P6: channel source + flow template |
+| `internal/server/businessnotify.go` | P6: channel sink |
+| `businessbids/delivery/watch` orchestration (~150K source) | P7: cowork DAG template |
+| `businesscommercialclient.go` + `pipelineclient.go` direct proxies | P7: gateway-registered factory-ai surface |
+| `businessownership.go` verification logic | P5: identity ownership API |
+
+## Known defects fixed by the migration
+
+- `ownership.get` 502 on missing resource (red-team audit 2026-12-25) -> structured
+  `ownership_missing` via fusion-identity (P5, dahai80/fusion-identity#137).
