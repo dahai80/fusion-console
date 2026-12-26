@@ -420,6 +420,12 @@ type CoworkConfig struct {
 	// message is delivered (spec: execution belongs to cowork, state to
 	// agent-studio). Explicit only — empty means no execution dispatch.
 	TeamSessionWorkflowID string `json:"team_session_workflow_id"`
+	// BusinessWorkflowID is the cowork workflow dispatched for the business
+	// factory ring when Features.BusinessCoworkDispatch is on (settlement P7:
+	// the upstream factory_ring template, built-in since cowork v0.5.196).
+	// Explicit only — enabling the flag without a real workflow id is a
+	// configuration error, never a silent legacy fallback.
+	BusinessWorkflowID string `json:"business_workflow_id"`
 }
 
 // DefaultCoworkSocketPath is the fallback socket when no config is present.
@@ -479,13 +485,14 @@ func DefaultFactoryAI() FactoryAIConfig {
 // All flags default to false (safe off) so that existing behavior is
 // preserved until the corresponding upstream dependency lands.
 type FeaturesConfig struct {
-	CoworkDispatch bool `json:"cowork_dispatch"` // route chat to cowork dispatch instead of internal planner
-	ManagedAgent   bool `json:"managed_agent"`   // gate dispatched claude-family runs through the managed PreToolUse hook (harness tool_admit)
+	CoworkDispatch         bool `json:"cowork_dispatch"`          // route chat to cowork dispatch instead of internal planner
+	BusinessCoworkDispatch bool `json:"business_cowork_dispatch"` // route the business ring (scout/award/watch) to a cowork factory_ring dispatch instead of the legacy Go orchestration
+	ManagedAgent           bool `json:"managed_agent"`            // gate dispatched claude-family runs through the managed PreToolUse hook (harness tool_admit)
 }
 
 // DefaultFeatures returns safe defaults: all flags off.
 func DefaultFeatures() FeaturesConfig {
-	return FeaturesConfig{CoworkDispatch: false, ManagedAgent: false}
+	return FeaturesConfig{CoworkDispatch: false, BusinessCoworkDispatch: false, ManagedAgent: false}
 }
 
 type Config struct {
