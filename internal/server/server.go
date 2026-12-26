@@ -3,7 +3,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -31,36 +30,35 @@ type Server struct {
 	store                  *store.Store
 	models                 *chat.ModelList
 	agents                 map[string]agent.Adapter
-	agentSema              chan struct{}                                                                    // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
-	approvals              sync.Map                                                                         // confirm-mode dispatch gates: id -> chan bool
-	turns                  chatTurnRegistry                                                                 // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
-	harness                *harness.Client                                                                  // shared fusion-harness service client (usage.query / gates.query / tool_admit)
-	lookupGatewayKey       func(string) (string, error)                                                     // test seam over config.GetAPIKey (#147)
-	lookupNtfyToken        func(string) (string, error)                                                     // test seam over the business ntfy keychain read
-	scoutScriptRunner      func(ctx context.Context, script string, args ...string) (string, string, error) // test seam over runBusinessScript for the scout tick
-	notifyCalls            []businessNotifyCall                                                             // test-only capture of business notifications (nil in production)
-	autoToken              string                                                                           // one-time auto-login token for --open; empty = disabled
-	ragInstall             ragInstallState                                                                  // background fusion-rag install job (zero value = idle)
-	studioInstall          ragInstallState                                                                  // background agent-studio install job (same job-state shape)
-	codeInstall            ragInstallState                                                                  // background fusion-code install job (same job-state shape)
-	memoryInstall          ragInstallState                                                                  // background fusion-memory install job (same job-state shape)
-	runs                   workerRuns                                                                       // live worker dispatch registry (busy/idle + current task)
-	bg                     dispatchRegistry                                                                 // background dispatch runs (queued/running/done)
-	dispatchTok            string                                                                           // loopback secret for MCP background-dispatch handoff
-	team                   teamDialer                                                                       // agent-studio team observer (poller + snapshot cache)
-	pipeSetup              pipelineSetupState                                                               // Pipeline one-click setup job + supervisor
-	factoryAI              *factoryAIClient                                                                 // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
-	cowork                 *coworkClient                                                                    // fusion-cowork dispatch UDS proxy (v1.6 orchestration handoff)
-	verMu                  sync.Mutex                                                                       // guards verLast + verCache (CLI version fingerprint)
-	verLast                map[string]string                                                                // agent name -> last-seen CLI version
-	verCache               map[string]verCacheEntry                                                         // command -> --version result (TTL)
-	gwAdmin                gatewayAdminSession                                                              // shared, cached gateway admin login (lockout-safe)
-	catMu                  sync.Mutex                                                                       // guards catalog cache (model-catalog reachability)
-	catCache               []modelCatalogItem                                                               // nil = cache empty
-	catAt                  time.Time                                                                        // when the cache was filled
-	marketMu               sync.Mutex                                                                       // guards marketCache (fusion-skills registry)
-	marketCache            *marketRegistry                                                                  // nil = never fetched
-	businessLockShards     [maxBusinessLeadLocks]sync.Mutex                                                 // fixed sharded per-lead mutex table (bounded memory, no eviction races)
+	agentSema              chan struct{}                    // bounded concurrent worker slots (was a host-wide mutex: every dispatch serialized behind one subprocess)
+	approvals              sync.Map                         // confirm-mode dispatch gates: id -> chan bool
+	turns                  chatTurnRegistry                 // latest streamed chat/agent turn per conversation (reconnect after a dropped stream)
+	harness                *harness.Client                  // shared fusion-harness service client (usage.query / gates.query / tool_admit)
+	lookupGatewayKey       func(string) (string, error)     // test seam over config.GetAPIKey (#147)
+	lookupNtfyToken        func(string) (string, error)     // test seam over the business ntfy keychain read
+	notifyCalls            []businessNotifyCall             // test-only capture of business notifications (nil in production)
+	autoToken              string                           // one-time auto-login token for --open; empty = disabled
+	ragInstall             ragInstallState                  // background fusion-rag install job (zero value = idle)
+	studioInstall          ragInstallState                  // background agent-studio install job (same job-state shape)
+	codeInstall            ragInstallState                  // background fusion-code install job (same job-state shape)
+	memoryInstall          ragInstallState                  // background fusion-memory install job (same job-state shape)
+	runs                   workerRuns                       // live worker dispatch registry (busy/idle + current task)
+	bg                     dispatchRegistry                 // background dispatch runs (queued/running/done)
+	dispatchTok            string                           // loopback secret for MCP background-dispatch handoff
+	team                   teamDialer                       // agent-studio team observer (poller + snapshot cache)
+	pipeSetup              pipelineSetupState               // Pipeline one-click setup job + supervisor
+	factoryAI              *factoryAIClient                 // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
+	cowork                 *coworkClient                    // fusion-cowork dispatch UDS proxy (v1.6 orchestration handoff)
+	verMu                  sync.Mutex                       // guards verLast + verCache (CLI version fingerprint)
+	verLast                map[string]string                // agent name -> last-seen CLI version
+	verCache               map[string]verCacheEntry         // command -> --version result (TTL)
+	gwAdmin                gatewayAdminSession              // shared, cached gateway admin login (lockout-safe)
+	catMu                  sync.Mutex                       // guards catalog cache (model-catalog reachability)
+	catCache               []modelCatalogItem               // nil = cache empty
+	catAt                  time.Time                        // when the cache was filled
+	marketMu               sync.Mutex                       // guards marketCache (fusion-skills registry)
+	marketCache            *marketRegistry                  // nil = never fetched
+	businessLockShards     [maxBusinessLeadLocks]sync.Mutex // fixed sharded per-lead mutex table (bounded memory, no eviction races)
 	businessAccountLocksMu sync.Mutex
 	businessAccountLocks   map[string]*businessOwnershipLock
 	businessOwnershipNow   func() time.Time

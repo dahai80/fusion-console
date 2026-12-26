@@ -4,16 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/dahai80/fusion-console/internal/agent"
 )
 
 const testOwnershipNow = int64(1800000000)
@@ -251,113 +246,6 @@ func TestDelayedWatcherCannotExecuteAfterOwnershipChange(t *testing.T) {
 	}
 }
 
-func TestValidOwnershipPreservesAutomaticBuilder(t *testing.T) {
-	s, cookie := newTeamOperationsServer(t, "")
-	s.businessOwnershipNow = func() time.Time { return time.Unix(testOwnershipNow, 0).UTC() }
-	if _, err := s.claimBusinessOwnership(BusinessOwnershipClaim{ResourceType: "freelancer_account", ResourceKey: "freelancer:authenticated-user", Owner: "console-operator", Epoch: 1, TTL: time.Hour}); err != nil {
-		t.Fatal(err)
-	}
-	seedQuoteDraftedLead(t, s, "freelancer:40879237")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/api/projects/0.1/bids/" {
-			_, _ = w.Write([]byte(`{"result":{"id":777,"status":"active"}}`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "/bids/") && r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{"result":{"id":777,"status":"awarded"}}`))
-			return
-		}
-		writeTestFreelancerRead(t, w, r)
-	}))
-	defer srv.Close()
-	restoreClient := overrideFreelancerClient(s, srv.URL, "test-token")
-	defer restoreClient()
-	adapter := &countingOwnershipBuilder{}
-	restoreAdapter := overrideBuilderAdapter(s, adapter)
-	defer restoreAdapter()
-	w := postBusinessJSON(t, s, cookie, "/api/team/business/bid", `{"canonical_id":"freelancer:40879237","approved":true,"approved_by":"reviewer","amount":100,"duration_days":2,"pitch":"p"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("bid submit failed: %d %s", w.Code, w.Body.String())
-	}
-	outcomes := s.businessAwardTick(context.Background())
-	if len(outcomes) != 1 || !outcomes[0].Awarded {
-		t.Fatalf("outcomes = %+v", outcomes)
-	}
-	if adapter.calls != 1 {
-		t.Fatalf("Builder calls = %d, want one", adapter.calls)
-	}
-}
-
-func TestBusinessAwardTickWaitsForAccountSerialization(t *testing.T) {
-	s, cookie := newTeamOperationsServer(t, "")
-	s.businessOwnershipNow = func() time.Time { return time.Unix(testOwnershipNow, 0).UTC() }
-	if _, err := s.claimBusinessOwnership(BusinessOwnershipClaim{ResourceType: "freelancer_account", ResourceKey: "freelancer:authenticated-user", Owner: "console-operator", Epoch: 1, TTL: time.Hour}); err != nil {
-		t.Fatal(err)
-	}
-	seedQuoteDraftedLead(t, s, "freelancer:40879237")
-	bidPollEntered := make(chan struct{})
-	releaseBidPoll := make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(releaseBidPoll) }) }
-	defer release()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/api/projects/0.1/bids/" {
-			_, _ = w.Write([]byte(`{"result":{"id":777,"status":"active"}}`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "/bids/") && r.Method == http.MethodGet {
-			close(bidPollEntered)
-			<-releaseBidPoll
-			_, _ = w.Write([]byte(`{"result":{"id":777,"status":"awarded"}}`))
-			return
-		}
-		writeTestFreelancerRead(t, w, r)
-	}))
-	defer srv.Close()
-	restoreClient := overrideFreelancerClient(s, srv.URL, "test-token")
-	defer restoreClient()
-	adapter := &countingOwnershipBuilder{}
-	restoreAdapter := overrideBuilderAdapter(s, adapter)
-	defer restoreAdapter()
-	w := postBusinessJSON(t, s, cookie, "/api/team/business/bid", `{"canonical_id":"freelancer:40879237","approved":true,"approved_by":"reviewer","amount":100,"duration_days":2,"pitch":"p"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("bid submit failed: %d %s", w.Code, w.Body.String())
-	}
-	done := make(chan []awardTickOutcome, 1)
-	go func() { done <- s.businessAwardTick(context.Background()) }()
-	select {
-	case <-bidPollEntered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("award poll never started")
-	}
-	acquired := make(chan error, 1)
-	go func() {
-		unlock, err := s.lockBusinessAccountChecked("freelancer:authenticated-user")
-		if err == nil {
-			unlock()
-		}
-		acquired <- err
-	}()
-	select {
-	case <-acquired:
-		t.Fatal("account lock acquired while award poll was executing: watcher award check is not account-serialized")
-	case <-time.After(100 * time.Millisecond):
-	}
-	release()
-	var outcomes []awardTickOutcome
-	select {
-	case outcomes = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("award tick did not finish")
-	}
-	if len(outcomes) != 1 || !outcomes[0].Awarded {
-		t.Fatalf("outcomes = %+v", outcomes)
-	}
-	if adapter.calls != 1 {
-		t.Fatalf("Builder calls = %d, want one", adapter.calls)
-	}
-}
-
 func TestAccountMutexSpansDifferentProjects(t *testing.T) {
 	s := ownershipTestServer(t)
 	unlockFirst, err := s.lockBusinessAccountChecked("freelancer:authenticated-user")
@@ -534,19 +422,4 @@ func TestBusinessOwnershipRecordStrictFields(t *testing.T) {
 	if got := ownershipErrorCode(t, s.guardBusinessExecution(context.Background(), "freelancer_account", "freelancer:authenticated-user", "bid")); got != "ownership_malformed" {
 		t.Fatalf("strict fields denial = %q", got)
 	}
-}
-
-type countingOwnershipBuilder struct{ calls int }
-
-func (b *countingOwnershipBuilder) Name() string { return "fusion-code" }
-func (b *countingOwnershipBuilder) Detect() bool { return true }
-func (b *countingOwnershipBuilder) Run(ctx context.Context, opts agent.RunOpts) (<-chan agent.Event, error) {
-	b.calls++
-	if err := os.WriteFile(filepath.Join(opts.Workdir, "deliverables.json"), []byte(`{"files":[]}`), 0o600); err != nil {
-		return nil, err
-	}
-	events := make(chan agent.Event, 1)
-	events <- agent.Event{Type: agent.EventDone}
-	close(events)
-	return events, nil
 }

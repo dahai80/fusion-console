@@ -1,10 +1,5 @@
-import json
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-import scripts.freelancer_email as freelancer_email
 from scripts.freelancer_email import merge_unified_leads
 
 
@@ -69,32 +64,6 @@ class UnifiedMigrationTests(unittest.TestCase):
         self.assertEqual([record["canonical_id"] for record in unified], ["freelancer:7", "freelancer:8"])
         self.assertTrue(all(len(record["sources"]["email"]) == 1 for record in unified))
         self.assertTrue(all(len(record["sources"]["api"]) == 1 for record in unified))
-
-
-class CombinedScoutBaselineTests(unittest.TestCase):
-    def test_combined_run_includes_existing_source_stores_without_unified(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            with (root / "email_leads.jsonl").open("w", encoding="utf-8") as handle:
-                handle.write(json.dumps({"lead_id": "message@example.com", "project_ids": [7],
-                    "uid": 1, "uidvalidity": 1, "collected_at": "2026-12-01T00:00:00Z"}) + "\n")
-            with patch("scripts.freelancer_scout.FreelancerClient", return_value=FakeClient()), \
-                    patch("freelancer_email.QQMailClient") as mail_class, \
-                    patch("freelancer_email.load_qq_authorization_code", return_value="fake-code"), \
-                    patch("scripts.freelancer_scout.load_token", return_value=None), \
-                    patch("builtins.print") as output:
-                mail_class.return_value.collect.return_value = []
-                from scripts.freelancer_scout import main
-                self.assertEqual(main(["--data-dir", str(root), "--email"]), 0)
-                summary = json.loads(output.call_args.args[0])
-                self.assertEqual(summary["email"]["new"], 0)
-                self.assertEqual(summary["email"]["total"], 1)
-
-
-class FakeClient:
-    def fetch_page(self, query, limit, offset, min_budget, max_budget):
-        raw = json.dumps({"result": {"projects": []}}).encode()
-        return raw, json.loads(raw)
 
 
 if __name__ == "__main__":

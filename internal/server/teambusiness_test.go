@@ -670,11 +670,6 @@ func TestTeamBusinessBidderRejectsMissingOwnershipBeforeQuoteArchive(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	called := false
-	s.scoutScriptRunner = func(ctx context.Context, script string, args ...string) (string, string, error) {
-		called = true
-		return "", "", nil
-	}
 	payload := `{"team":"freelancer-business","stage":"bidder","lead_ids":["freelancer:888"],"approved":true,"approved_by":"dahai","amount":100,"duration_days":3,"pitch":"x"}`
 	w := postBusinessJSON(t, s, cookie, "/api/team/business/advance", payload)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "ownership_missing") {
@@ -687,9 +682,6 @@ func TestTeamBusinessBidderRejectsMissingOwnershipBeforeQuoteArchive(t *testing.
 	history := filepath.Join(s.cfg.Server.DataDir, "business-team", "history", "freelancer_888")
 	if entries, err := os.ReadDir(history); err == nil && len(entries) != 0 {
 		t.Fatalf("quote archived despite missing ownership: %d entries", len(entries))
-	}
-	if called {
-		t.Fatal("bidder script ran despite missing ownership")
 	}
 }
 

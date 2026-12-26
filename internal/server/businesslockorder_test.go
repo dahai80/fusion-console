@@ -23,7 +23,6 @@ func TestWatcherBidReconcileDeliveryLockOrder(t *testing.T) {
 		{"businessbids.go", "handleTeamBusinessAwardCheck"},
 		{"businessdelivery.go", "handleTeamBusinessDeliveryConfirm"},
 		{"businessbuilder.go", "handleTeamBusinessBuilderRun"},
-		{"businesswatch.go", "businessAwardTick"},
 	}
 	for _, test := range tests {
 		t.Run(test.function, func(t *testing.T) {

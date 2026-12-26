@@ -2,8 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -197,36 +195,6 @@ func buildBusinessDailyReport(dataDir, day string) businessDailyReport {
 		}
 	}
 	return rep
-}
-
-// writeDailyBusinessReportFor renders the report for one UTC day into
-// business-team/reports/daily-<day>.json and pushes one ntfy notification
-// the first time the file is created (rewrites stay silent).
-func (s *Server) writeDailyBusinessReportFor(day string) error {
-	rep := buildBusinessDailyReport(s.cfg.Server.DataDir, day)
-	data, err := json.MarshalIndent(rep, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(s.cfg.Server.DataDir, "business-team", "reports")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, "daily-"+day+".json")
-	_, statErr := os.Stat(path)
-	isNew := os.IsNotExist(statErr)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	log.Printf("server: business daily report written day=%s leads=%d quotes=%d won=%d builders=%d", day, rep.NewLeads, rep.QuotesSubmitted, rep.QuotesWon, rep.BuilderCompleted)
-	if isNew {
-		s.notifyBusiness("daily_report", "Business daily report", fmt.Sprintf("%s: %d new lead(s), %d quote(s) submitted, %d won, %d builder run(s) finished", day, rep.NewLeads, rep.QuotesSubmitted, rep.QuotesWon, rep.BuilderCompleted))
-	}
-	return nil
 }
 
 func (s *Server) handleTeamBusinessDailyReport(w http.ResponseWriter, r *http.Request) {

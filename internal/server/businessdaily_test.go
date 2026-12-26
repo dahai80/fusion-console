@@ -93,31 +93,6 @@ func TestBusinessDailyEvidenceFirstSeenSurvivesRescrapeAndDuplicateRows(t *testi
 	}
 }
 
-func TestDailyReportWrittenAndNotifiedOncePerDay(t *testing.T) {
-	s, _ := newTestServerWithSocket(t, "")
-	s.notifyCalls = []businessNotifyCall{}
-	day := "2026-12-23"
-	seedDailyEvents(t, s, "freelancer_7001_alpha", []string{
-		`{"action":"bid_submitted","canonical_id":"freelancer:7001","ts":"` + day + `T02:00:00Z"}`,
-	})
-	if err := s.writeDailyBusinessReportFor(day); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(s.cfg.Server.DataDir, "business-team", "reports", "daily-"+day+".json")
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("report file missing: %v", err)
-	}
-	if len(s.notifyCalls) != 1 {
-		t.Fatalf("notify calls = %d, want 1 on first write", len(s.notifyCalls))
-	}
-	if err := s.writeDailyBusinessReportFor(day); err != nil {
-		t.Fatal(err)
-	}
-	if len(s.notifyCalls) != 1 {
-		t.Fatalf("notify calls = %d, want still 1 on rewrite", len(s.notifyCalls))
-	}
-}
-
 func TestDailyReportRoute(t *testing.T) {
 	s, cookie := newTestServerWithSocket(t, "")
 	seedDailyEvents(t, s, "freelancer_7001_alpha", []string{
