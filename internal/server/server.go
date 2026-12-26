@@ -114,7 +114,7 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 	})
 	s.factoryAI = &factoryAIClient{cfg: cfg}
 	if cfg.FactoryAI.Enabled {
-		log.Printf("server: factory-ai client enabled (socket=%s)", factoryAISocketPath(cfg))
+		log.Printf("server: factory-ai client enabled (rpc=%s lifecycle_socket=%s)", factoryAIURL(cfg), factoryAISocketPath(cfg))
 	}
 	s.cowork = &coworkClient{cfg: cfg}
 	if cfg.Features.CoworkDispatch {

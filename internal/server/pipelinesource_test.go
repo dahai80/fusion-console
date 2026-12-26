@@ -23,7 +23,7 @@ func TestPipelineSourceBrowsePassthrough(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("GET", "/api/pipeline/source/client@example.com/browse", nil)
 	req.SetPathValue("id", "client@example.com")
 	rec := httptest.NewRecorder()
@@ -61,7 +61,7 @@ func TestPipelineSourceBrowseLimit(t *testing.T) {
 		}
 		return rpcResult(`{"source":"manual","kind":"manual","items":[],"note":"queue rows"}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("GET", "/api/pipeline/source/manual/browse?limit=7", nil)
 	req.SetPathValue("id", "manual")
 	rec := httptest.NewRecorder()
@@ -110,7 +110,7 @@ func TestPipelineSourceBrowseRPCErrorFailsVisible(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32602, "rpc: source.browse: unknown source \"ghost\"")
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("GET", "/api/pipeline/source/ghost/browse", nil)
 	req.SetPathValue("id", "ghost")
 	rec := httptest.NewRecorder()
@@ -132,7 +132,7 @@ func TestPipelineSourceIngestPassthrough(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("POST", "/api/pipeline/source/client@example.com/ingest", strings.NewReader(`{"uid":102}`))
 	req.SetPathValue("id", "client@example.com")
 	rec := httptest.NewRecorder()
@@ -157,7 +157,7 @@ func TestPipelineSourceIngestDaemonError(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "ingest: email has no Message-ID")
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("POST", "/api/pipeline/source/x/ingest", strings.NewReader(`{"uid":7}`))
 	req.SetPathValue("id", "x")
 	rec := httptest.NewRecorder()
@@ -221,7 +221,7 @@ func TestPipelineSourceKindRaw(t *testing.T) {
 		}
 		return rpcResult(raw)
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	rawCfg, err := c.configGet()
 	if err != nil {
 		t.Fatalf("configGet: %v", err)
@@ -255,7 +255,7 @@ func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("POST", "/api/pipeline/source/client@example.com/feedback",
 		strings.NewReader(`{"external_ref":"<b@x>","decision":"accept","ingest":true,`+
 			`"snapshot":{"subject":"new inquiry","from_addr":"other@example.com","excerpt":"hello..."}}`))
@@ -282,7 +282,7 @@ func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
 	// Local input validation: bad decision and empty ref are 400s before the
 	// daemon is dialed.
 	fb2 := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
-	s2 := newPipelineTestServer(t, fb2.sock)
+	s2 := newPipelineTestServer(t, fb2.url)
 	for _, body := range []string{
 		`{"external_ref":"<b@x>","decision":"maybe"}`,
 		`{"external_ref":"","decision":"accept"}`,
@@ -304,7 +304,7 @@ func TestPipelineSourceFeedbackPassthrough(t *testing.T) {
 	fb3 := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32602, "rpc: source.feedback: decision must be accept or reject")
 	})
-	s3 := newPipelineTestServer(t, fb3.sock)
+	s3 := newPipelineTestServer(t, fb3.url)
 	rec3 := httptest.NewRecorder()
 	r3 := httptest.NewRequest("POST", "/api/pipeline/source/x/feedback", strings.NewReader(`{"external_ref":"<b@x>","decision":"accept"}`))
 	r3.SetPathValue("id", "x")
@@ -336,7 +336,7 @@ func TestPipelineSourceRulesProposeOfflineEnvelope(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s2 := newPipelineTestServer(t, fb.sock)
+	s2 := newPipelineTestServer(t, fb.url)
 	rec2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/pipeline/source/email/rules/propose", nil)
 	r2.SetPathValue("id", "email")
@@ -365,7 +365,7 @@ func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply",
 		strings.NewReader(`{"rules":[{"field":"subject","matches":"quotation"},{"field":"from","matches":"corp.com"}]}`))
 	req.SetPathValue("id", "email")
@@ -383,7 +383,7 @@ func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
 	}
 
 	fb2 := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
-	s2 := newPipelineTestServer(t, fb2.sock)
+	s2 := newPipelineTestServer(t, fb2.url)
 	rec2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply", strings.NewReader(`{"rules":[]}`))
 	r2.SetPathValue("id", "email")
@@ -398,7 +398,7 @@ func TestPipelineSourceRulesApplyPassthrough(t *testing.T) {
 	fb3 := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32602, "rpc: source.rules.apply: rule 0 field must be subject, from, or body")
 	})
-	s3 := newPipelineTestServer(t, fb3.sock)
+	s3 := newPipelineTestServer(t, fb3.url)
 	rec3 := httptest.NewRecorder()
 	r3 := httptest.NewRequest("POST", "/api/pipeline/source/email/rules/apply",
 		strings.NewReader(`{"rules":[{"field":"sender","matches":"x"}]}`))
@@ -427,7 +427,7 @@ func TestPipelineOutboundConfigRoutes(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 
 	rec := httptest.NewRecorder()
 	s.handlePipelineOutboundConfigGet(rec, httptest.NewRequest("GET", "/api/pipeline/outbound/config", nil))

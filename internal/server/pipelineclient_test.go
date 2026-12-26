@@ -1,11 +1,12 @@
 package server
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,61 +17,36 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// fakeFactoryAI is a scripted factory-ai daemon: a UDS listener in a temp dir
-// answering each request line with respond(method)'s response line, recording
-// every raw request line for wire-format assertions.
+// fakeFactoryAI is a scripted factory-ai control plane: an httptest server
+// answering each POST body with respond(method)'s JSON-RPC response,
+// recording every raw request body for wire-format assertions.
 type fakeFactoryAI struct {
-	sock string
-	mu   sync.Mutex
+	url string
+	mu  sync.Mutex
 	reqs []string
 }
 
 func startFakeFactoryAI(t *testing.T, respond func(method string) string) *fakeFactoryAI {
 	t.Helper()
-	// Short temp dir: macOS caps unix socket paths at 104 chars and the
-	// t.TempDir() tree is too deep (same trick as fakeStudio).
-	dir, err := os.MkdirTemp("", "fc-biz-*")
-	if err != nil {
-		t.Fatalf("tempdir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "factory-ai.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	fb := &fakeFactoryAI{sock: sock}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			func() {
-				defer conn.Close()
-				line, err := bufio.NewReader(conn).ReadString('\n')
-				if err != nil {
-					return
-				}
-				fb.mu.Lock()
-				fb.reqs = append(fb.reqs, line)
-				fb.mu.Unlock()
-				var req struct {
-					Method string `json:"method"`
-				}
-				_ = json.Unmarshal([]byte(line), &req)
-				if resp := respond(req.Method); resp != "" {
-					_, _ = conn.Write([]byte(resp + "\n"))
-				}
-			}()
+	fb := &fakeFactoryAI{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
 		}
-	}()
-	t.Cleanup(func() {
-		ln.Close()
-		<-done
-	})
+		fb.mu.Lock()
+		fb.reqs = append(fb.reqs, string(body))
+		fb.mu.Unlock()
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if resp := respond(req.Method); resp != "" {
+			_, _ = w.Write([]byte(resp))
+		}
+	}))
+	fb.url = srv.URL
+	t.Cleanup(srv.Close)
 	return fb
 }
 
@@ -80,8 +56,8 @@ func (fb *fakeFactoryAI) requests() []string {
 	return append([]string(nil), fb.reqs...)
 }
 
-func testFactoryAIClient(sock string) *factoryAIClient {
-	return &factoryAIClient{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, SocketPath: sock}}}
+func testFactoryAIClient(endpoint string) *factoryAIClient {
+	return &factoryAIClient{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, URL: endpoint}}}
 }
 
 func TestFactoryAIClientConfigGetSuccess(t *testing.T) {
@@ -91,7 +67,7 @@ func TestFactoryAIClientConfigGetSuccess(t *testing.T) {
 		}
 		return `{"jsonrpc":"2.0","id":1,"result":{"Pipeline":{"Stages":[{"ID":"S0"}]}}}`
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	res, err := c.configGet()
 	if err != nil {
 		t.Fatalf("configGet: %v", err)
@@ -128,7 +104,7 @@ func TestFactoryAIClientNumericError(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"lead: source must not be empty"}}`
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	_, err := c.leadCreate("", "", "", "", nil)
 	if err == nil {
 		t.Fatal("expected error")
@@ -150,18 +126,18 @@ func TestFactoryAIClientNumericError(t *testing.T) {
 }
 
 func TestFactoryAIClientDialFailure(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "missing.sock")
-	c := testFactoryAIClient(sock)
+	endpoint := "http://127.0.0.1:1/svc/factory-ai/rpc" // nothing listens there
+	c := testFactoryAIClient(endpoint)
 	_, err := c.leadList()
 	if err == nil {
-		t.Fatal("expected dial error")
+		t.Fatal("expected transport error")
 	}
 	var rpcErr *pipelineRPCError
 	if errors.As(err, &rpcErr) {
-		t.Fatalf("dial failure must not surface as pipelineRPCError: %v", err)
+		t.Fatalf("transport failure must not surface as pipelineRPCError: %v", err)
 	}
-	if !strings.Contains(err.Error(), sock) {
-		t.Errorf("dial error should name the socket: %v", err)
+	if !strings.Contains(err.Error(), endpoint) {
+		t.Errorf("transport error should name the endpoint: %v", err)
 	}
 }
 
@@ -169,7 +145,7 @@ func TestFactoryAIClientParamsExact(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":"lead-abc","created":true,"status":"intake"}}`
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	res, err := c.leadCreate("email-x", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("leadCreate: %v", err)
@@ -195,7 +171,7 @@ func TestFactoryAIClientLeadListArray(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"result":[{"id":"lead-abc","source":"email","external_ref":"","title":"","status":"intake","raw_hash":"","created_at":"2026-11-28T00:00:00Z","updated_at":"2026-11-28T00:00:00Z"}]}`
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	rows, err := c.leadList()
 	if err != nil {
 		t.Fatalf("leadList: %v", err)
@@ -212,7 +188,7 @@ func TestFactoryAIClientApprovalRequest(t *testing.T) {
 		}
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":42}}`
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	id, err := c.approvalRequest("quote", "sha256:abc", "quote-approve", "proj-1")
 	if err != nil {
 		t.Fatalf("approvalRequest: %v", err)
@@ -243,7 +219,7 @@ func TestFactoryAIClientTransitionAndAudit(t *testing.T) {
 			return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: %s"}}`, method)
 		}
 	})
-	c := testFactoryAIClient(fb.sock)
+	c := testFactoryAIClient(fb.url)
 	tr, err := c.projectTransition("proj-1", "S1", "gate passed")
 	if err != nil {
 		t.Fatalf("projectTransition: %v", err)
@@ -273,7 +249,7 @@ func TestFactoryAIClientDisabled(t *testing.T) {
 func TestFactoryAISocketPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
+	t.Setenv("FUSION_FACTORY_AI_URL", "")
 	cfg := &config.Config{}
 	want := filepath.Join(home, ".fusion", "factory-ai", "factory-ai.sock")
 	if got := factoryAISocketPath(cfg); got != want {
@@ -345,7 +321,7 @@ func TestFactoryAICostsReportAggregatesProjectsAndRejectsMalformedRows(t *testin
 		f := startFakeFactoryAI(t, func(method string) string {
 			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"project_id":"p-open","tokens_in":100,"tokens_out":30,"est_cost":1.25},{"project_id":"p-open","tokens_in":50,"tokens_out":20,"est_cost":0.75},{"project_id":"p-closed","tokens_in":5,"tokens_out":2,"est_cost":0.1}]}}`
 		})
-		got, err := testFactoryAIClient(f.sock).costsReport()
+		got, err := testFactoryAIClient(f.url).costsReport()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +339,7 @@ func TestFactoryAICostsReportAggregatesProjectsAndRejectsMalformedRows(t *testin
 		f := startFakeFactoryAI(t, func(method string) string {
 			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"project_id":"","tokens_in":1,"tokens_out":1,"est_cost":0}]}}`
 		})
-		if _, err := testFactoryAIClient(f.sock).costsReport(); err == nil {
+		if _, err := testFactoryAIClient(f.url).costsReport(); err == nil {
 			t.Fatal("expected malformed cost row error")
 		}
 	})
@@ -372,7 +348,7 @@ func TestFactoryAICostsReportAggregatesProjectsAndRejectsMalformedRows(t *testin
 			f := startFakeFactoryAI(t, func(method string) string {
 				return `{"jsonrpc":"2.0","id":1,"result":` + result + `}`
 			})
-			if _, err := testFactoryAIClient(f.sock).costsReport(); err == nil {
+			if _, err := testFactoryAIClient(f.url).costsReport(); err == nil {
 				t.Fatalf("expected malformed costs response error for %s", result)
 			}
 		}

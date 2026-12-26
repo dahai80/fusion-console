@@ -378,6 +378,12 @@ func DefaultAgentStudio() AgentStudioConfig {
 // user's home directory at the point of use.
 const DefaultFactoryAISocketPath = "~/.fusion/factory-ai/factory-ai.sock"
 
+// DefaultFactoryAIGatewayURL is the fallback RPC endpoint for the
+// factory-ai control plane (settlement P7): the gateway's registered
+// /svc/factory-ai route fronting the daemon's loopback TCP listener
+// (factory-ai#27).
+const DefaultFactoryAIGatewayURL = "http://127.0.0.1:11432/svc/factory-ai/rpc"
+
 // FactoryAIConfig is the optional factory-ai pipeline-daemon integration. The
 // console proxies pipeline RPCs to the local factory-ai daemon over its UDS
 // JSON-RPC socket (newline-delimited, no auth). Opt-in: a config file
@@ -385,7 +391,13 @@ const DefaultFactoryAISocketPath = "~/.fusion/factory-ai/factory-ai.sock"
 // in unless it sets "enabled": false explicitly.
 type FactoryAIConfig struct {
 	Enabled    bool   `json:"enabled"`
-	SocketPath string `json:"socket_path"` // default ~/.fusion/factory-ai/factory-ai.sock
+	SocketPath string `json:"socket_path"` // default ~/.fusion/factory-ai/factory-ai.sock (daemon lifecycle only since the P7 cutover — RPC rides URL)
+	// URL is the gateway-registered factory-ai control-plane endpoint the
+	// RPC plane calls (settlement P7, factory-ai#27): the daemon serves the
+	// same JSON-RPC surface over a loopback TCP HTTP listener, proxied by
+	// the gateway's /svc/factory-ai route. Empty resolves to the registered
+	// gateway route default.
+	URL string `json:"url,omitempty"`
 	// StartScript is the daemon lifecycle script (start|stop|status) the
 	// console runs for the browser-side start/stop controls. Empty resolves
 	// to the default factory-ai checkout location.

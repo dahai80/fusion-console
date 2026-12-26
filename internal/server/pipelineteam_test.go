@@ -36,7 +36,7 @@ func TestPipelineTeamGetIncludesWorkersModelsAndCapabilities(t *testing.T) {
 	probeStudioMemberModel = func(string) bool { return false }
 	t.Cleanup(func() { probeStudioMemberModel = oldProbe })
 
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	s.models = chat.NewModelList()
 	s.cfg.Provider = []config.Provider{
 		{
@@ -106,7 +106,7 @@ func TestPipelineTeamGetDetectsLegacyEngineWithoutModelField(t *testing.T) {
 	probeStudioMemberModel = func(string) bool { return true }
 	t.Cleanup(func() { probeStudioMemberModel = oldProbe })
 
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineTeamGet(rec, httptest.NewRequest(http.MethodGet, "/api/pipeline/team", nil))
 	if rec.Code != http.StatusOK {
@@ -138,7 +138,7 @@ func TestPipelineTeamUpdateLegacyEngineCompatibility(t *testing.T) {
 		return rpcErr(-32601, "unknown")
 	})
 
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 
 	// 1. Empty model pins strip and retry cleanly against an older daemon.
 	body1 := `{"workers":[{"name":"req","cli":"claude","model":""}]}`
@@ -181,7 +181,7 @@ func TestPipelineTeamUpdatePermModesFollowEngineVersion(t *testing.T) {
 				}
 				return rpcErr(-32601, "unknown")
 			})
-			s := newPipelineTestServer(t, fb.sock)
+			s := newPipelineTestServer(t, fb.url)
 			if tc.engine != "" {
 				bin := filepath.Join(t.TempDir(), "factory-ai")
 				if err := os.WriteFile(bin, []byte("#!/bin/sh\necho "+tc.engine+"\n"), 0o755); err != nil {

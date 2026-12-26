@@ -69,7 +69,7 @@ func TestPipelineGateReviewFailBlocksApprove(t *testing.T) {
 	stubReviewer(t, f)
 	fb, _ := gateTestDaemonConfig(t, reviewBPConfigGet, rpcResult(`{"current_stage":"S2"}`))
 	writeBrief(t)
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := reviewGate(t, s, `{"action":"approve"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
@@ -108,7 +108,7 @@ func TestPipelineGateReviewPassProceeds(t *testing.T) {
 	stubReviewer(t, f)
 	fb, _ := gateTestDaemonConfig(t, reviewBPConfigGet, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
 	writeBrief(t)
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	if rec := reviewGate(t, s, `{"action":"approve"}`); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
@@ -124,7 +124,7 @@ func TestPipelineGateReviewerErrorIsNotPass(t *testing.T) {
 	stubReviewer(t, f)
 	fb, _ := gateTestDaemonConfig(t, reviewBPConfigGet, rpcResult(`{}`))
 	writeBrief(t)
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := reviewGate(t, s, `{"action":"approve"}`)
 	if rec.Code < 400 {
 		t.Fatalf("status = %d, want an error", rec.Code)
@@ -208,7 +208,7 @@ func TestPipelineGateReviewShortCircuitsUnchangedFailedArtifactAndRetriesAfterRe
 	stubReviewer(t, f)
 	fb, _ := gateTestDaemonConfig(t, reviewBPConfigGet, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
 	writeBrief(t)
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 
 	// 1st approve: calls reviewer -> fail -> 409.
 	if rec := reviewGate(t, s, `{"action":"approve"}`); rec.Code != http.StatusConflict {

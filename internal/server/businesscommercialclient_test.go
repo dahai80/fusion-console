@@ -17,7 +17,7 @@ func newBusinessTestServer(t *testing.T, respond func(method string) string) (*S
 	t.Helper()
 	fb := startFakeFactoryAI(t, respond)
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
-	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, SocketPath: fb.sock, TenantID: "tenant-a"}
+	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, URL: fb.url, SocketPath: fb.url, TenantID: "tenant-a"}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s), fb
 }
@@ -27,7 +27,7 @@ func newBusinessTestServer(t *testing.T, respond func(method string) string) (*S
 func newBusinessTestServerOffline(t *testing.T) (*Server, *http.Cookie) {
 	t.Helper()
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
-	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, SocketPath: "/nonexistent/fc-biz-none.sock", TenantID: "tenant-a"}
+	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, URL: "http://127.0.0.1:1/svc/factory-ai/rpc", SocketPath: "/nonexistent/fc-biz-none.sock", TenantID: "tenant-a"}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s)
 }
@@ -377,7 +377,7 @@ func newIdentityBusinessServer(t *testing.T, respond func(path, body string) (in
 	fb := startFakeFactoryAI(t, okRespond)
 	id, paths := startFakeIdentity(t, respond)
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
-	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, SocketPath: fb.sock, TenantID: "tenant-a"}
+	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, URL: fb.url, SocketPath: fb.url, TenantID: "tenant-a"}
 	cfg.Identity = config.IdentityConfig{BaseURL: id.URL}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s), fb, id, paths

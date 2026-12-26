@@ -23,7 +23,7 @@ func TestPipelineProjectRetroProxy(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("GET", "/api/pipeline/project/proj-1/retro", nil)
 	req.SetPathValue("id", "proj-1")
 	rec := httptest.NewRecorder()
@@ -60,7 +60,7 @@ func TestPipelineProjectRetroNoRetro(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "rpc: retro.get: no retro for project proj-1 (status \"active\"; only archived projects record a retro)")
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("GET", "/api/pipeline/project/proj-1/retro", nil)
 	req.SetPathValue("id", "proj-1")
 	rec := httptest.NewRecorder()
