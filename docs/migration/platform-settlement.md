@@ -62,13 +62,21 @@ terminal string + UDS RPC, 2046/2046, v0.75.0). P2 fusion-guard#62 ACCEPTED
 | P7 leg: gateway-registered factory-ai surface | factory-ai daemon is UDS JSON-RPC only; gateway is TCP HTTP and cannot register it | dahai80/factory-ai#27 (TCP HTTP control-plane + gateway registration) — still OPEN 2026-12-26 |
 | P7 leg: cowork factory-ring DAG template | RESOLVED 2026-12-26 — cowork#902 closed (v0.5.196 `factory_ring` built-in: 8 linear stages, G1 HITL before bid, guard delegate on admit, 45 factory tests green, accepted comment 8080721558) | dahai80/fusion-cowork#902 (closed) |
 
-### P7 orchestration cutover (opened, not landed)
+### P7 orchestration cutover (seam landed, deletion gated)
 
-`factory_ring` is live, so the console's `businessbids/delivery/watch` Go orchestration
-(~150K source) may cut over to a cowork dispatch on the template id. That cutover is a
-standalone landing (template dispatch wiring + deletion in the same commit + E2E) and is
-staged as the next P7 work item — the console keeps its current orchestration until it
-lands (gated-deletion discipline).
+**Dispatch seam LANDED (291cf40)**: `features.business_cowork_dispatch` +
+`cowork.business_workflow_id` (explicit-only). Flag on → `businessWatcherPass`
+dispatches the upstream `factory_ring` template on the cowork web plane
+(`project_ref` = configured tenant), records the run at
+`<datadir>/business-team/cowork_runs/<run_id>.json`, and never runs the legacy
+Go pass; flag on without a workflow id skips the pass fail-visible (config
+error, no silent legacy fallback); flag off → legacy path byte-for-byte.
+Tests: `businesscowork_test.go` (fake cowork web plane fixture, 3 cases),
+full suite 864/864.
+
+Full legacy skeleton deletion (businessbids/businessdelivery/legacy watcher
+legs, ~150K Go) stays gated until the factory_ring ring is proven in real
+use end to end.
 
 
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
