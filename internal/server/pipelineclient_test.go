@@ -21,8 +21,8 @@ import (
 // answering each POST body with respond(method)'s JSON-RPC response,
 // recording every raw request body for wire-format assertions.
 type fakeFactoryAI struct {
-	url string
-	mu  sync.Mutex
+	url  string
+	mu   sync.Mutex
 	reqs []string
 }
 
