@@ -83,14 +83,28 @@ written; the console seam then dispatched the ring live at watcher startup
 run record written, legacy pass never ran); missing-source fails visibly
 (`factory stage 'scout' has no source`).
 
-Full legacy skeleton deletion (businessbids/businessdelivery/legacy watcher
-legs, ~150K Go) stays gated: the ring's LIVE stage source does not exist — the
-cowork factory node's `POST {factory_api_url}/v1/factory/stages/{stage}`
-contract has no server anywhere in the monorepo (factory-ai is JSON-RPC only;
-factory-ai#30 tracks the decision). Enabling the flag in production today
-stops lead scouting entirely (explicit-only seam, no fallback), so the
-production config stays flag-off until the live source ships; deletion lands
-in the same commit as the live wiring.
+**Live stage source SHIPPED (factory-ai#30 option 1, PR #31 merged 2a0f6d9)**:
+the daemon's loopback TCP plane serves `POST /v1/factory/stages/{stage}` — a
+pure translation layer re-issuing each request as the mapped JSON-RPC method
+(scout=`lead.list`, admit=guard `guard.admit.material` proxy,
+bid/build/deliver/accept=`run.dispatch` S1..S4, watch=`project.get`/`list`),
+live-verified against production. Ring wiring: `FUSION_FACTORY_API_URL=
+http://127.0.0.1:11519` on the cowork daemon (loopback plane, no credential —
+the cowork node sends none). Fixed en route: the compliance client never sent
+the guard §12.1 shared secret — every compliance call was unauthorized against
+a secret-bearing daemon (latent since the P2 cutover).
+
+Skeleton deletion scope resolved (2026-12-26): `businessbids.go`/
+`businessdelivery.go` are NOT dead skeleton — they are the live operator
+workbench routes (bid submission, award check, delivery build, acceptor run)
+wired in `server.go`, powering production flows the ring does not replicate.
+Deleting them is an operator product call, not a settlement mechanical. The
+deletable-on-cutover part is the legacy watcher scheduling loop
+(`businessWatcherPass` internals: scout tick, award tick, auto-reject, daily
+report) — it lands in the same commit as the production flag cutover. The
+freelancer-scout source is the one real loss (factory-ai has no freelancer
+connector; the M2 platform connector is dormant), so the cutover commit waits
+on the operator accepting email-only intake or shipping the connector.
 
 
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
