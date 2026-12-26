@@ -106,6 +106,29 @@ freelancer-scout source is the one real loss (factory-ai has no freelancer
 connector; the M2 platform connector is dormant), so the cutover commit waits
 on the operator accepting email-only intake or shipping the connector.
 
+Watcher cutover SHIPPED (2026-12-26, fusion-console#208, squash-merged
+4c919a6): the operator accepted email-only intake, and the legacy watcher
+loop was deleted in the same change as the production flag cutover
+(`features.business_cowork_dispatch: true` +
+`cowork.business_workflow_id: "factory_ring"` in the live config). Deleted:
+`businessscout.go`(+test), `scripts/freelancer_scout.py`(+test), the
+`businessWatcherPass` legacy tail (scout tick, pilot journal acquisition
+tick, auto-reject excluded-currency/low-fit, award tick, daily report
+write), `writeDailyBusinessReportFor` (read route stays), the
+`pilotJournalAcquisitionTick`/`businessLeadProjectionForPilot` pair, and
+the `scoutScriptRunner` seam. Flag off now means no ring dispatch at all.
+Live verification: console restart dispatches `factory_ring`
+(`run_dc859fc3413a`...), scout reaches the factory-ai loopback plane and
+then stops fail-visible at the evidence-sink requirement — the cowork
+factory node expects an HTTP `POST /v1/evidence/append` surface that no
+service serves (fusion-evidence is UDS-only); filed as
+dahai80/fusion-cowork#916. Also fixed in the daemon env:
+`NO_PROXY=127.0.0.1,localhost` — httpx honors the macOS system proxy for
+loopback URLs and got 502 from the local proxy (:7897) for stage calls.
+The remaining pending-deletions rows for the watcher internals are done;
+`businessbids/delivery` workbench routes stay (operator product call).
+
+
 
 Authoritative plan: monorepo `architecture/fusion-factory-platform-settlement-2026-12-25.md`.
 
@@ -128,7 +151,7 @@ deletion lands in the same commit as the new service call, with suites green.
 | EV client-side authority (`web/src/business/ev.ts` computes) | P4: commerce quote API (UI keeps rendering only) |
 | `scripts/freelancer_scout.py` loop | P6: channel source + flow template |
 | `internal/server/businessnotify.go` | P6: channel sink |
-| `businessbids/delivery/watch` orchestration (~150K source) | P7: cowork DAG template |
+| `businesswatch.go` watcher internals + `businessscout.go` | DONE 2026-12-26 (#208) |
 | `businesscommercialclient.go` + `pipelineclient.go` direct proxies | P7: gateway-registered factory-ai surface |
 | `businessownership.go` verification logic | P5: identity ownership API |
 
