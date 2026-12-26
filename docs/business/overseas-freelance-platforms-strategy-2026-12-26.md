@@ -17,7 +17,7 @@
 
 | 平台 | API 面 | 抽成 | 备注 |
 |---|---|---|---|
-| **Upwork** | GraphQL API(jobs search/offers/contracts/messaging);**明确禁止 API 投标** | 10% flat | 最大市场。scout 只读自动化合法;proposal 必须人工发。现有决策:Upwork 已排除投标,可重新定位为"只读 scout 源" |
+| **Upwork** | GraphQL API(jobs search/offers/contracts/messaging);**明确禁止 API 投标** | 10% flat + Connects 竞标付费 | 经营者决策(2026-12-26):**成本过高降级**——10% 抽成 + Connects 军备竞赛,单均获客成本全表最高;不投入接入,见 §5 |
 | **PeoplePerHour** | 有限 API(offerings/orders/users),无投标端点 | 服务费分层 | 欧洲市场,只读 scout 可行 |
 | **Guru** | 基础 API(workroom/invoice 查询),无投标 | ~5-9% 按会员档 | 只读面太薄,优先级低 |
 | **聚合器**(Adzuna、Jooble、Theirstack 等 job board API) | RSS/API 关键词订阅 | — | 零投标能力,纯 scout 货架:多平台线索汇入统一 admit 门 |
@@ -63,9 +63,9 @@ factory_ring 8 环对平台的适配:
 - 现状:console `businessbids.go` 已接 API 投标(G1 门后),scout 走 API + 邮件。
 - 动作:①向平台申请 API bot 白名单,把现有 G1 门形态备案为合规形态;②contest 赛道接入(API 支持);③watch 环补 messages/评分轮询。
 
-### Upwork(重新定位:只读 scout 源)
-- 现状:投标已排除(正确,ToS 禁)。
-- 动作:①GraphQL jobs.search 只读接入 factory_ring scout(合规);②proposal 走"草稿 → 人工发"半自动;③不碰 messages 自动化。
+### Upwork(降级:成本过高,仅被动观察)
+- 现状:投标已排除(ToS 禁);经营者决策(2026-12-26):成本模型过贵——10% 抽成 + Connects 竞标付费 + boosted proposals 军备竞赛,单均获客成本显著高于 A 档;列为**非优先**,不做接入投入。
+- 触发复核条件:费率政策放松或出现免费只读合法抓取面。在此之前线索获取走 §5 P1/P2 替代源。
 
 ### 聚合器货架(新增量,零风险)
 - 动作:接 1-2 个聚合 API(Adzuna/Theirstack 类)+ RSS 关键词订阅,作为平台外 scout 源;线索统一走 guard admit,原创客平台接到哪单跟哪单。这是**边际成本最低的线索增量**,不需要任何平台谈判。
@@ -80,11 +80,23 @@ factory_ring 8 环对平台的适配:
 
 | 优先级 | 动作 | 理由 |
 |---|---|---|
-| P0 | Freelancer.com 白名单申请 + watch 环补齐 | 现有环的最短合规加固 |
-| P1 | Upwork GraphQL 只读 scout 接入 | 最大线索池,零 ToS 风险,复用现有 scout→admit→G1 链 |
-| P2 | 聚合器 API/RSS scout 源 1-2 个 | 零谈判成本,测试多源线索格式归一 |
-| P3 | Fiverr 店铺人工响应管线(邮件→线索) | 反向模式验证,不碰店内自动化 |
-| 暂缓 | 其余 C 档平台 | 等 API 面出现 |
+| P0 | Freelancer.com 白名单申请 + watch 环补齐 | 现有环的最短合规加固,10% 抽成已含在在途模式里 |
+| P1 | 聚合器 API/RSS scout 源 2-3 个(Adzuna 免费档、Theirstack、Remotive/WeWorkRemotely RSS) | 零平台抽成(单子直签客户)、零谈判成本、零 ToS 风险;直签意味着 **0% 平台费**——对冲 Upwork 成本模型 |
+| P2 | PeoplePerHour 只读 scout + 人工提案 | 抽成分层低于 Upwork,欧洲买家;只读接入合规 |
+| P3 | Braintrust / Contra(0% 抽成)人工运营观察 | 无投标军备竞赛,高净值客户;量小但单均毛利最高 |
+| P4 | Fiverr 店铺人工响应管线(邮件→线索) | 反向模式验证,不碰店内自动化;20% 抽成仅成交单发生 |
+| 暂缓 | Upwork(成本)、其余 C 档 | Upwork 费率政策放松再评估;C 档等 API 面 |
+
+成本模型对比(单笔 $1000 项目净得口径):
+
+| 渠道 | 平台费 | 竞标成本 | 净得 |
+|---|---|---|---|
+| Freelancer.com | 10% | API 白名单后≈0 | $900 |
+| 聚合器直签 | 0% | 订阅费摊薄≈0 | **$1000** |
+| PeoplePerHour | 分层(约 7.5-20%) | 人工时间 | $800-925 |
+| Braintrust/Contra | 0%(客户端付费) | 邀请制等待 | $1000 |
+| Fiverr | 20% | — | $800 |
+| Upwork | 10% + Connects 付费竞标 | 每提案 $0.15-6+,boost 军备竞赛 | **最低且不确定** |
 
 落地载体:每接一源 = factory-ai 新 source connector(sources/*.yaml 已有 email/manual/platform/upload 四型,加 platform 类 connector)+ console 零改动(环不感知源数)。
 
