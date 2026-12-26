@@ -378,6 +378,12 @@ func DefaultAgentStudio() AgentStudioConfig {
 // user's home directory at the point of use.
 const DefaultFactoryAISocketPath = "~/.fusion/factory-ai/factory-ai.sock"
 
+// DefaultFactoryAIGatewayURL is the fallback RPC endpoint for the
+// factory-ai control plane (settlement P7): the gateway's registered
+// /svc/factory-ai route fronting the daemon's loopback TCP listener
+// (factory-ai#27).
+const DefaultFactoryAIGatewayURL = "http://127.0.0.1:11432/svc/factory-ai/rpc"
+
 // FactoryAIConfig is the optional factory-ai pipeline-daemon integration. The
 // console proxies pipeline RPCs to the local factory-ai daemon over its UDS
 // JSON-RPC socket (newline-delimited, no auth). Opt-in: a config file
@@ -385,7 +391,13 @@ const DefaultFactoryAISocketPath = "~/.fusion/factory-ai/factory-ai.sock"
 // in unless it sets "enabled": false explicitly.
 type FactoryAIConfig struct {
 	Enabled    bool   `json:"enabled"`
-	SocketPath string `json:"socket_path"` // default ~/.fusion/factory-ai/factory-ai.sock
+	SocketPath string `json:"socket_path"` // default ~/.fusion/factory-ai/factory-ai.sock (daemon lifecycle only since the P7 cutover — RPC rides URL)
+	// URL is the gateway-registered factory-ai control-plane endpoint the
+	// RPC plane calls (settlement P7, factory-ai#27): the daemon serves the
+	// same JSON-RPC surface over a loopback TCP HTTP listener, proxied by
+	// the gateway's /svc/factory-ai route. Empty resolves to the registered
+	// gateway route default.
+	URL string `json:"url,omitempty"`
 	// StartScript is the daemon lifecycle script (start|stop|status) the
 	// console runs for the browser-side start/stop controls. Empty resolves
 	// to the default factory-ai checkout location.
@@ -420,6 +432,12 @@ type CoworkConfig struct {
 	// message is delivered (spec: execution belongs to cowork, state to
 	// agent-studio). Explicit only — empty means no execution dispatch.
 	TeamSessionWorkflowID string `json:"team_session_workflow_id"`
+	// BusinessWorkflowID is the cowork workflow dispatched for the business
+	// factory ring when Features.BusinessCoworkDispatch is on (settlement P7:
+	// the upstream factory_ring template, built-in since cowork v0.5.196).
+	// Explicit only — enabling the flag without a real workflow id is a
+	// configuration error, never a silent legacy fallback.
+	BusinessWorkflowID string `json:"business_workflow_id"`
 }
 
 // DefaultCoworkSocketPath is the fallback socket when no config is present.
@@ -479,13 +497,14 @@ func DefaultFactoryAI() FactoryAIConfig {
 // All flags default to false (safe off) so that existing behavior is
 // preserved until the corresponding upstream dependency lands.
 type FeaturesConfig struct {
-	CoworkDispatch bool `json:"cowork_dispatch"` // route chat to cowork dispatch instead of internal planner
-	ManagedAgent   bool `json:"managed_agent"`   // gate dispatched claude-family runs through the managed PreToolUse hook (harness tool_admit)
+	CoworkDispatch         bool `json:"cowork_dispatch"`          // route chat to cowork dispatch instead of internal planner
+	BusinessCoworkDispatch bool `json:"business_cowork_dispatch"` // route the business ring (scout/award/watch) to a cowork factory_ring dispatch instead of the legacy Go orchestration
+	ManagedAgent           bool `json:"managed_agent"`            // gate dispatched claude-family runs through the managed PreToolUse hook (harness tool_admit)
 }
 
 // DefaultFeatures returns safe defaults: all flags off.
 func DefaultFeatures() FeaturesConfig {
-	return FeaturesConfig{CoworkDispatch: false, ManagedAgent: false}
+	return FeaturesConfig{CoworkDispatch: false, BusinessCoworkDispatch: false, ManagedAgent: false}
 }
 
 type Config struct {

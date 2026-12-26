@@ -42,7 +42,7 @@ func TestPipelineStateRunsAttribution(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -92,7 +92,7 @@ func TestPipelineReportsProxy(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineReports(rec, httptest.NewRequest("GET", "/api/pipeline/reports", nil))
 	if rec.Code != http.StatusOK {
@@ -127,7 +127,7 @@ func TestPipelineReportGetProxy(t *testing.T) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	req := httptest.NewRequest("GET", "/api/pipeline/report/rpt-aa", nil)
 	req.SetPathValue("id", "rpt-aa")
 	rec := httptest.NewRecorder()
@@ -147,7 +147,7 @@ func TestPipelineReportGetProxy(t *testing.T) {
 	errFB := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "report: report rpt-x not found")
 	})
-	s2 := newPipelineTestServer(t, errFB.sock)
+	s2 := newPipelineTestServer(t, errFB.url)
 	req2 := httptest.NewRequest("GET", "/api/pipeline/report/rpt-x", nil)
 	req2.SetPathValue("id", "rpt-x")
 	rec2 := httptest.NewRecorder()

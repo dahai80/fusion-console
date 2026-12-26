@@ -1,16 +1,18 @@
-// FactoryAI client: per-call UDS JSON-RPC 2.0 proxy calls to the local
-// factory-ai pipeline daemon (newline-delimited framing, no auth — the daemon
-// enforces none). Connection shape mirrors teamclient.go (Pattern A):
-// stateless dial-read-close per call. error.code is a JSON number on the
-// factory-ai wire, so pipelineRPCError decodes it as int — unlike the
+// FactoryAI client: per-call JSON-RPC 2.0 proxy calls to the factory-ai
+// daemon. P7 cutover (factory-ai#27): the RPC plane rides the gateway's
+// registered /svc/factory-ai route (loopback TCP control plane) instead of
+// dialing the daemon UDS directly — one JSON-RPC request per HTTP POST, the
+// numeric error codes pass through verbatim. error.code is a JSON number on
+// the factory-ai wire, so pipelineRPCError decodes it as int — unlike the
 // internal/harness sidecar whose rpcError.Code is a string taxonomy.
 package server
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,13 +23,16 @@ import (
 )
 
 const (
-	factoryAIDialTimeout = 3 * time.Second
 	factoryAICallTimeout = 10 * time.Second
 )
 
+// factoryAIHTTPClient is the shared transport for control-plane calls (no
+// streaming — one request, one response, bounded by factoryAICallTimeout).
+var factoryAIHTTPClient = &http.Client{Timeout: factoryAICallTimeout}
+
 // factoryAIClient issues per-call RPCs at the factory-ai daemon. Calls are
-// serialized: the daemon handles one connection at a time, so concurrent
-// proxy handlers would only queue in its accept loop.
+// serialized: the daemon serves its surface serially, so concurrent proxy
+// handlers would only queue at the upstream.
 type factoryAIClient struct {
 	mu  sync.Mutex
 	cfg *config.Config
@@ -47,7 +52,9 @@ func (e *pipelineRPCError) Error() string {
 }
 
 // factoryAISocketPath resolves the daemon socket: FUSION_FACTORY_AI_SOCKET env
-// first, then the config value, then the daemon's default layout.
+// first, then the config value, then the daemon's default layout. P7: only
+// the daemon lifecycle layer (health/start-stop) still dials the socket —
+// RPC traffic rides the gateway route via factoryAIURL.
 func factoryAISocketPath(cfg *config.Config) string {
 	if p := strings.TrimSpace(os.Getenv("FUSION_FACTORY_AI_SOCKET")); p != "" {
 		return expandSocketPath(p)
@@ -56,6 +63,19 @@ func factoryAISocketPath(cfg *config.Config) string {
 		return expandSocketPath(cfg.FactoryAI.SocketPath)
 	}
 	return expandSocketPath(config.DefaultFactoryAISocketPath)
+}
+
+// factoryAIURL resolves the gateway control-plane endpoint for RPC calls:
+// FUSION_FACTORY_AI_URL env, then the config value, then the registered
+// gateway service route.
+func factoryAIURL(cfg *config.Config) string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_FACTORY_AI_URL")); p != "" {
+		return p
+	}
+	if cfg != nil && strings.TrimSpace(cfg.FactoryAI.URL) != "" {
+		return cfg.FactoryAI.URL
+	}
+	return config.DefaultFactoryAIGatewayURL
 }
 
 // expandSocketPath resolves a leading ~ against the user's home directory.
@@ -68,8 +88,11 @@ func expandSocketPath(p string) string {
 	return p
 }
 
-// call performs one newline-delimited JSON-RPC 2.0 round trip. No _auth
-// injection: factory-ai has no auth. result may be nil when the caller
+// call performs one JSON-RPC 2.0 round trip over the gateway's registered
+// factory-ai route (P7 cutover): one request per HTTP POST body, one
+// response per reply, numeric error codes passed through verbatim. No _auth
+// injection: factory-ai has no auth; the stored gateway key is presented so
+// auth-enabled gateways accept the call. result may be nil when the caller
 // ignores the payload; RPC-level failures return *pipelineRPCError.
 func (c *factoryAIClient) call(method string, params any, result any) error {
 	if c.cfg == nil || !c.cfg.FactoryAI.Enabled {
@@ -77,30 +100,39 @@ func (c *factoryAIClient) call(method string, params any, result any) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	path := factoryAISocketPath(c.cfg)
-	conn, err := net.DialTimeout("unix", path, factoryAIDialTimeout)
-	if err != nil {
-		return fmt.Errorf("dial %s: %w", path, err)
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(factoryAICallTimeout))
+	endpoint := factoryAIURL(c.cfg)
 	if params == nil {
 		params = map[string]any{}
 	}
-	req, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": time.Now().UnixNano(), "method": method, "params": params,
 	})
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", method, err)
 	}
-	if _, err := conn.Write(append(req, '\n')); err != nil {
-		return fmt.Errorf("write %s: %w", method, err)
-	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("read %s: %w", method, err)
+		return fmt.Errorf("build %s request: %w", method, err)
 	}
-	var resp struct {
+	req.Header.Set("Content-Type", "application/json")
+	if key, kerr := config.GetAPIKey("gateway-key"); kerr == nil && key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := factoryAIHTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("post %s to %s: %w", method, endpoint, err)
+	}
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return fmt.Errorf("read %s response: %w", method, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		// The daemon answers JSON-RPC errors with HTTP 200 and the gateway
+		// proxy passes them verbatim; any other status is transport-level.
+		return fmt.Errorf("factory-ai rpc %s via %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(payload)))
+	}
+	var envelope struct {
 		ID     any             `json:"id"`
 		Result json.RawMessage `json:"result"`
 		Error  *struct {
@@ -108,14 +140,14 @@ func (c *factoryAIClient) call(method string, params any, result any) error {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(line), &resp); err != nil {
+	if err := json.Unmarshal(payload, &envelope); err != nil {
 		return fmt.Errorf("decode %s: %w", method, err)
 	}
-	if resp.Error != nil {
-		return &pipelineRPCError{Code: resp.Error.Code, Message: resp.Error.Message, method: method}
+	if envelope.Error != nil {
+		return &pipelineRPCError{Code: envelope.Error.Code, Message: envelope.Error.Message, method: method}
 	}
-	if result != nil && len(resp.Result) > 0 {
-		if err := json.Unmarshal(resp.Result, result); err != nil {
+	if result != nil && len(envelope.Result) > 0 {
+		if err := json.Unmarshal(envelope.Result, result); err != nil {
 			return fmt.Errorf("decode %s result: %w", method, err)
 		}
 	}

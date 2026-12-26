@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,12 +64,15 @@ func rpcErr(code int, msg string) string {
 // the integration enabled and ambient socket env neutralized. Business tree
 // roots (FUSION_BUSINESS_CONFIG_ROOT / FUSION_BUSINESS_DIR) stay caller-owned
 // — several tests point them at fixture trees.
-func newPipelineTestServer(t *testing.T, sock string) *Server {
+func newPipelineTestServer(t *testing.T, endpoint string) *Server {
 	t.Helper()
-	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
+	t.Setenv("FUSION_FACTORY_AI_URL", "")
+	// SocketPath mirrors the endpoint so daemon-lifecycle tests (health dial
+	// on a nonexistent socket) stay isolated from a real local daemon; RPC
+	// tests only exercise the URL transport.
 	return &Server{
-		cfg:       &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, SocketPath: sock}},
-		factoryAI: testFactoryAIClient(sock),
+		cfg:       &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, URL: endpoint, SocketPath: endpoint}},
+		factoryAI: testFactoryAIClient(endpoint),
 	}
 }
 
@@ -133,7 +137,7 @@ func TestPipelineStateAggregates(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -291,7 +295,7 @@ func TestPipelineStateApprovalPending(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -338,7 +342,7 @@ func TestPipelineStateRPCErrorFailsVisible(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "readiness not initialized")
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusBadGateway {
@@ -356,7 +360,7 @@ func TestPipelineLeadSubmit(t *testing.T) {
 		}
 		return rpcResult(`{"id":"lead-abc","created":true,"status":"intake"}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	body := `{"source":"email","external_ref":"ref-9","title":"ERP","raw":"need","attachments":{"a.txt":"x"}}`
 	rec := httptest.NewRecorder()
 	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(body)))
@@ -380,7 +384,7 @@ func TestPipelineLeadSubmit(t *testing.T) {
 
 func TestPipelineLeadSubmitEmptySource(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(`{"source":""}`)))
 	if rec.Code != http.StatusBadRequest {
@@ -395,7 +399,7 @@ func TestPipelineLeadSubmitFactoryAIError(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string {
 		return rpcErr(-32000, "lead: unsafe external_ref name")
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineLeadSubmit(rec, httptest.NewRequest("POST", "/api/pipeline/lead", strings.NewReader(`{"source":"email","external_ref":"../evil"}`)))
 	if rec.Code != http.StatusBadGateway {
@@ -413,7 +417,7 @@ func TestPipelineLeadOpProject(t *testing.T) {
 		}
 		return rpcResult(`{"id":"proj-9","lead_id":"lead-1","code":"ai-0042","status":"active"}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/lead/lead-1/op", strings.NewReader(`{"op":"project"}`))
 	req.SetPathValue("id", "lead-1")
@@ -434,7 +438,7 @@ func TestPipelineLeadOpProject(t *testing.T) {
 
 func TestPipelineLeadOpBareLeadReject(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string { return rpcResult(`{}`) })
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	for _, op := range []string{"reject", "lose"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", "/api/pipeline/lead/lead-1/op", strings.NewReader(`{"op":"`+op+`"}`))
@@ -506,7 +510,7 @@ func gateTestDaemonConfig(t *testing.T, configGet, transitionResp string) (*fake
 
 func TestPipelineGateApproveSequence(t *testing.T) {
 	fb, hash := gateTestDaemon(t, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve"}`))
 	gateReq.SetPathValue("id", "ai-1001")
@@ -556,7 +560,7 @@ func TestPipelineGateApproveSequence(t *testing.T) {
 // price keeps the legacy no-price decide (key absent on the wire).
 func TestPipelineGatePriceOverride(t *testing.T) {
 	fb, _ := gateTestDaemon(t, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve","price":" 12800.00 "}`))
 	gateReq.SetPathValue("id", "ai-1001")
@@ -584,7 +588,7 @@ func TestPipelineGatePriceOverride(t *testing.T) {
 
 	// Blank price = decide without price (existing behavior, key absent).
 	fb2, _ := gateTestDaemon(t, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
-	s2 := newPipelineTestServer(t, fb2.sock)
+	s2 := newPipelineTestServer(t, fb2.url)
 	rec2 := httptest.NewRecorder()
 	blankReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve","price":"   "}`))
 	blankReq.SetPathValue("id", "ai-1001")
@@ -618,7 +622,7 @@ func TestPipelineGateMultiLegApprove(t *testing.T) {
 		t.Fatalf("multi-gate config substitution did not apply")
 	}
 	fb, hash := gateTestDaemonConfig(t, cfg, rpcResult(`{"project_id":"proj-1","to_state":"S2","current_stage":"S2","status":"active"}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve","price":" 9800.00 "}`))
 	gateReq.SetPathValue("id", "ai-1001")
@@ -674,7 +678,7 @@ func fakeRequestMethod(line string) string {
 
 func TestPipelineGateTransitionFailureSurfaces(t *testing.T) {
 	fb, _ := gateTestDaemon(t, rpcErr(-32000, "rpc: transition S1->S2 blocked: gate G1: artifact quote-*.md missing"))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve"}`))
 	gateReq.SetPathValue("id", "ai-1001")
@@ -696,7 +700,7 @@ func TestPipelineGateTransitionFailureSurfaces(t *testing.T) {
 
 func TestPipelineGateUnknownTask(t *testing.T) {
 	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	missReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-9999/gate", strings.NewReader(`{"action":"approve"}`))
 	missReq.SetPathValue("id", "ai-9999")
@@ -713,7 +717,7 @@ func TestPipelineGateUnknownTask(t *testing.T) {
 
 func TestPipelineGateReviewAction(t *testing.T) {
 	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	revReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"review","verdict":"pass"}`))
 	revReq.SetPathValue("id", "ai-1001")
@@ -762,7 +766,7 @@ func TestPipelineGateReviewerIndependenceFailVisible(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s2 := newPipelineTestServer(t, fb2.sock)
+	s2 := newPipelineTestServer(t, fb2.url)
 	rec := httptest.NewRecorder()
 	indepReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"review"}`))
 	indepReq.SetPathValue("id", "ai-1001")
@@ -777,7 +781,7 @@ func TestPipelineGateReviewerIndependenceFailVisible(t *testing.T) {
 
 func TestPipelineGateInvalidAction(t *testing.T) {
 	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	badReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"reprice"}`))
 	badReq.SetPathValue("id", "ai-1001")
@@ -794,7 +798,7 @@ func TestPipelineProjectAuditPassthrough(t *testing.T) {
 		}
 		return rpcResult(`{"events":[{"seq":3,"id":"evt-1","ts":"t","type":"stage.started","entity":"project","entity_id":"proj-1","payload":{"stage_id":"S1"}}],"count":1,"next_after_seq":3}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	auditReq := httptest.NewRequest("GET", "/api/pipeline/project/proj-1/audit", nil)
 	auditReq.SetPathValue("id", "proj-1")
@@ -818,7 +822,7 @@ func TestPipelineProjectAuditPassthrough(t *testing.T) {
 // must be rejected with 400 and must never reach the gate legs.
 func TestPipelineGateArtifactTraversalRejected(t *testing.T) {
 	fb, _ := gateTestDaemon(t, rpcResult(`{}`))
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	for _, name := range []string{
 		"../../../../etc/passwd", "..\\..\\evil.md", "../outside.md", "..", ".hidden", "quote-*.md",
 	} {
@@ -964,7 +968,7 @@ func TestPipelineGateAutoStartFreshProject(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	gateReq := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/gate", strings.NewReader(`{"action":"approve"}`))
 	gateReq.SetPathValue("id", "ai-1001")
@@ -1007,7 +1011,7 @@ func TestPipelineTaskRunDispatch(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":"S0"}`))
 	req.SetPathValue("id", "ai-1001")
@@ -1037,7 +1041,7 @@ func TestPipelineTaskRunValidation(t *testing.T) {
 		}
 		return rpcResult(`{}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 
 	t.Run("empty stage", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -1063,7 +1067,7 @@ func TestPipelineTaskRunValidation(t *testing.T) {
 		}
 	}
 	t.Run("socket dead fails visible", func(t *testing.T) {
-		dead := newPipelineTestServer(t, filepath.Join(t.TempDir(), "missing.sock"))
+		dead := newPipelineTestServer(t, "http://127.0.0.1:1/svc/factory-ai/rpc")
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":"S0"}`))
 		req.SetPathValue("id", "ai-1001")
@@ -1084,7 +1088,7 @@ func TestPipelineOutboundSend(t *testing.T) {
 		}
 		return rpcResult(`{"draft_path":"/d/proj-1-delivery-package.md.eml","package_hash":"abc123","sent":false}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/outbound", strings.NewReader(`{"artifact":"delivery-package.md"}`))
 	req.SetPathValue("id", "proj-1")
@@ -1122,7 +1126,7 @@ func TestPipelineOutboundAccept(t *testing.T) {
 		}
 		return rpcResult(`{"delivery_id":"dlv-1","accepted_at":"2026-11-28T12:00:00Z"}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/accept", nil)
 	req.SetPathValue("id", "proj-1")
@@ -1174,7 +1178,7 @@ func TestPipelineStateIncludesRuns(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -1225,7 +1229,7 @@ func TestPipelineStateApprovalDerivedFromGateBinding(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -1251,7 +1255,7 @@ func TestPipelineProjectTransmit(t *testing.T) {
 		}
 		return rpcResult(`{"delivery_id":"dlv-1","message_id":"<m@sidecar>","sent":true,"draft_mode":false}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/transmit", nil)
 	req.SetPathValue("id", "proj-1")
@@ -1275,7 +1279,7 @@ func TestPipelineProjectTransmit(t *testing.T) {
 		}
 		return rpcErr(-32000, "no approved delivery-approve approval bound to the current artifact hash (fail-closed)")
 	})
-	sErr := newPipelineTestServer(t, fbErr.sock)
+	sErr := newPipelineTestServer(t, fbErr.url)
 	recErr := httptest.NewRecorder()
 	reqErr := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/transmit", nil)
 	reqErr.SetPathValue("id", "proj-1")
@@ -1299,7 +1303,7 @@ func TestPipelineResume(t *testing.T) {
 		}
 		return rpcResult(`{"project_id":"proj-1","stage":"S5","state":"running"}`)
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/resume", nil)
 	req.SetPathValue("id", "proj-1")
@@ -1324,7 +1328,7 @@ func TestPipelineResume(t *testing.T) {
 		}
 		return rpcErr(-32000, "sm: resume project=proj-1 stage=S1: no transition rules from state \"running\" (only paused can resume)")
 	})
-	sErr := newPipelineTestServer(t, fbErr.sock)
+	sErr := newPipelineTestServer(t, fbErr.url)
 	recErr := httptest.NewRecorder()
 	reqErr := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/resume", nil)
 	reqErr.SetPathValue("id", "proj-1")
@@ -1337,7 +1341,7 @@ func TestPipelineResume(t *testing.T) {
 	}
 
 	// Daemon down: dial failure is also a 502, never an offline envelope.
-	sDown := newPipelineTestServer(t, filepath.Join(t.TempDir(), "missing.sock"))
+	sDown := newPipelineTestServer(t, "http://127.0.0.1:1/svc/factory-ai/rpc")
 	recDown := httptest.NewRecorder()
 	reqDown := httptest.NewRequest("POST", "/api/pipeline/project/proj-1/resume", nil)
 	reqDown.SetPathValue("id", "proj-1")
@@ -1379,7 +1383,7 @@ func TestPipelineStateIncludesPendingDelivery(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -1445,7 +1449,7 @@ func TestPipelineStateSkipsStalePendingDelivery(t *testing.T) {
 			return rpcErr(-32601, "method not found: "+method)
 		}
 	})
-	s := newPipelineTestServer(t, fb.sock)
+	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	s.handlePipelineState(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
 	if rec.Code != http.StatusOK {
@@ -1465,7 +1469,7 @@ func TestPipelineStateSkipsStalePendingDelivery(t *testing.T) {
 // factory-ai section in config means enabled=false, running=false — the
 // frontend must render no daemon controls at all.
 func TestPipelineDaemonStatusDisabled(t *testing.T) {
-	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
+	t.Setenv("FUSION_FACTORY_AI_URL", "")
 	s := &Server{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: false}}}
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStatus(rec, httptest.NewRequest("GET", "/api/pipeline/daemon/status", nil))
@@ -1481,7 +1485,7 @@ func TestPipelineDaemonStatusDisabled(t *testing.T) {
 // TestPipelineDaemonStartDisabled pins fail-visible on a start attempt with
 // the integration off: 400-class error, never a silent OK.
 func TestPipelineDaemonStartDisabled(t *testing.T) {
-	t.Setenv("FUSION_FACTORY_AI_SOCKET", "")
+	t.Setenv("FUSION_FACTORY_AI_URL", "")
 	s := &Server{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: false}}}
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))
@@ -1534,8 +1538,23 @@ func TestPipelineDaemonStartScriptFailureCarriesOutput(t *testing.T) {
 // invocation would fail).
 func TestPipelineDaemonStartAlreadyRunning(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(string) string { return "" })
-	s := newPipelineTestServer(t, fb.sock)
-	// fakeFactoryAI serves the same UDS socket, so the dial probe answers.
+	s := newPipelineTestServer(t, fb.url)
+	// The daemon-liveness probe dials the lifecycle SocketPath — answer it
+	// with a real listening unix socket (P7: the RPC fake is HTTP now, the
+	// socket probe stays UDS).
+	f, err := os.CreateTemp("", "fai-alive-*.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := f.Name()
+	_ = f.Close()
+	_ = os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	s.cfg.FactoryAI.SocketPath = sock
 	s.cfg.FactoryAI.StartScript = t.TempDir() + "/definitely-missing-start.sh"
 	rec := httptest.NewRecorder()
 	s.handlePipelineDaemonStart(rec, httptest.NewRequest("POST", "/api/pipeline/daemon/start", nil))

@@ -59,6 +59,34 @@ func (s *Server) StartBusinessAwardWatcher() {
 // excluded-currency and low-fit leads, check bid awards, refresh calibration
 // and write the daily report.
 func (s *Server) businessWatcherPass() {
+	// Settlement P7 orchestration cutover: when the business cowork flag is
+	// on, the ring (scout/award/watch) belongs to a cowork factory_ring
+	// dispatch on the web plane — the legacy Go pass below never runs.
+	// Explicit-only: enabling the flag without a real workflow id is a
+	// configuration error, fail visible (skip the pass), never a silent
+	// legacy fallback.
+	if s.cfg != nil && s.cfg.Features.BusinessCoworkDispatch {
+		workflowID := strings.TrimSpace(s.cfg.Cowork.BusinessWorkflowID)
+		if workflowID == "" {
+			log.Printf("server: business cowork dispatch enabled but cowork.business_workflow_id is empty; watcher pass skipped (config error)")
+			return
+		}
+		res, err := s.cowork.dispatch(workflowID, map[string]any{"project_ref": businessTenant(s.cfg)}, nil)
+		if err != nil {
+			log.Printf("server: business cowork dispatch of workflow=%s failed: %v", workflowID, err)
+			return
+		}
+		dir := filepath.Join(s.cfg.Server.DataDir, "business-team", "cowork_runs")
+		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+			log.Printf("server: business cowork run record dir create failed: %v", mkErr)
+		} else if raw, jErr := json.Marshal(res); jErr != nil {
+			log.Printf("server: business cowork run record marshal failed: %v", jErr)
+		} else if wErr := os.WriteFile(filepath.Join(dir, res.JobID+".json"), raw, 0o600); wErr != nil {
+			log.Printf("server: business cowork run record write failed: %v", wErr)
+		}
+		log.Printf("server: business ring dispatched to cowork workflow=%s job=%s state=%s", workflowID, res.JobID, res.RunState)
+		return
+	}
 	sctx, scancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	s.businessScoutTick(sctx)
 	scancel()

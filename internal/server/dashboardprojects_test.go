@@ -14,7 +14,7 @@ import (
 
 func dashboardProjectServer(t *testing.T, f *fakeFactoryAI) (*Server, *http.Cookie) {
 	t.Helper()
-	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, FactoryAI: config.FactoryAIConfig{Enabled: true, SocketPath: f.sock}}
+	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, FactoryAI: config.FactoryAIConfig{Enabled: true, URL: f.url}}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s)
 }

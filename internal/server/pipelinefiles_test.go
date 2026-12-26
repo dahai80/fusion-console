@@ -39,7 +39,7 @@ func pipelineFilesFixture(t *testing.T) (*Server, string) {
 		}
 		return rpcErr(-32601, "method not found: "+method)
 	})
-	return newPipelineTestServer(t, fb.sock), root
+	return newPipelineTestServer(t, fb.url), root
 }
 
 func TestPipelineTaskFilesList(t *testing.T) {
