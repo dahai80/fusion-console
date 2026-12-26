@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import stat
@@ -6,9 +7,21 @@ import tempfile
 import types
 import unittest
 
-import pytest
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from scripts import pilot_import
+from scripts.pilot_import import ImportPaused, load_events, main, mark_legacy_readonly, reconcile
+
+
+@contextlib.contextmanager
+def raises(exc, match=None):
+    # Minimal pytest.raises stand-in: the CI step runs the scripts suite via
+    # stdlib unittest without pytest installed.
+    try:
+        yield
+    except exc as caught:
+        if match is not None and match not in str(caught):
+            raise AssertionError(f"{match!r} not in {str(caught)!r}") from caught
 
 from scripts import pilot_import
 from scripts.pilot_import import ImportPaused, load_events, main, mark_legacy_readonly, reconcile
@@ -389,7 +402,7 @@ class TestGuardAdmissionCutover:
             raise RuntimeError("guard daemon unreachable")
 
         events = [dict(make_event("e1"), facts={"model_scope": "auto"})]
-        with pytest.raises(pilot_import.ImportPaused, match="admission gate"):
+        with raises(pilot_import.ImportPaused, match="admission gate"):
             pilot_import.filter_scope_blocked(events, admit=admit, source="unit")
 
     def test_non_acquisition_skips_guard(self):

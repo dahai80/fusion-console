@@ -111,7 +111,11 @@ jobs:
             go test ./internal/harness -count=1
           done
       - name: Test updater artifact selection and verification
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+        run: |
+          # fusion-evidence backs the pilot-import journal authority; the
+          # suite runs on stdlib unittest (no pytest).
+          python3 -m pip install --quiet fusion-evidence
+          python3 -m unittest discover -s scripts -p 'test_*.py'
 
   cross-build:
     runs-on: ubuntu-latest
