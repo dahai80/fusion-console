@@ -112,9 +112,9 @@ jobs:
           done
       - name: Test updater artifact selection and verification
         run: |
-          # fusion-evidence backs the pilot-import journal authority; the
-          # suite runs on stdlib unittest (no pytest).
-          python3 -m pip install --quiet fusion-evidence
+          # Stdlib unittest only (no pytest). The evidence-backed import leg
+          # skips itself when the in-tree fusion-evidence package is absent
+          # (workspace editable install, not on PyPI).
           python3 -m unittest discover -s scripts -p 'test_*.py'
 
   cross-build:

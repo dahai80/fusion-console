@@ -478,6 +478,16 @@ class TestGuardAdmissionCutover:
 
 
 class TestEvidenceBackedImport(unittest.TestCase):
+    # fusion-evidence is an in-tree workspace package (pip install -e), not
+    # on PyPI — CI installs it when available; a bare runner skips the leg
+    # (the library's own repo carries its test suite).
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import fusion_evidence  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("fusion_evidence not installed")
+
     def _journal(self, path, with_malformed=False):
         lines = [
             json.dumps({"event_id": "e1", "kind": "g1", "source": "console-journal", "facts": {"minutes": 10}}),
