@@ -188,3 +188,26 @@ export function businessRoleState(role: BusinessRole) {
     if (role.status === "recorded") return "Recorded";
     return "Not started";
 }
+
+// Server business mutations fail with terse machine codes (e.g.
+// "ownership_missing"). Map the known codes to actionable operator-facing
+// text; unknown messages pass through unchanged.
+const BUSINESS_ERROR_TEXT: Record<string, string> = {
+    ownership_missing: "The Freelancer account ownership lease is not activated. On the server run: fusion-console business-owner claim --resource-type freelancer_account --resource-key freelancer:authenticated-user --owner <operator> --epoch <n> --activate",
+    ownership_already_claimed: "An active ownership lease already exists. Wait for it to expire or revoke it first.",
+    ownership_revoked: "Ownership was revoked. Claim again with a higher epoch to re-activate.",
+    ownership_epoch_rollback: "The epoch is not above the current ownership floor. Use a higher epoch number.",
+    ownership_mismatch: "Ownership state does not match this request. The lease may have changed; refresh and retry.",
+    ownership_not_active: "The ownership lease exists but is not active. Renew or re-claim it.",
+    ownership_malformed: "The ownership state file is corrupt. Inspect business-team/ownership/ and repair it before bidding.",
+    ownership_io_error: "Ownership state could not be written. Check disk permissions on the console data directory.",
+    ownership_lock_unavailable: "The ownership state lock could not be acquired. Check disk permissions on the console data directory.",
+    ownership_unavailable: "Ownership checking is unavailable in this process.",
+    ownership_resource_invalid: "Invalid ownership resource identifier.",
+    ownership_epoch_invalid: "The ownership epoch must be a positive integer.",
+    ownership_ttl_invalid: "The ownership lease lifetime must be positive.",
+};
+
+export function businessErrorText(raw: string): string {
+    return BUSINESS_ERROR_TEXT[raw.trim()] ?? raw;
+}

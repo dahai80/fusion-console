@@ -3,7 +3,7 @@ import { BriefcaseBusiness, ChevronDown, ChevronRight, ExternalLink, FileText, L
 import { api } from "../api";
 import { Badge, Button, Card } from "../components/ui";
 import { tl } from "../i18n";
-import { BUSINESS_ROLES, BUSINESS_TEAM, businessRoleState, type BusinessLead, type TeamBusiness } from "./business";
+import { BUSINESS_ROLES, BUSINESS_TEAM, businessErrorText, businessRoleState, type BusinessLead, type TeamBusiness } from "./business";
 import { createTeamReadGuard } from "./operations";
 
 const roleLabels: Record<string, string> = {
@@ -194,7 +194,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         } catch (cause) {
             if (!businessGuard.current(token)) return;
             setData(null);
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         }
     }, [team, page]);
 
@@ -236,7 +236,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(tl("Analysis complete") + `: ${okCount} ${tl("analyzed")}${missCount ? `, ${missCount} ${tl("missing")}` : ""}`);
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -267,7 +267,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setBidForm((prev) => ({ ...prev, approver: prev.approver }));
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -352,7 +352,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 await load();
             }
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -403,7 +403,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(tl("Bid submitted to Freelancer") + ` (#${resp.bid_id}, ${resp.status})`);
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -420,7 +420,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(resp.stage === "awarded" ? tl("Project awarded") : tl("Award status checked") + `: ${resp.bid_status}`);
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -437,7 +437,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(tl("Builder run finished") + `: ${resp.status} (${resp.version})`);
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -455,7 +455,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setBuilderReworkReason("");
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -472,7 +472,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(resp.stage === "accepted" ? tl("Acceptor passed") : tl("Acceptor failed") + `: ${resp.status}`);
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -489,7 +489,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(tl("Delivery package built") + ` (${resp.version})`);
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -507,7 +507,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setDeliveryNotice(tl("Notification sent; formal delivery requires verification"));
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
@@ -525,7 +525,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(closeOutcome === "manual" ? tl("Closed as local disposition only") : tl("Project closed"));
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         } finally {
             setBusy(false);
         }
