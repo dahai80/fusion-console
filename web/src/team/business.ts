@@ -209,5 +209,16 @@ const BUSINESS_ERROR_TEXT: Record<string, string> = {
 };
 
 export function businessErrorText(raw: string): string {
-    return BUSINESS_ERROR_TEXT[raw.trim()] ?? raw;
+    const text = raw.trim();
+    if (BUSINESS_ERROR_TEXT[text]) return BUSINESS_ERROR_TEXT[text];
+    // Preflight failures carry the upstream status inline; a 404 means the
+    // project no longer exists on Freelancer (closed or removed since the
+    // scout collected it) and the lead can never be bid on.
+    if (text.includes("preflight failed") && (text.includes("404") || text.includes("NOT_FOUND"))) {
+        return "This project no longer exists on Freelancer (closed or removed since it was collected). It cannot be bid on; pick another lead.";
+    }
+    if (text.includes("preflight failed")) {
+        return "Freelancer project preflight failed. The project may have changed on the platform; refresh the lead or pick another one.";
+    }
+    return text;
 }

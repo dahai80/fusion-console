@@ -499,6 +499,8 @@ export const ZH: Record<string, string> = {
   "Invalid ownership resource identifier.": "所有权资源标识无效。",
   "The ownership epoch must be a positive integer.": "所有权 epoch 序号必须为正整数。",
   "The ownership lease lifetime must be positive.": "所有权租约有效期必须为正数。",
+  "This project no longer exists on Freelancer (closed or removed since it was collected). It cannot be bid on; pick another lead.": "该项目在 Freelancer 上已不存在（采集后被关闭或下架），无法投标，请选择其他线索。",
+  "Freelancer project preflight failed. The project may have changed on the platform; refresh the lead or pick another one.": "Freelancer 项目预检失败。项目状态可能已在平台上变化，请刷新该线索或选择其他线索。",
   "Approver name is required": "审批人姓名必填",
   "Quote drafts written (local only, not submitted)": "已写入报价草稿（本地，未提交）",
   "Analysis written": "已写入分析",
