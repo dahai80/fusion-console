@@ -66,6 +66,11 @@ func TestSignedContextSurvivesTurnDetachment(t *testing.T) {
 
 func TestHMACSecretRequired(t *testing.T) {
 	t.Setenv("FUSION_INTERNAL_HMAC_SECRET", "")
+	// Blank the keychain override path too: hosts with an internal-hmac
+	// keychain entry would otherwise satisfy the fallback and mask the
+	// required-secret error. A whitespace-only env override makes
+	// config.GetAPIKey succeed with a value the signer rejects.
+	t.Setenv("FUSION_CONSOLE_APIKEY_INTERNAL_HMAC", " ")
 	if _, err := newHMACRequestSigner(); err == nil || !strings.Contains(err.Error(), "FUSION_INTERNAL_HMAC_SECRET") {
 		t.Fatalf("error = %v", err)
 	}

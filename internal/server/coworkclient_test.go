@@ -149,6 +149,10 @@ func TestCoworkClientRequiresHMACSecret(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"run_id": "job-1", "status": "running"})
 	}))
 	t.Setenv("FUSION_INTERNAL_HMAC_SECRET", "")
+	// Blank the keychain override path too: hosts with an internal-hmac
+	// keychain entry would otherwise satisfy the fallback and mask the
+	// required-secret error.
+	t.Setenv("FUSION_CONSOLE_APIKEY_INTERNAL_HMAC", " ")
 	client := &coworkClient{cfg: coworkSocketConfig{}}
 	_, err := client.runStatus(context.Background(), "job-1")
 	if err == nil || !strings.Contains(err.Error(), "FUSION_INTERNAL_HMAC_SECRET") {
