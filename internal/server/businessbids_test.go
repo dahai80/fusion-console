@@ -734,7 +734,8 @@ func TestBidSubmitAutoSwapsMissingProfileSkills(t *testing.T) {
 	seedQuoteDraftedLead(t, s, "freelancer:40877696")
 	installBidTestGuard(t, s)
 	// Upstream: project requires skills 44+1031; profile has 13 (Python) and
-	// 22 (Translation, droppable). After the swap the profile covers all.
+	// 22 (Translation, droppable). Add succeeds (no platform cap hit), so
+	// the swap must NOT evict anything — eviction is a cap fallback only.
 	profile := map[int64]string{13: "Python", 22: "Translation", 32: "Logo Design"}
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -787,8 +788,8 @@ func TestBidSubmitAutoSwapsMissingProfileSkills(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if _, ok := profile[22]; ok {
-		t.Fatal("droppable skill 22 should have been removed")
+	if _, ok := profile[22]; !ok {
+		t.Fatal("droppable skill 22 must stay when the add succeeds directly")
 	}
 	if _, ok := profile[44]; !ok {
 		t.Fatal("missing skill 44 should have been added")

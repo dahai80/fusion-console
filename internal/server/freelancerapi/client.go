@@ -401,34 +401,39 @@ var bidSkillEvictionOrder = []int64{
 	37,  // Project Management
 }
 
-// SwapBidSkills makes room for the missing project skills by dropping
-// eviction-order profile skills the current project does not require, then
-// adding the missing ids. Returns the ids actually removed and added. Fails
-// when the profile lacks enough droppable skills.
+// SwapBidSkills adds the missing project skills to the profile. Eviction is
+// a fallback only: real profiles hold far more skills than the eviction
+// whitelist covers (84 observed live), so the add runs first and skills are
+// dropped (eviction order, never ones the project requires) solely when the
+// platform rejects the add with a cap error. Returns the ids actually
+// removed and added; fails when even eviction cannot free enough slots.
 func (c *Client) SwapBidSkills(ctx context.Context, missing []Job, profile []Job) (added, removed []int64, err error) {
 	requiredIDs := make(map[int64]bool, len(missing))
 	for _, j := range missing {
 		requiredIDs[j.ID] = true
 	}
-	evictable := make(map[int64]bool, len(bidSkillEvictionOrder))
-	for _, id := range bidSkillEvictionOrder {
-		evictable[id] = true
-	}
 	owned := make(map[int64]bool, len(profile))
 	for _, j := range profile {
 		owned[j.ID] = true
 	}
+	for _, j := range missing {
+		if !owned[j.ID] {
+			added = append(added, j.ID)
+		}
+	}
+	if len(added) == 0 {
+		return nil, nil, nil
+	}
+	if err := c.UpdateProfileSkills(ctx, added, nil); err == nil {
+		return added, nil, nil
+	}
+	// Add rejected (platform cap): free slots via the eviction order.
 	for _, id := range bidSkillEvictionOrder {
-		if len(removed) >= len(missing) {
+		if len(removed) >= len(added) {
 			break
 		}
 		if owned[id] && !requiredIDs[id] {
 			removed = append(removed, id)
-		}
-	}
-	for _, j := range missing {
-		if !owned[j.ID] {
-			added = append(added, j.ID)
 		}
 	}
 	if len(removed) < len(added) {

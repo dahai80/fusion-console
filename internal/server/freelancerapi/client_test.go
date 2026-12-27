@@ -394,20 +394,64 @@ func TestUpdateProfileSkillsSwapProtocol(t *testing.T) {
 	}
 }
 
-func TestSwapBidSkillsEvictsDroppableAndReturnsAdded(t *testing.T) {
-	profile := []Job{{ID: 22, Name: "Translation"}, {ID: 53, Name: "Accounting"}, {ID: 13, Name: "Python"}}
+func TestSwapBidSkillsAddsDirectlyWithoutEviction(t *testing.T) {
+	// Real profiles hold far more skills than the eviction whitelist
+	// assumes (84 observed live), so add must succeed with zero evictions.
+	profile := []Job{{ID: 13, Name: "Python"}, {ID: 9, Name: "JavaScript"}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/users/0.1/self/jobs/":
-			// mutation: simulate the swap landing
+			if r.Method == http.MethodDelete {
+				t.Error("eviction DELETE must not fire when add succeeds directly")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if r.Method == http.MethodPost {
+				w.Write([]byte(`{"status":"success"}`))
+				return
+			}
+		case r.URL.Path == "/api/users/0.1/self/":
+			w.Write([]byte(`{"result":{"id":7,"jobs":[{"id":13,"name":"Python"},{"id":9,"name":"JavaScript"},{"id":44,"name":"Git"}]}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	missing := []Job{{ID: 44, Name: "Git"}, {ID: 31, Name: "Docker"}}
+	added, removed, err := c.SwapBidSkills(context.Background(), missing, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added) != 2 || added[0] != 44 || added[1] != 31 {
+		t.Fatalf("added = %v", added)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("removed = %v, want none", removed)
+	}
+}
+
+func TestSwapBidSkillsEvictsOnlyWhenAddHitsCap(t *testing.T) {
+	profile := []Job{{ID: 22, Name: "Translation"}, {ID: 53, Name: "Accounting"}, {ID: 13, Name: "Python"}}
+	capped := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/users/0.1/self/jobs/":
 			if r.Method == http.MethodDelete {
 				profile = []Job{profile[2]} // Translation + Accounting removed
+				capped = false
 				w.Write([]byte(`{"status":"success"}`))
 				return
 			}
 			if r.Method == http.MethodPost {
-				profile = append(profile, Job{ID: 44, Name: "Mobile App Development"}, Job{ID: 1031, Name: "Web Development"})
+				if capped {
+					w.WriteHeader(http.StatusBadRequest)
+					w.Write([]byte(`{"status":"error","message":"too many jobs"}`))
+					return
+				}
 				w.Write([]byte(`{"status":"success"}`))
 				return
 			}
