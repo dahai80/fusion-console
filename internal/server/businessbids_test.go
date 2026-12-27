@@ -874,3 +874,25 @@ func TestBidQueueRefreshRejectsLowBudgetScoutedWithoutAnalysis(t *testing.T) {
 		t.Fatalf("stage = %q err=%v, want rejected", stage, stageErr)
 	}
 }
+
+func TestBusinessBudgetRejectPassRetiresLowBudgetLeads(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedAnalyzedLeadWithBudget(t, s, 40877811, 200)
+	seedAnalyzedLeadWithBudget(t, s, 40877812, 500)
+	writeBusinessEvidence(t, s, analyzedLeadLine(40877811, 200)+analyzedLeadLine(40877812, 500))
+	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
+		t.Fatalf("filters save status=%d", w.Code)
+	}
+	if n := s.businessBudgetRejectPass(); n != 1 {
+		t.Fatalf("budget reject pass count = %d, want 1", n)
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877811"); stageErr != nil || stage != "rejected" {
+		t.Fatalf("low budget stage = %q err=%v, want rejected", stage, stageErr)
+	}
+	if stage, _ := s.businessLeadStageFor("freelancer:40877812"); stage != "analyzed" {
+		t.Fatalf("healthy stage = %q, want analyzed", stage)
+	}
+	if n := s.businessBudgetRejectPass(); n != 0 {
+		t.Fatalf("second pass count = %d, want 0 (idempotent)", n)
+	}
+}

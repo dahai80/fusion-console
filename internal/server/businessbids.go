@@ -989,3 +989,43 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 	log.Printf("server: business lead auto-rejected canonical=%s stage=%s reason=%s", canonicalID, stage, reason)
 	return nil
 }
+
+// businessBudgetRejectPass retires every pre-bid lead whose USD budget
+// ceiling sits under the operator budget minimum (filters.json). It is
+// purely local — no Freelancer call, no analyst run — so the watcher can
+// run it on every pass and at startup without network dependency.
+// Returns the number of leads retired this pass.
+func (s *Server) businessBudgetRejectPass() int {
+	filters := readBusinessLeadFilters(s.cfg.Server.DataDir)
+	if filters.MinBudgetMax == nil {
+		return 0
+	}
+	reason := fmt.Sprintf("budget ceiling below operator minimum %g USD", *filters.MinBudgetMax)
+	rejected := 0
+	for offset := 0; ; {
+		projection := readTeamBusinessProjection(s.cfg.Server.DataDir, offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+		for _, lead := range projection.Leads {
+			if lead.Stage != "scouted" && lead.Stage != "analyzed" && lead.Stage != "quote_drafted" {
+				continue
+			}
+			if !filters.budgetBelow(lead.Budget, lead.Currency) {
+				continue
+			}
+			mu := s.businessLeadLock(lead.CanonicalID)
+			mu.Lock()
+			rejectErr := s.autoRejectBusinessLead(lead.CanonicalID, "system", reason)
+			mu.Unlock()
+			if rejectErr != nil {
+				log.Printf("server: business budget reject failed canonical=%s err=%v", lead.CanonicalID, rejectErr)
+				continue
+			}
+			log.Printf("server: business budget pass retired lead canonical=%s reason=%s", lead.CanonicalID, reason)
+			rejected++
+		}
+		if !projection.Truncated || len(projection.Leads) == 0 {
+			break
+		}
+		offset += len(projection.Leads)
+	}
+	return rejected
+}

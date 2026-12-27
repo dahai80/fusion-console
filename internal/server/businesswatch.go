@@ -51,6 +51,11 @@ func (s *Server) StartBusinessAwardWatcher() {
 // the flag without a workflow id is a configuration error, fail visible
 // (skip the pass), never a silent fallback.
 func (s *Server) businessWatcherPass() {
+	// Operator budget rule first: purely local, no network needed, so a
+	// daemon outage never delays low-budget lead retirement.
+	if n := s.businessBudgetRejectPass(); n > 0 {
+		log.Printf("server: business budget pass retired %d lead(s)", n)
+	}
 	if s.cfg != nil && s.cfg.Features.BusinessCoworkDispatch {
 		workflowID := strings.TrimSpace(s.cfg.Cowork.BusinessWorkflowID)
 		if workflowID == "" {
