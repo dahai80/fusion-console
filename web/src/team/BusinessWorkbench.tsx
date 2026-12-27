@@ -419,7 +419,11 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setNotice(tl("Bid submitted to Freelancer") + ` (#${resp.bid_id}, ${resp.status})`);
             await load();
         } catch (cause) {
-            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
+            const message = cause instanceof Error ? cause.message : String(cause);
+            setError(businessErrorText(message));
+            // The server auto-rejected the lead (project gone or closed
+            // upstream); refresh so it leaves the bidder queue immediately.
+            if (message.includes("moved to rejected")) await load();
         } finally {
             setBusy(false);
         }
