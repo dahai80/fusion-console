@@ -430,6 +430,32 @@ func TestTeamBusinessAdvanceAnalystInvokesScript(t *testing.T) {
 	}
 }
 
+func TestAnalystAdvanceAutoDraftsQuoteFromSuggestion(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	leadLine := `{"canonical_id":"freelancer:889","project_id":889,"title":"AI bot","jobs":[{"id":1,"name":"Python"}],"budget":{"minimum":1000,"maximum":2000},"bid_stats":{"bid_count":3},"sources":{"api":[{"raw_file":"api.json"}],"email":[]}}` + "\n"
+	writeBusinessEvidence(t, s, leadLine)
+	payload := `{"team":"freelancer-business","stage":"analyst","lead_ids":["freelancer:889"]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/team/business/advance", strings.NewReader(payload))
+	req.AddCookie(cookie)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("analyst advance status=%d body=%s", w.Code, w.Body.String())
+	}
+	_, quotePath := businessLiveArtifactPaths(s.cfg.Server.DataDir, "freelancer:889")
+	raw, err := os.ReadFile(quotePath)
+	if err != nil {
+		t.Fatalf("quote draft missing after analyst advance: %v", err)
+	}
+	if !strings.Contains(string(raw), `"status":"draft"`) || !strings.Contains(string(raw), `"amount":`) {
+		t.Fatalf("quote draft content wrong: %s", raw)
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:889"); stageErr != nil || stage != "quote_drafted" {
+		t.Fatalf("stage = %q err=%v, want quote_drafted", stage, stageErr)
+	}
+}
+
 func TestAnalystProviderEnvUsesGatewayKeyAndConfiguredModel(t *testing.T) {
 	s, _ := newTeamOperationsServer(t, "")
 	s.lookupGatewayKey = func(id string) (string, error) { return "test-gw-key", nil }

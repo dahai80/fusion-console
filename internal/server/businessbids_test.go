@@ -459,6 +459,49 @@ func TestBidQueueRefreshRetiresClosedLeads(t *testing.T) {
 	}
 }
 
+func TestBidQueueRefreshDraftsQuotesForAnalyzedLeads(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	writeBusinessEvidence(t, s, `{"canonical_id":"freelancer:40877696","project_id":40877696,"title":"AI bot","sources":{"api":[{"raw_file":"api.json"}],"email":[]}}`+"\n")
+	analysisPath, quotePath := businessLiveArtifactPaths(s.cfg.Server.DataDir, "freelancer:40877696")
+	if err := os.MkdirAll(filepath.Dir(analysisPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	analysis := `{"canonical_id":"freelancer:40877696","fit_tier":"strong","fit_score":9,"recommendation":"proceed_to_quote_draft","quote_suggestion":{"amount":1650,"currency":"USD","duration_days":7,"estimated_cost":660,"pitch":"I can deliver this project.","rationale":"midpoint estimate"}}`
+	if err := os.WriteFile(analysisPath, []byte(analysis), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"result":{"id":40877696,"status":"open","currency":{"code":"USD"}}}`))
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bids/refresh-queue", `{"team":"freelancer-business"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		QuotesDrafted int `json:"quotes_drafted"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if out.QuotesDrafted != 1 {
+		t.Fatalf("quotes_drafted=%d body=%s", out.QuotesDrafted, w.Body.String())
+	}
+	raw, err := os.ReadFile(quotePath)
+	if err != nil {
+		t.Fatalf("quote draft missing: %v", err)
+	}
+	if !strings.Contains(string(raw), `"status":"draft"`) || !strings.Contains(string(raw), `"amount":1650`) {
+		t.Fatalf("quote draft content wrong: %s", raw)
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877696"); stageErr != nil || stage != "quote_drafted" {
+		t.Fatalf("stage = %q err=%v, want quote_drafted", stage, stageErr)
+	}
+}
+
 func TestBidSubmitAcceptsActiveStatus(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	seedQuoteDraftedLead(t, s, "freelancer:40877696")

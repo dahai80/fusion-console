@@ -747,11 +747,12 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 		Reason      string `json:"reason"`
 	}
 	out := struct {
-		Team     string         `json:"team"`
-		Checked  int            `json:"checked"`
-		Open     int            `json:"open"`
-		Rejected []rejectedLead `json:"rejected"`
-		Errors   []string       `json:"errors,omitempty"`
+		Team          string         `json:"team"`
+		Checked       int            `json:"checked"`
+		Open          int            `json:"open"`
+		QuotesDrafted int            `json:"quotes_drafted"`
+		Rejected      []rejectedLead `json:"rejected"`
+		Errors        []string       `json:"errors,omitempty"`
 	}{Team: req.Team, Rejected: []rejectedLead{}}
 	// Sweep every page of the projection: pre-bid leads may sit beyond the
 	// first 100.
@@ -785,6 +786,20 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 				}
 			}
 			if verdict == "" {
+				// Project is live: auto-draft the quote for analyzed leads
+				// (idempotent) so they reach the Bidder queue in this sweep.
+				if lead.Stage == "analyzed" {
+					mu := s.businessLeadLock(lead.CanonicalID)
+					mu.Lock()
+					drafted, draftErr := draftBusinessQuoteFromAnalysis(s.cfg.Server.DataDir, lead.CanonicalID)
+					mu.Unlock()
+					if draftErr != nil {
+						out.Errors = append(out.Errors, lead.CanonicalID+": quote draft failed: "+draftErr.Error())
+					} else if drafted {
+						out.QuotesDrafted++
+						log.Printf("server: business queue refresh auto-drafted quote canonical=%s", lead.CanonicalID)
+					}
+				}
 				out.Open++
 				continue
 			}

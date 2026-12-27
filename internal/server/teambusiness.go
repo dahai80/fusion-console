@@ -518,6 +518,81 @@ func readBusinessAnalysis(root, canonicalID string) *businessAnalysis {
 	return out
 }
 
+// draftBusinessQuoteFromAnalysis turns an analyst quote_suggestion into a
+// local quote draft (quotes/<id>.json), moving the lead to quote_drafted so
+// it lands in the Bidder queue. The draft is NOT an approval: submitting the
+// bid still requires the human approve/confirm flow. Idempotent — an
+// existing quote file wins and nothing is overwritten.
+func draftBusinessQuoteFromAnalysis(dataDir, canonicalID string) (bool, error) {
+	base, ok := businessArtifactBasename(canonicalID)
+	if !ok {
+		return false, fmt.Errorf("canonical id not encodable: %s", canonicalID)
+	}
+	analysisPath := filepath.Join(dataDir, "business-team", "analysis", base+".json")
+	data, err := os.ReadFile(analysisPath)
+	if err != nil {
+		return false, fmt.Errorf("analysis read failed: %w", err)
+	}
+	if len(data) > 1024*1024 {
+		return false, fmt.Errorf("analysis file too large")
+	}
+	var analysis struct {
+		QuoteSuggestion *struct {
+			Amount        float64 `json:"amount"`
+			Currency      string  `json:"currency"`
+			DurationDays  int64   `json:"duration_days"`
+			EstimatedCost float64 `json:"estimated_cost"`
+			Pitch         string  `json:"pitch"`
+			Rationale     string  `json:"rationale"`
+		} `json:"quote_suggestion"`
+	}
+	if err := json.Unmarshal(data, &analysis); err != nil {
+		return false, fmt.Errorf("analysis parse failed: %w", err)
+	}
+	if analysis.QuoteSuggestion == nil || analysis.QuoteSuggestion.Amount <= 0 {
+		return false, nil
+	}
+	quotePath := filepath.Join(dataDir, "business-team", "quotes", base+".json")
+	if _, err := os.Stat(quotePath); err == nil {
+		return false, nil
+	}
+	suggestion := analysis.QuoteSuggestion
+	currency := strings.ToUpper(strings.TrimSpace(suggestion.Currency))
+	if currency == "" {
+		currency = "USD"
+	}
+	duration := suggestion.DurationDays
+	if duration <= 0 {
+		duration = 7
+	}
+	draft := map[string]any{
+		"canonical_id":  canonicalID,
+		"status":        "draft",
+		"amount":        suggestion.Amount,
+		"currency":      currency,
+		"duration_days": duration,
+		"pitch":         suggestion.Pitch,
+		"rationale":     suggestion.Rationale,
+		"drafted_by":    "analyst-auto",
+		"approved_by":   "",
+		"drafted_at":    time.Now().UTC().Format(time.RFC3339),
+	}
+	if suggestion.EstimatedCost >= 0 && suggestion.EstimatedCost > 0 {
+		draft["estimated_cost"] = suggestion.EstimatedCost
+	}
+	if err := os.MkdirAll(filepath.Dir(quotePath), 0o700); err != nil {
+		return false, fmt.Errorf("quotes dir create failed: %w", err)
+	}
+	encoded, err := json.Marshal(draft)
+	if err != nil {
+		return false, fmt.Errorf("quote draft marshal failed: %w", err)
+	}
+	if err := os.WriteFile(quotePath, encoded, 0o600); err != nil {
+		return false, fmt.Errorf("quote draft write failed: %w", err)
+	}
+	return true, nil
+}
+
 func readBusinessQuote(root, canonicalID string) *businessQuote {
 	base, ok := businessArtifactBasename(canonicalID)
 	if !ok {
@@ -1025,6 +1100,15 @@ func (s *Server) handleTeamBusinessAdvance(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		for _, row := range summary.Written {
+			// Auto-draft the quote from the analyst suggestion so the lead
+			// lands in the Bidder queue without a manual drafting step. The
+			// bid itself still needs the human approve/confirm flow.
+			drafted, draftErr := draftBusinessQuoteFromAnalysis(s.cfg.Server.DataDir, row.CanonicalID)
+			if draftErr != nil {
+				log.Printf("server: business analyst quote auto-draft failed canonical=%s err=%v", row.CanonicalID, draftErr)
+			} else if drafted {
+				log.Printf("server: business analyst quote auto-drafted canonical=%s", row.CanonicalID)
+			}
 			resp.Results = append(resp.Results, businessAdvanceResult{CanonicalID: row.CanonicalID, Status: "analyzed", Detail: row.FitTier})
 		}
 		for _, cid := range summary.Missing {
