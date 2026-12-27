@@ -795,3 +795,82 @@ func TestBidSubmitAutoSwapsMissingProfileSkills(t *testing.T) {
 		t.Fatal("missing skill 44 should have been added")
 	}
 }
+
+func analyzedLeadLine(id int64, budgetMax int) string {
+	return fmt.Sprintf(`{"canonical_id":"freelancer:%d","project_id":%d,"title":"AI bot","currency":"USD","budget":{"minimum":50,"maximum":%d},"sources":{"api":[{"raw_file":"api.json"}],"email":[]}}`+"\n", id, id, budgetMax)
+}
+
+func seedAnalyzedLeadWithBudget(t *testing.T, s *Server, id int64, budgetMax int) {
+	t.Helper()
+	writeBusinessEvidence(t, s, analyzedLeadLine(id, budgetMax))
+	analysisPath, _ := businessLiveArtifactPaths(s.cfg.Server.DataDir, fmt.Sprintf("freelancer:%d", id))
+	if err := os.MkdirAll(filepath.Dir(analysisPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	analysis := fmt.Sprintf(`{"canonical_id":"freelancer:%d","fit_tier":"strong","fit_score":9,"recommendation":"proceed_to_quote_draft","quote_suggestion":{"amount":1650,"currency":"USD","duration_days":7,"estimated_cost":660,"pitch":"I can deliver this project.","rationale":"midpoint estimate"}}`, id)
+	if err := os.WriteFile(analysisPath, []byte(analysis), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBidQueueRefreshAutoRejectsLowBudgetLeads(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
+	seedAnalyzedLeadWithBudget(t, s, 40877801, 200)
+	seedAnalyzedLeadWithBudget(t, s, 40877802, 500)
+	writeBusinessEvidence(t, s, analyzedLeadLine(40877801, 200)+analyzedLeadLine(40877802, 500))
+	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
+		t.Fatalf("filters save status=%d", w.Code)
+	}
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"result":{"id":40877802,"status":"open","currency":{"code":"USD"}}}`))
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bids/refresh-queue", `{"team":"freelancer-business"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Rejected []struct {
+			CanonicalID string `json:"canonical_id"`
+			Reason      string `json:"reason"`
+		} `json:"rejected"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Rejected) != 1 || out.Rejected[0].CanonicalID != "freelancer:40877801" || !strings.Contains(out.Rejected[0].Reason, "budget ceiling") {
+		t.Fatalf("low budget lead not auto-rejected: %s", w.Body.String())
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877801"); stageErr != nil || stage != "rejected" {
+		t.Fatalf("low budget lead stage = %q err=%v, want rejected", stage, stageErr)
+	}
+	if stage, _ := s.businessLeadStageFor("freelancer:40877802"); stage != "quote_drafted" {
+		t.Fatalf("healthy lead stage = %q, want quote_drafted", stage)
+	}
+}
+
+func TestBidQueueRefreshRejectsLowBudgetScoutedWithoutAnalysis(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
+	writeBusinessEvidence(t, s, `{"canonical_id":"freelancer:40877803","project_id":40877803,"title":"Small","currency":"USD","budget":{"minimum":50,"maximum":200},"sources":{"api":[{"raw_file":"api.json"}],"email":[]}}`+"\n")
+	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
+		t.Fatalf("filters save status=%d", w.Code)
+	}
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bids/refresh-queue", `{"team":"freelancer-business"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	analysisPath, _ := businessLiveArtifactPaths(s.cfg.Server.DataDir, "freelancer:40877803")
+	if _, err := os.Stat(analysisPath); !os.IsNotExist(err) {
+		t.Fatalf("low budget scouted lead was analyzed: %v", err)
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877803"); stageErr != nil || stage != "rejected" {
+		t.Fatalf("stage = %q err=%v, want rejected", stage, stageErr)
+	}
+}

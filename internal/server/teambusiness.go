@@ -640,6 +640,32 @@ func readBusinessQuote(root, canonicalID string) *businessQuote {
 }
 
 func readTeamBusiness(root string, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
+	response := readTeamBusinessProjection(root, offset, limit, projectRecord, deliveryRecord)
+	// The operator filter runs first so counts never include hidden leads.
+	if filters := readBusinessLeadFilters(root); filters.MinBudgetMax != nil {
+		kept := make([]businessLead, 0, len(response.Leads))
+		for _, lead := range response.Leads {
+			if filters.keep(lead) {
+				kept = append(kept, lead)
+			}
+		}
+		log.Printf("server: business lead filter applied: kept=%d hidden=%d", len(kept), len(response.Leads)-len(kept))
+		response.Leads = kept
+		response.Total = len(kept)
+		response.Returned = len(kept)
+		response.Truncated = offset+response.Returned < response.Total
+		// Roles and cards are recomputed so dashboard counts exclude
+		// hidden leads too.
+		response.Roles = businessRoles(response.Leads)
+		response.Cards = businessCards(response.Leads)
+	}
+	return response
+}
+
+// readTeamBusinessProjection projects every lead without the operator view
+// filter. The queue sweep uses it: it must see hidden leads so it can
+// retire them instead of leaving them invisible forever.
+func readTeamBusinessProjection(root string, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
 	response := teamBusinessResponse{
 		Source: "empty", Team: freelancerBusinessTeam,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
@@ -775,18 +801,6 @@ func readTeamBusiness(root string, offset, limit int, projectRecord func(string)
 	}
 	// Roles and cards reflect every projected lead, not just the returned
 	// page; the page slice happens last so dashboard counts stay honest.
-	// The operator filter runs first so counts never include hidden leads.
-	if filters := readBusinessLeadFilters(root); filters.MinBudgetMax != nil {
-		kept := make([]businessLead, 0, len(response.Leads))
-		for _, lead := range response.Leads {
-			if filters.keep(lead) {
-				kept = append(kept, lead)
-			}
-		}
-		log.Printf("server: business lead filter applied: kept=%d hidden=%d", len(kept), len(response.Leads)-len(kept))
-		response.Leads = kept
-		response.Total = len(kept)
-	}
 	response.Roles = businessRoles(response.Leads)
 	response.Cards = businessCards(response.Leads)
 	if offset < 0 || offset >= len(response.Leads) {

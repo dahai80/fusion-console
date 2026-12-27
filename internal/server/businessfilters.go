@@ -39,23 +39,32 @@ func (f businessLeadFilters) keep(lead businessLead) bool {
 	if f.MinBudgetMax == nil {
 		return true
 	}
-	currency := ""
-	if lead.Currency != nil {
-		currency = strings.ToUpper(strings.TrimSpace(*lead.Currency))
+	return !f.budgetBelow(lead.Budget, lead.Currency)
+}
+
+// budgetBelow reports whether a lead's USD budget ceiling sits under the
+// operator minimum. Non-USD and budget-less leads are never below.
+func (f businessLeadFilters) budgetBelow(budget json.RawMessage, currency *string) bool {
+	if f.MinBudgetMax == nil {
+		return false
 	}
-	if currency != "" && currency != "USD" {
-		return true
+	cur := ""
+	if currency != nil {
+		cur = strings.ToUpper(strings.TrimSpace(*currency))
 	}
-	if len(lead.Budget) == 0 {
-		return true
+	if cur != "" && cur != "USD" {
+		return false
 	}
-	var budget struct {
+	if len(budget) == 0 {
+		return false
+	}
+	var parsed struct {
 		Maximum *float64 `json:"maximum"`
 	}
-	if err := json.Unmarshal(lead.Budget, &budget); err != nil || budget.Maximum == nil {
-		return true
+	if err := json.Unmarshal(budget, &parsed); err != nil || parsed.Maximum == nil {
+		return false
 	}
-	return *budget.Maximum >= *f.MinBudgetMax
+	return *parsed.Maximum < *f.MinBudgetMax
 }
 
 func (s *Server) handleTeamBusinessFiltersGet(w http.ResponseWriter, r *http.Request) {

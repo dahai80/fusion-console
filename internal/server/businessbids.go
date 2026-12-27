@@ -764,12 +764,16 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 	type sweepLead struct {
 		CanonicalID string
 		Stage       string
+		Budget      json.RawMessage
+		Currency    *string
 	}
 	var sweep []sweepLead
 	for offset := 0; ; {
-		projection := readTeamBusiness(s.cfg.Server.DataDir, offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+		// The sweep reads the unfiltered projection: leads hidden by the
+		// operator view filter must still be retired, not left invisible.
+		projection := readTeamBusinessProjection(s.cfg.Server.DataDir, offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 		for _, lead := range projection.Leads {
-			sweep = append(sweep, sweepLead{CanonicalID: lead.CanonicalID, Stage: lead.Stage})
+			sweep = append(sweep, sweepLead{CanonicalID: lead.CanonicalID, Stage: lead.Stage, Budget: lead.Budget, Currency: lead.Currency})
 		}
 		if !projection.Truncated || len(projection.Leads) == 0 {
 			break
@@ -777,10 +781,37 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 		offset += len(projection.Leads)
 	}
 
+	// Phase 0: operator budget rule. Leads below the minimum budget ceiling
+	// are auto-rejected without analysis, preflight, or any Freelancer write.
+	filters := readBusinessLeadFilters(s.cfg.Server.DataDir)
+	budgetRejected := map[string]bool{}
+	if filters.MinBudgetMax != nil {
+		reason := fmt.Sprintf("budget ceiling below operator minimum %g USD", *filters.MinBudgetMax)
+		for _, l := range sweep {
+			if l.Stage != "scouted" && l.Stage != "analyzed" && l.Stage != "quote_drafted" {
+				continue
+			}
+			if !filters.budgetBelow(l.Budget, l.Currency) {
+				continue
+			}
+			mu := s.businessLeadLock(l.CanonicalID)
+			mu.Lock()
+			rejectErr := s.autoRejectBusinessLead(l.CanonicalID, "system", reason)
+			mu.Unlock()
+			if rejectErr != nil {
+				out.Errors = append(out.Errors, l.CanonicalID+": "+rejectErr.Error())
+				continue
+			}
+			log.Printf("server: business queue refresh retired lead canonical=%s reason=%s", l.CanonicalID, reason)
+			out.Rejected = append(out.Rejected, rejectedLead{CanonicalID: l.CanonicalID, Reason: reason})
+			budgetRejected[l.CanonicalID] = true
+		}
+	}
+
 	// Phase 1: analyze scouted leads (same batch cap as the advance route).
 	scouted := []string{}
 	for _, l := range sweep {
-		if l.Stage == "scouted" {
+		if l.Stage == "scouted" && !budgetRejected[l.CanonicalID] {
 			scouted = append(scouted, l.CanonicalID)
 		}
 	}
@@ -819,6 +850,9 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 
 	// Phase 2: per-lead forward pass with fresh stages.
 	for _, l := range sweep {
+		if budgetRejected[l.CanonicalID] {
+			continue
+		}
 		stage, stageErr := s.businessLeadStageFor(l.CanonicalID)
 		if stageErr != nil || (stage != "analyzed" && stage != "quote_drafted") {
 			continue
