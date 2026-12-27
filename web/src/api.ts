@@ -409,6 +409,13 @@ export const api = {
       "/api/team/business/bids/refresh-queue",
       { method: "POST", body: JSON.stringify({ team }) },
     ),
+  teamBusinessFiltersGet: (team: string) =>
+    req<{ team: string; min_budget_max: number | null }>(`/api/team/business/filters?team=${encodeURIComponent(team)}`),
+  teamBusinessFiltersSet: (team: string, minBudgetMax: number | null) =>
+    req<{ team: string; min_budget_max: number | null }>(
+      "/api/team/business/filters",
+      { method: "POST", body: JSON.stringify({ team, min_budget_max: minBudgetMax }) },
+    ),
   teamBusinessAdvance: (body: {
     team: string;
     stage: "analyst" | "bidder";

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BriefcaseBusiness, ChevronDown, ChevronRight, ExternalLink, FileText, Loader2, LockKeyhole, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import { BriefcaseBusiness, ChevronDown, ChevronRight, ExternalLink, FileText, Loader2, LockKeyhole, RefreshCw, RotateCcw, Settings, XCircle } from "lucide-react";
 import { api } from "../api";
-import { Badge, Button, Card } from "../components/ui";
+import { Badge, Button, Card, Input } from "../components/ui";
 import { tl } from "../i18n";
 import { BUSINESS_ROLES, BUSINESS_TEAM, businessErrorText, businessRoleState, type BusinessLead, type TeamBusiness } from "./business";
 import { createTeamReadGuard } from "./operations";
@@ -197,6 +197,41 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         }
     }, [team, page]);
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [minBudget, setMinBudget] = useState("");
+    const [filtersSaving, setFiltersSaving] = useState(false);
+    const openFilters = useCallback(async () => {
+        setFiltersOpen(true);
+        setMinBudget("");
+        try {
+            const filters = await api.teamBusinessFiltersGet(team);
+            setMinBudget(filters.min_budget_max != null ? String(filters.min_budget_max) : "");
+        } catch (cause) {
+            console.warn("filters load failed", cause);
+        }
+    }, [team]);
+    const saveFilters = useCallback(async () => {
+        const trimmed = minBudget.trim();
+        const parsed = trimmed === "" ? null : Number(trimmed);
+        if (parsed != null && (!Number.isFinite(parsed) || parsed <= 0)) {
+            setError(tl("Minimum budget must be a positive USD amount"));
+            return;
+        }
+        setFiltersSaving(true);
+        try {
+            await api.teamBusinessFiltersSet(team, parsed);
+            setFiltersOpen(false);
+            setError("");
+            setNotice(parsed != null
+                ? `${tl("Lead filter saved")}: ${tl("budget ceiling")} >= ${parsed} USD`
+                : tl("Lead filter cleared"));
+            await load();
+        } catch (cause) {
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
+        } finally {
+            setFiltersSaving(false);
+        }
+    }, [team, minBudget, load]);
 
     useEffect(() => {
         // Reset page on team change only; resetting inside an effect that
@@ -571,8 +606,34 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 <h3 className="flex items-center gap-2 text-base font-semibold"><BriefcaseBusiness size={18} />{tl("Freelancer business workbench")}</h3>
                 <p className="mt-1 max-w-3xl text-xs leading-5 text-zinc-500">{tl("Local Scout evidence only. Intake does not prove analysis, quoting, bidding, building, acceptance, revenue, or delivery.")}</p>
             </div>
-            <Button variant="ghost" onClick={() => void load()}><RefreshCw size={14} />{tl("Refresh")}</Button>
+            <span className="flex items-center gap-2">
+                <Button variant="ghost" onClick={() => void openFilters()} data-testid="lead-filters"><Settings size={14} />{tl("Lead filters")}</Button>
+                <Button variant="ghost" onClick={() => void load()}><RefreshCw size={14} />{tl("Refresh")}</Button>
+            </span>
         </div>
+        {filtersOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4" onClick={() => setFiltersOpen(false)}>
+            <div className="w-full max-w-sm rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xl shadow-zinc-900/10 dark:border-zinc-800 dark:bg-zinc-900" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={tl("Lead filters")}>
+                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{tl("Lead filters")}</h3>
+                <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">{tl("Hide leads whose budget ceiling is below this USD amount. Leads without a USD budget are always shown. Filtering is view-only; nothing is rejected on Freelancer.")}</p>
+                <label className="mt-3 block text-xs text-zinc-500 dark:text-zinc-400">{tl("Minimum budget ceiling (USD)")}</label>
+                <Input
+                    className="mt-1"
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder={tl("e.g. 300; empty = no filter")}
+                    value={minBudget}
+                    autoFocus
+                    onChange={(e) => setMinBudget(e.target.value)}
+                    data-testid="min-budget-input"
+                />
+                <div className="mt-4 flex justify-end gap-2">
+                    <Button variant="ghost" onClick={() => { setMinBudget(""); void saveFilters(); }} disabled={filtersSaving} data-testid="clear-filters">{tl("清除")}</Button>
+                    <Button variant="outline" onClick={() => setFiltersOpen(false)}>{tl("取消")}</Button>
+                    <Button onClick={() => void saveFilters()} disabled={filtersSaving} data-testid="save-filters">{tl("保存")}</Button>
+                </div>
+            </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-2">
             <Badge tone={error || data?.source === "partial" ? "warn" : "neutral"}>{tl(stateLabel)}</Badge>
             <span className="text-xs text-zinc-400">{data ? `${data.returned}/${data.total} ${tl("business leads")}` : tl("Loading business evidence…")}</span>

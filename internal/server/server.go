@@ -278,6 +278,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/team/display-names", s.auth.Require(s.handleTeamDisplayNames))
 	m.HandleFunc("GET /api/team/operations", s.auth.Require(s.handleTeamOperations))
 	m.HandleFunc("GET /api/team/business", s.auth.Require(s.handleTeamBusiness))
+	m.HandleFunc("GET /api/team/business/filters", s.auth.Require(s.handleTeamBusinessFiltersGet))
+	m.HandleFunc("POST /api/team/business/filters", s.auth.Require(s.handleTeamBusinessFiltersSet))
 	m.HandleFunc("POST /api/team/business/advance", s.auth.Require(s.handleTeamBusinessAdvance))
 	m.HandleFunc("POST /api/team/business/reject", s.auth.Require(s.handleTeamBusinessReject))
 	m.HandleFunc("POST /api/team/business/rework", s.auth.Require(s.handleTeamBusinessRework))

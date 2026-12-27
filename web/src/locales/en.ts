@@ -1095,4 +1095,12 @@ export const EN: Record<string, string> = {
   "可重试（需新 G2）": "Reattempt ready (new G2 required)",
   "已结束": "Closed",
   "仅精确工时折算时薪；估计值与下界不产生精确时薪排名。": "Only exact minutes produce an hourly figure; estimated and lower-bound rows never yield an exact hourly ranking.",
+  "Lead filters": "Lead filters",
+  "Hide leads whose budget ceiling is below this USD amount. Leads without a USD budget are always shown. Filtering is view-only; nothing is rejected on Freelancer.": "Hide leads whose budget ceiling is below this USD amount. Leads without a USD budget are always shown. Filtering is view-only; nothing is rejected on Freelancer.",
+  "Minimum budget ceiling (USD)": "Minimum budget ceiling (USD)",
+  "e.g. 300; empty = no filter": "e.g. 300; empty = no filter",
+  "Minimum budget must be a positive USD amount": "Minimum budget must be a positive USD amount",
+  "Lead filter saved": "Lead filter saved",
+  "budget ceiling": "budget ceiling",
+  "Lead filter cleared": "Lead filter cleared",
 };

@@ -775,6 +775,18 @@ func readTeamBusiness(root string, offset, limit int, projectRecord func(string)
 	}
 	// Roles and cards reflect every projected lead, not just the returned
 	// page; the page slice happens last so dashboard counts stay honest.
+	// The operator filter runs first so counts never include hidden leads.
+	if filters := readBusinessLeadFilters(root); filters.MinBudgetMax != nil {
+		kept := make([]businessLead, 0, len(response.Leads))
+		for _, lead := range response.Leads {
+			if filters.keep(lead) {
+				kept = append(kept, lead)
+			}
+		}
+		log.Printf("server: business lead filter applied: kept=%d hidden=%d", len(kept), len(response.Leads)-len(kept))
+		response.Leads = kept
+		response.Total = len(kept)
+	}
 	response.Roles = businessRoles(response.Leads)
 	response.Cards = businessCards(response.Leads)
 	if offset < 0 || offset >= len(response.Leads) {

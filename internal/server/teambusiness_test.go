@@ -36,7 +36,11 @@ type businessResponse struct {
 	Truncated bool               `json:"truncated"`
 	Leads     []businessTestLead `json:"leads"`
 	Roles     []businessTestRole `json:"roles"`
-	Warnings  []string           `json:"warnings"`
+	Cards     []struct {
+		Role  string `json:"role"`
+		Count int    `json:"count"`
+	} `json:"cards"`
+	Warnings []string `json:"warnings"`
 }
 
 type businessTestLead struct {
