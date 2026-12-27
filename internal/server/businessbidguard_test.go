@@ -490,13 +490,14 @@ func TestBidSkillReadFailureBlocksWrite(t *testing.T) {
 
 func TestProjectPreflightRouteRejectsBeforePost(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		result string
+		name     string
+		result   string
+		terminal bool
 	}{
 		{name: "INR", result: `{"id":40877696,"status":"open","currency":{"code":"INR"}}`},
 		{name: "unknown currency", result: `{"id":40877696,"status":"open","currency":{"code":"ZZZ"}}`},
-		{name: "deleted", result: `{"id":40877696,"status":"open","currency":{"code":"USD"},"deleted":true}`},
-		{name: "closed", result: `{"id":40877696,"status":"closed","currency":{"code":"USD"}}`},
+		{name: "deleted", result: `{"id":40877696,"status":"open","currency":{"code":"USD"},"deleted":true}`, terminal: true},
+		{name: "closed", result: `{"id":40877696,"status":"closed","currency":{"code":"USD"}}`, terminal: true},
 		{name: "missing currency", result: `{"id":40877696,"status":"open"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -525,6 +526,18 @@ func TestProjectPreflightRouteRejectsBeforePost(t *testing.T) {
 			}
 			if posts != 0 {
 				t.Fatalf("preflight permitted %d writes", posts)
+			}
+			// Terminal upstream states (closed/deleted) retire the lead so
+			// it leaves the active queue; other preflight failures must not
+			// touch lead state.
+			if tt.terminal {
+				if stage, _, _ := s.readBusinessProjectStage("freelancer:40877696"); stage != "rejected" {
+					t.Fatalf("terminal preflight left lead stage %q, want rejected", stage)
+				}
+				if _, err := os.Stat(filepath.Join(s.cfg.Server.DataDir, "business-team", "rejected", "freelancer_40877696.json")); err != nil {
+					t.Fatalf("terminal preflight tombstone missing: %v", err)
+				}
+				return
 			}
 			if stage, _, _ := s.readBusinessProjectStage("freelancer:40877696"); stage != "quote_drafted" {
 				t.Fatalf("historical lead stage changed to %q", stage)

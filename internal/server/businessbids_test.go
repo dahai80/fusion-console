@@ -383,6 +383,71 @@ func overrideFreelancerClient(s *Server, url, token string) func() {
 	return func() { newFreelancerClient = prev }
 }
 
+func TestBidSubmitAutoRejectsClosedProject(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40877696")
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/projects/0.1/projects/") {
+			w.Write([]byte(`{"result":{"id":40877696,"status":"closed","currency":{"code":"USD"}}}`))
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bid",
+		`{"canonical_id":"freelancer:40877696","approved":true,"approved_by":"reviewer","amount":1000,"duration_days":3,"pitch":"p"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	stage, stageErr := s.businessLeadStageFor("freelancer:40877696")
+	if stageErr != nil || stage != "rejected" {
+		t.Fatalf("lead stage = %q err=%v, want rejected (auto-reject on closed project)", stage, stageErr)
+	}
+	tomb := filepath.Join(s.cfg.Server.DataDir, "business-team", "rejected", "freelancer_40877696.json")
+	if _, err := os.Stat(tomb); err != nil {
+		t.Fatalf("tombstone missing: %v", err)
+	}
+}
+
+func TestBidSubmitAutoRejectsMissingProject(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40882577")
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/projects/0.1/projects/") {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"status":"error","message":"Object doesn't exist","error_code":"RestExceptionCodes.NOT_FOUND"}`))
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bid",
+		`{"canonical_id":"freelancer:40882577","approved":true,"approved_by":"reviewer","amount":1000,"duration_days":3,"pitch":"p"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	stage, stageErr := s.businessLeadStageFor("freelancer:40882577")
+	if stageErr != nil || stage != "rejected" {
+		t.Fatalf("lead stage = %q err=%v, want rejected (auto-reject on missing project)", stage, stageErr)
+	}
+	tomb := filepath.Join(s.cfg.Server.DataDir, "business-team", "rejected", "freelancer_40882577.json")
+	if _, err := os.Stat(tomb); err != nil {
+		t.Fatalf("tombstone missing: %v", err)
+	}
+}
+
 func TestBidSubmitAutoRejectsDeletedProject(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	seedQuoteDraftedLead(t, s, "freelancer:40877696")

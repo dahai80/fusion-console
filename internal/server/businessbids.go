@@ -199,11 +199,23 @@ func (s *Server) handleTeamBusinessBid(w http.ResponseWriter, r *http.Request) {
 	preflight, preflightErr := client.ProjectPreflight(r.Context(), projectID)
 	if preflightErr != nil {
 		abortBidPreflight(dir, operation, "project_read_failed")
+		if isFreelancerProjectMissing(preflightErr) {
+			// A 404 at read time means the project no longer exists
+			// upstream: retire the lead instead of failing on every retry.
+			s.autoRejectPreflightLead(w, req.CanonicalID, "upstream project missing: "+preflightErr.Error())
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "current project preflight failed: " + preflightErr.Error()})
 		return
 	}
 	if err := preflight.ValidateForBid(); err != nil {
 		abortBidPreflight(dir, operation, "project_not_biddable")
+		if isFreelancerProjectUnbiddable(err) {
+			// closed / deleted upstream can never return to open: retire
+			// the lead so it leaves the active queue.
+			s.autoRejectPreflightLead(w, req.CanonicalID, "upstream project not biddable: "+err.Error())
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
@@ -270,11 +282,19 @@ func (s *Server) handleTeamBusinessBid(w http.ResponseWriter, r *http.Request) {
 	preflight, preflightErr = client.ProjectPreflight(r.Context(), projectID)
 	if preflightErr != nil {
 		abortBidPreflight(dir, operation, "final_project_read_failed")
+		if isFreelancerProjectMissing(preflightErr) {
+			s.autoRejectPreflightLead(w, req.CanonicalID, "upstream project missing: "+preflightErr.Error())
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "final project preflight failed: " + preflightErr.Error()})
 		return
 	}
 	if err := preflight.ValidateForBid(); err != nil {
 		abortBidPreflight(dir, operation, "final_project_not_biddable")
+		if isFreelancerProjectUnbiddable(err) {
+			s.autoRejectPreflightLead(w, req.CanonicalID, "upstream project not biddable: "+err.Error())
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "final project preflight rejected bid: " + err.Error()})
 		return
 	}
@@ -701,6 +721,38 @@ func readBusinessBidReceipt(consoleDir, canonicalID string) *struct {
 // autoRejectBusinessLead retires a lead after an upstream terminal condition
 // (deleted project): archive current artifacts, write the reject tombstone,
 // and flip the project stage to rejected. Best-effort — callers log failures.
+// isFreelancerProjectMissing reports whether a preflight transport error
+// means the project no longer exists upstream (Freelancer REST 404).
+func isFreelancerProjectMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "404") || strings.Contains(msg, "NOT_FOUND") || strings.Contains(msg, "Object doesn't exist")
+}
+
+// isFreelancerProjectUnbiddable reports whether a validation error is a
+// terminal upstream state (project closed or deleted) that can never
+// return to biddable.
+func isFreelancerProjectUnbiddable(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "is not open") || strings.Contains(msg, "project deleted")
+}
+
+// autoRejectPreflightLead retires a lead whose upstream project is gone and
+// answers the bid request with an operator-readable 409.
+func (s *Server) autoRejectPreflightLead(w http.ResponseWriter, canonicalID, reason string) {
+	if rejectErr := s.autoRejectBusinessLead(canonicalID, "system", reason); rejectErr != nil {
+		log.Printf("server: business auto-reject after preflight failed canonical=%s err=%v", canonicalID, rejectErr)
+	}
+	writeJSON(w, http.StatusConflict, map[string]string{
+		"error": "This project is no longer open on Freelancer and the lead was moved to rejected. Reason: " + reason,
+	})
+}
+
 func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) error {
 	stage, stageErr := s.businessLeadStageFor(canonicalID)
 	if stageErr != nil {
