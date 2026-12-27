@@ -7,6 +7,8 @@ office machine (macOS, Ubuntu, Windows), open it from a desktop browser or your
 phone, chat with cloud or local LLMs, and let the chat model hand real coding
 work to the agent CLIs installed on that machine — Claude Code, Codex,
 OpenCode, fusion-code.
+Self-hosted, local-first agent operations console in Go: browser and phone access, chat delegation to coding-agent CLIs, one token ledger, private by design (loopback + Tailscale).
+
 
 - **One binary, no runtime to install.** Server and web UI are embedded; data
   is a SQLite file and a JSON config.
