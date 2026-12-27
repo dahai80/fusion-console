@@ -282,6 +282,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/team/business/reject", s.auth.Require(s.handleTeamBusinessReject))
 	m.HandleFunc("POST /api/team/business/rework", s.auth.Require(s.handleTeamBusinessRework))
 	m.HandleFunc("POST /api/team/business/bid", s.auth.Require(s.handleTeamBusinessBid))
+	m.HandleFunc("POST /api/team/business/bids/refresh-queue", s.auth.Require(s.handleTeamBusinessBidQueueRefresh))
 	m.HandleFunc("POST /api/team/business/bid/award-check", s.auth.Require(s.handleTeamBusinessAwardCheck))
 	m.HandleFunc("POST /api/team/business/builder/run", s.auth.Require(s.handleTeamBusinessBuilderRun))
 	m.HandleFunc("POST /api/team/business/builder/rework", s.auth.Require(s.handleTeamBusinessBuilderRework))

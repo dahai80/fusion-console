@@ -383,6 +383,82 @@ func overrideFreelancerClient(s *Server, url, token string) func() {
 	return func() { newFreelancerClient = prev }
 }
 
+func TestBidQueueRefreshRetiresClosedLeads(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	// seedScoutedLead overwrites the evidence file, so seed all three
+	// leads in one write and add the analysis/quote artifacts per lead.
+	var lines strings.Builder
+	for _, id := range []string{"40877696", "40882577", "40882711"} {
+		lines.WriteString(`{"canonical_id":"freelancer:` + id + `","project_id":` + id + `,"title":"AI bot","sources":{"api":[{"raw_file":"api.json"}],"email":[]}}` + "\n")
+	}
+	writeBusinessEvidence(t, s, lines.String())
+	quoteIDs := map[string]bool{"freelancer:40877696": true, "freelancer:40882577": true}
+	for _, id := range []string{"freelancer:40877696", "freelancer:40882577", "freelancer:40882711"} {
+		analysisPath, _ := businessLiveArtifactPaths(s.cfg.Server.DataDir, id)
+		if err := os.MkdirAll(filepath.Dir(analysisPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(analysisPath, []byte(`{"canonical_id":"`+id+`","fit_tier":"strong","fit_score":0.9,"recommendation":"bid","analyzed_at":"2026-12-22T22:00:00Z"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !quoteIDs[id] {
+			continue
+		}
+		_, quotePath := businessLiveArtifactPaths(s.cfg.Server.DataDir, id)
+		if err := os.MkdirAll(filepath.Dir(quotePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(quotePath, []byte(`{"canonical_id":"`+id+`","status":"draft_only","amount":480,"currency":"USD","approved_by":"dahai","drafted_at":"2026-12-22T22:01:00Z"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/projects/0.1/projects/") {
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/projects/0.1/projects/"), "/")
+			switch id {
+			case "40877696":
+				w.Write([]byte(`{"result":{"id":40877696,"status":"open","currency":{"code":"USD"}}}`))
+			case "40882577":
+				w.Write([]byte(`{"result":{"id":40882577,"status":"closed","currency":{"code":"USD"}}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"status":"error","error_code":"RestExceptionCodes.NOT_FOUND"}`))
+			}
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bids/refresh-queue", `{"team":"freelancer-business"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Checked  int `json:"checked"`
+		Rejected []struct {
+			CanonicalID string `json:"canonical_id"`
+		} `json:"rejected"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if out.Checked != 3 || len(out.Rejected) != 2 {
+		t.Fatalf("checked=%d rejected=%d body=%s", out.Checked, len(out.Rejected), w.Body.String())
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877696"); stageErr != nil || stage != "quote_drafted" {
+		t.Fatalf("open lead stage = %q err=%v, want quote_drafted", stage, stageErr)
+	}
+	for _, id := range []string{"freelancer:40882577", "freelancer:40882711"} {
+		if stage, stageErr := s.businessLeadStageFor(id); stageErr != nil || stage != "rejected" {
+			t.Fatalf("%s stage = %q err=%v, want rejected", id, stage, stageErr)
+		}
+	}
+}
+
 func TestBidSubmitAutoRejectsClosedProject(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	seedQuoteDraftedLead(t, s, "freelancer:40877696")

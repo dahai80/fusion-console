@@ -721,6 +721,92 @@ func readBusinessBidReceipt(consoleDir, canonicalID string) *struct {
 // autoRejectBusinessLead retires a lead after an upstream terminal condition
 // (deleted project): archive current artifacts, write the reject tombstone,
 // and flip the project stage to rejected. Best-effort — callers log failures.
+// handleTeamBusinessBidQueueRefresh sweeps the pre-bid queue (analyzed and
+// quote_drafted leads) against the Freelancer API and retires leads whose
+// upstream project is closed, deleted or missing. One operator click
+// replaces one failed bid attempt per stale lead.
+func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Team string `json:"team"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.Team != freelancerBusinessTeam {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "business workbench unavailable for this team"})
+		return
+	}
+	client, err := newFreelancerClient(s)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	type rejectedLead struct {
+		CanonicalID string `json:"canonical_id"`
+		Reason      string `json:"reason"`
+	}
+	out := struct {
+		Team     string         `json:"team"`
+		Checked  int            `json:"checked"`
+		Open     int            `json:"open"`
+		Rejected []rejectedLead `json:"rejected"`
+		Errors   []string       `json:"errors,omitempty"`
+	}{Team: req.Team, Rejected: []rejectedLead{}}
+	// Sweep every page of the projection: pre-bid leads may sit beyond the
+	// first 100.
+	for offset := 0; ; {
+		projection := readTeamBusiness(s.cfg.Server.DataDir, offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+		for _, lead := range projection.Leads {
+			if lead.Stage != "quote_drafted" && lead.Stage != "analyzed" {
+				continue
+			}
+			projectID, convErr := strconv.ParseInt(strings.TrimPrefix(lead.CanonicalID, "freelancer:"), 10, 64)
+			if convErr != nil || projectID <= 0 {
+				continue
+			}
+			out.Checked++
+			preflight, preflightErr := client.ProjectPreflight(r.Context(), projectID)
+			var verdict string
+			switch {
+			case preflightErr != nil:
+				if !isFreelancerProjectMissing(preflightErr) {
+					out.Errors = append(out.Errors, lead.CanonicalID+": "+preflightErr.Error())
+					continue
+				}
+				verdict = "upstream project missing: " + preflightErr.Error()
+			default:
+				if validateErr := preflight.ValidateForBid(); validateErr != nil {
+					if !isFreelancerProjectUnbiddable(validateErr) {
+						out.Errors = append(out.Errors, lead.CanonicalID+": "+validateErr.Error())
+						continue
+					}
+					verdict = "upstream project not biddable: " + validateErr.Error()
+				}
+			}
+			if verdict == "" {
+				out.Open++
+				continue
+			}
+			mu := s.businessLeadLock(lead.CanonicalID)
+			mu.Lock()
+			rejectErr := s.autoRejectBusinessLead(lead.CanonicalID, "system", verdict)
+			mu.Unlock()
+			if rejectErr != nil {
+				out.Errors = append(out.Errors, lead.CanonicalID+": "+rejectErr.Error())
+				continue
+			}
+			log.Printf("server: business queue refresh retired lead canonical=%s reason=%s", lead.CanonicalID, verdict)
+			out.Rejected = append(out.Rejected, rejectedLead{CanonicalID: lead.CanonicalID, Reason: verdict})
+		}
+		if !projection.Truncated || len(projection.Leads) == 0 {
+			break
+		}
+		offset += len(projection.Leads)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // isFreelancerProjectMissing reports whether a preflight transport error
 // means the project no longer exists upstream (Freelancer REST 404).
 func isFreelancerProjectMissing(err error) bool {

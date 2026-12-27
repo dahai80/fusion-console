@@ -323,6 +323,22 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         setCloseOutcome(formalDeliveryVerified ? "employer_accepted" : "manual");
     }, [selectedCid, formalDeliveryVerified]);
 
+    const refreshQueue = useCallback(async () => {
+        if (busy) return;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        try {
+            const resp = await api.teamBusinessBidQueueRefresh(BUSINESS_TEAM);
+            setNotice(`${tl("Queue check finished")}: ${resp.checked} ${tl("checked")}, ${resp.rejected.length} ${tl("closed leads removed")}${resp.errors?.length ? `, ${resp.errors.length} ${tl("errors")}` : ""}`);
+            await load();
+        } catch (cause) {
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
+        } finally {
+            setBusy(false);
+        }
+    }, [busy, load]);
+
     const runReview = useCallback(async (action: "reject" | "rework") => {
         const target = selected?.canonical_id;
         if (busy || !target || !reviewReason.trim() || !reviewBy.trim()) return;
@@ -575,6 +591,9 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                     <Button variant="ghost" onClick={() => void runAnalyst()} disabled={busy || checked.size === 0} data-testid="advance-analyst">
                         {tl("Run Analyst")} ({checked.size})
+                    </Button>
+                    <Button variant="ghost" onClick={() => void refreshQueue()} disabled={busy} data-testid="refresh-queue">
+                        {tl("Filter closed projects")}
                     </Button>
                     <span className="ml-auto flex items-center gap-1 text-xs text-zinc-400" data-testid="lead-sort">
                         <span>{tl("Sort")}</span>
