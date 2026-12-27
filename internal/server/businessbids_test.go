@@ -459,6 +459,69 @@ func TestBidQueueRefreshRetiresClosedLeads(t *testing.T) {
 	}
 }
 
+func TestBidSubmitAcceptsActiveStatus(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40877696")
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/projects/0.1/projects/") {
+			w.Write([]byte(`{"result":{"id":40877696,"status":"active","currency":{"code":"USD"},"jobs":[{"id":39,"name":"Data Entry"}]}}`))
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/projects/0.1/bids/" {
+			w.Write([]byte(`{"result":{"id":888,"status":"active"}}`))
+			return
+		}
+		writeTestFreelancerRead(t, w, r)
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bid",
+		`{"canonical_id":"freelancer:40877696","approved":true,"approved_by":"reviewer","amount":1000,"duration_days":3,"pitch":"p"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"bid_id":888`) {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877696"); stageErr != nil || stage != "bid_submitted" {
+		t.Fatalf("stage = %q err=%v, want bid_submitted", stage, stageErr)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.Server.DataDir, "business-team", "rejected", "freelancer_40877696.json")); !os.IsNotExist(err) {
+		t.Fatalf("active project wrongly tombstoned: %v", err)
+	}
+}
+
+func TestBidSubmitFrozenProjectNotRetired(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	seedQuoteDraftedLead(t, s, "freelancer:40877696")
+	installBidTestGuard(t, s)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/projects/0.1/projects/") {
+			w.Write([]byte(`{"result":{"id":40877696,"status":"frozen","currency":{"code":"USD"}}}`))
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	restore := overrideFreelancerClient(s, srv.URL, "tok")
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/bid",
+		`{"canonical_id":"freelancer:40877696","approved":true,"approved_by":"reviewer","amount":1000,"duration_days":3,"pitch":"p"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if stage, stageErr := s.businessLeadStageFor("freelancer:40877696"); stageErr != nil || stage != "quote_drafted" {
+		t.Fatalf("frozen project stage = %q err=%v, want quote_drafted untouched", stage, stageErr)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.Server.DataDir, "business-team", "rejected", "freelancer_40877696.json")); !os.IsNotExist(err) {
+		t.Fatalf("frozen project wrongly tombstoned: %v", err)
+	}
+}
+
 func TestBidSubmitAutoRejectsClosedProject(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	seedQuoteDraftedLead(t, s, "freelancer:40877696")

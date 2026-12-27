@@ -29,7 +29,11 @@ func (p ProjectPreflight) ValidateForBid() error {
 	if p.Deleted {
 		return fmt.Errorf("project deleted")
 	}
-	if !strings.EqualFold(p.Status, "open") {
+	// The Freelancer REST API reports an open, biddable project as
+	// status "active"; "open" is accepted for tolerance with fixture and
+	// older payloads. Any other status means bidding is not possible.
+	status := strings.ToUpper(strings.TrimSpace(p.Status))
+	if status != "OPEN" && status != "ACTIVE" {
 		return fmt.Errorf("project status %q is not open", p.Status)
 	}
 	if !supportedBidCurrencies[strings.ToUpper(strings.TrimSpace(p.CurrencyCode))] {

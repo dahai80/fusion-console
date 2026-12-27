@@ -818,14 +818,23 @@ func isFreelancerProjectMissing(err error) bool {
 }
 
 // isFreelancerProjectUnbiddable reports whether a validation error is a
-// terminal upstream state (project closed or deleted) that can never
-// return to biddable.
+// terminal upstream state that can never return to biddable. Only these
+// statuses retire a lead automatically; transient states like "frozen"
+// fail visible without touching lead state.
 func isFreelancerProjectUnbiddable(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "is not open") || strings.Contains(msg, "project deleted")
+	if strings.Contains(msg, "project deleted") {
+		return true
+	}
+	for _, terminal := range []string{`"closed"`, `"completed"`, `"cancelled"`, `"expired"`, `"archived"`} {
+		if strings.Contains(msg, terminal) {
+			return true
+		}
+	}
+	return false
 }
 
 // autoRejectPreflightLead retires a lead whose upstream project is gone and
