@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ import (
 const (
 	freelancerBusinessTeam = "freelancer-business"
 	businessLeadLimit      = 100
+	businessLeadLimitMax   = 500
 	businessFileLimit      = 16 * 1024 * 1024
 	businessLineLimit      = 1024 * 1024
 )
@@ -110,6 +112,8 @@ type teamBusinessResponse struct {
 	UpdatedAt *string        `json:"updated_at"`
 	Total     int            `json:"total"`
 	Returned  int            `json:"returned"`
+	Offset    int            `json:"offset"`
+	Limit     int            `json:"limit"`
 	Truncated bool           `json:"truncated"`
 	Leads     []businessLead `json:"leads"`
 	Roles     []businessRole `json:"roles"`
@@ -560,7 +564,7 @@ func readBusinessQuote(root, canonicalID string) *businessQuote {
 	return out
 }
 
-func readTeamBusiness(root string, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
+func readTeamBusiness(root string, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
 	response := teamBusinessResponse{
 		Source: "empty", Team: freelancerBusinessTeam,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
@@ -620,11 +624,7 @@ func readTeamBusiness(root string, projectRecord func(string) (stage, dirName st
 		}
 		identities[lead.CanonicalID] = true
 		response.Total++
-		if len(response.Leads) < businessLeadLimit {
-			response.Leads = append(response.Leads, lead)
-		} else {
-			response.Truncated = true
-		}
+		response.Leads = append(response.Leads, lead)
 	}
 	if err := scanner.Err(); err != nil {
 		log.Printf("server: business workbench evidence parse failed: %v", err)
@@ -632,9 +632,6 @@ func readTeamBusiness(root string, projectRecord func(string) (stage, dirName st
 	}
 	if invalid > 0 {
 		response.Warnings = append(response.Warnings, fmt.Sprintf("%d malformed or duplicate Scout records were not projected", invalid))
-	}
-	if response.Truncated {
-		response.Warnings = append(response.Warnings, "Business lead history exceeds 100; the workbench shows the first 100 only")
 	}
 	sort.SliceStable(response.Leads, func(i, j int) bool {
 		left, right := response.Leads[i], response.Leads[j]
@@ -646,7 +643,6 @@ func readTeamBusiness(root string, projectRecord func(string) (stage, dirName st
 		}
 		return left.CanonicalID < right.CanonicalID
 	})
-	response.Returned = len(response.Leads)
 	response.Source = "api"
 	if len(response.Warnings) > 0 {
 		response.Source = "partial"
@@ -702,8 +698,23 @@ func readTeamBusiness(root string, projectRecord func(string) (stage, dirName st
 			}
 		}
 	}
+	// Roles and cards reflect every projected lead, not just the returned
+	// page; the page slice happens last so dashboard counts stay honest.
 	response.Roles = businessRoles(response.Leads)
 	response.Cards = businessCards(response.Leads)
+	if offset < 0 || offset >= len(response.Leads) {
+		response.Leads = []businessLead{}
+	} else {
+		end := offset + limit
+		if end > len(response.Leads) {
+			end = len(response.Leads)
+		}
+		response.Leads = response.Leads[offset:end]
+	}
+	response.Offset = offset
+	response.Limit = limit
+	response.Returned = len(response.Leads)
+	response.Truncated = offset+response.Returned < response.Total
 	return response
 }
 
@@ -1099,6 +1110,26 @@ func (s *Server) handleTeamBusinessAdvance(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func parseBusinessLeadPage(query url.Values) (int, int, string) {
+	offset := 0
+	limit := businessLeadLimit
+	if v := query.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return 0, 0, "offset must be a non-negative integer"
+		}
+		offset = n
+	}
+	if v := query.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > businessLeadLimitMax {
+			return 0, 0, fmt.Sprintf("limit must be an integer between 1 and %d", businessLeadLimitMax)
+		}
+		limit = n
+	}
+	return offset, limit, ""
+}
+
 func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 	team := r.URL.Query().Get("team")
 	if team == "" {
@@ -1109,7 +1140,12 @@ func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "business workbench unavailable for this team"})
 		return
 	}
-	response := readTeamBusiness(s.cfg.Server.DataDir, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+	offset, limit, bad := parseBusinessLeadPage(r.URL.Query())
+	if bad != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": bad})
+		return
+	}
+	response := readTeamBusiness(s.cfg.Server.DataDir, offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 	response.Team = team
 	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))
 	writeJSON(w, http.StatusOK, response)

@@ -290,7 +290,10 @@ Freelancer；新增官方平台仍需独立证据适配器与校验。
 `GET /api/team/business?team=freelancer-business` 只读取本地
 `unified_leads.jsonl` 与分析/报价产物，不启动采集器、不访问邮箱或 Freelancer、
 不查询团队守护进程、不执行业务操作。数字 `freelancer:<project_id>` 与纯邮件
-`freelancer_email:<lead_id>` 身份始终独立。最多返回 100 条线索；空证据、不完整、
+`freelancer_email:<lead_id>` 身份始终独立。线索列表支持分页：`offset`（默认 0）
+与 `limit`（默认 100，上限 500）选择页码，响应回显 `offset`/`limit`/`truncated`，
+工作台提供翻页控件，所有有效线索均可查看，不再只有前 100 条。角色与卡片计数
+始终覆盖全部证据，不随页面裁剪。空证据、不完整、
 离线和截断状态均明确标记，绝不使用示例数据替代。
 
 ### Analyst 经 fusion-gateway 调用模型

@@ -175,11 +175,12 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [historyData, setHistoryData] = useState<(import("./business").BusinessHistoryResponse & { _lead?: string }) | null>(null);
     const [historyLoading, setHistoryLoading] = useState(false);
     const [historyError, setHistoryError] = useState("");
+    const [page, setPage] = useState(0);
     const load = useCallback(async () => {
         const token = businessGuard.begin();
         setError("");
         try {
-            const next = await api.teamBusiness(team);
+            const next = await api.teamBusiness(team, { offset: page * 100, limit: 100 });
             if (!businessGuard.current(token)) return;
             setData(next);
             api.teamBusinessRetro().then(setRetro).catch((cause) => { console.warn("retro load failed", cause); setRetro(null); });
@@ -195,7 +196,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setData(null);
             setError(cause instanceof Error ? cause.message : String(cause));
         }
-    }, [team]);
+    }, [team, page]);
 
     useEffect(() => {
         setData(null);
@@ -203,6 +204,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         setSelectedID("");
         setChecked(new Set());
         setNotice("");
+        setPage(0);
         if (team !== BUSINESS_TEAM) return () => businessGuard.invalidate();
         void load();
         return () => businessGuard.invalidate();
@@ -857,7 +859,14 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 </div> : <div className="mt-4 rounded-xl border border-dashed border-zinc-200 p-6 text-center text-sm text-zinc-500 dark:border-zinc-800">{tl("Select a business lead to inspect its evidence")}</div>}
             </Card>
         </div>
-        {data?.truncated && <p className="text-xs text-amber-600 dark:text-amber-400">{tl("Only the first 100 business leads are shown; additional valid records remain in the evidence file.")}</p>}
+        {data && data.total > 0 && <div className="mt-2 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400" data-testid="lead-pager">
+            <span>{tl("Showing")} {data.offset + 1}–{data.offset + data.returned} {tl("of")} {data.total} {tl("leads")}</span>
+            <div className="flex items-center gap-2">
+                <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>{tl("Previous page")}</button>
+                <span>{page + 1} / {Math.max(1, Math.ceil(data.total / data.limit))}</span>
+                <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={!data.truncated} onClick={() => setPage((p) => p + 1)}>{tl("Next page")}</button>
+            </div>
+        </div>}
         {retro && retro.categories.length > 0 && <Card className="p-4" data-testid="retro-panel">
             <h4 className="text-sm font-medium">{tl("Retro: quote vs actual")}</h4>
             <p className="mt-1 text-xs text-zinc-400">{tl("Category-level comparison of submitted quotes against measured builder spend. Actual cost is model spend in USD.")}</p>

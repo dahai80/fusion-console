@@ -31,6 +31,8 @@ type businessResponse struct {
 	FetchedAt string             `json:"fetched_at"`
 	Total     int                `json:"total"`
 	Returned  int                `json:"returned"`
+	Offset    int                `json:"offset"`
+	Limit     int                `json:"limit"`
 	Truncated bool               `json:"truncated"`
 	Leads     []businessTestLead `json:"leads"`
 	Roles     []businessTestRole `json:"roles"`
@@ -255,12 +257,46 @@ func TestTeamBusinessBoundsLeadsAndRejectsOtherTeams(t *testing.T) {
 	}
 	writeBusinessEvidence(t, s, lines.String())
 	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
-	if code != http.StatusOK || out.Returned != 100 || out.Total != 105 || !out.Truncated || len(out.Warnings) == 0 {
+	// Truncation is a normal paging state since offset/limit pagination
+	// landed: no warning, source stays "api".
+	if code != http.StatusOK || out.Returned != 100 || out.Total != 105 || !out.Truncated || len(out.Warnings) != 0 || out.Source != "api" {
 		t.Fatalf("bound status=%d body=%s", code, body)
 	}
 	code, _, body = getBusiness(t, s, cookie, "/api/team/business?team=pair")
 	if code != http.StatusNotFound || !strings.Contains(body, "workbench unavailable") {
 		t.Fatalf("other team status=%d body=%s", code, body)
+	}
+}
+
+func TestTeamBusinessPaginationReturnsAllLeads(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	var lines strings.Builder
+	for i := 0; i < 105; i++ {
+		lines.WriteString("{\"canonical_id\":\"freelancer_email:lead-")
+		lines.WriteString(string(rune('a' + i%26)))
+		lines.WriteString(string(rune('a' + i/26)))
+		lines.WriteString("\",\"title\":\"Lead\",\"sources\":{\"api\":[{\"raw_file\":\"api.json\"}],\"email\":[]}}\n")
+	}
+	writeBusinessEvidence(t, s, lines.String())
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&offset=100&limit=100")
+	if code != http.StatusOK || out.Returned != 5 || out.Total != 105 || out.Offset != 100 || out.Truncated {
+		t.Fatalf("page two status=%d body=%s", code, body)
+	}
+	code, out, body = getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=40")
+	if code != http.StatusOK || out.Returned != 40 || out.Total != 105 || out.Offset != 0 || out.Limit != 40 || !out.Truncated {
+		t.Fatalf("page one status=%d body=%s", code, body)
+	}
+	code, out, body = getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || out.Returned != 100 || out.Total != 105 || out.Limit != 100 || !out.Truncated {
+		t.Fatalf("default page status=%d body=%s", code, body)
+	}
+	code, _, body = getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&offset=-1")
+	if code != http.StatusBadRequest {
+		t.Fatalf("negative offset status=%d body=%s", code, body)
+	}
+	code, _, body = getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=501")
+	if code != http.StatusBadRequest {
+		t.Fatalf("limit above cap status=%d body=%s", code, body)
 	}
 }
 

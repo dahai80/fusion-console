@@ -171,6 +171,8 @@ export type TeamBusiness = {
     updated_at?: string | null;
     total: number;
     returned: number;
+    offset: number;
+    limit: number;
     truncated: boolean;
     leads: BusinessLead[];
     roles: BusinessRole[];

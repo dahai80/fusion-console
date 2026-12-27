@@ -516,8 +516,12 @@ still requires its own evidence adapter and validation.
 `unified_leads.jsonl` plus analysis/quote artifacts; it does not invoke the
 collector, access the mailbox or Freelancer, query the team daemon, or execute
 business work. Numeric `freelancer:<project_id>` and email-only
-`freelancer_email:<lead_id>` identities remain distinct. At most 100 leads are
-returned; empty, partial, offline, and truncated evidence is labeled rather
+`freelancer_email:<lead_id>` identities remain distinct. The lead list is
+paginated: `offset` (default 0) and `limit` (default 100, max 500) select the
+page, the response echoes `offset`/`limit`/`truncated`, and the workbench
+shows a pager so every valid lead is reachable, not only the first 100. Role
+and card counts always cover the full evidence set regardless of the page.
+Empty, partial, offline, and truncated evidence is labeled rather
 than replaced with samples.
 
 ### Analyst via fusion-gateway

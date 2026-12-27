@@ -398,8 +398,12 @@ export const api = {
   dashboardProjects: () => req<DashboardProjects>("/api/dashboard/projects"),
   teamOperations: (team: string) =>
     req<TeamOperations>(`/api/team/operations?team=${encodeURIComponent(team)}`),
-  teamBusiness: (team: string) =>
-    req<TeamBusiness>(`/api/team/business?team=${encodeURIComponent(team)}`),
+  teamBusiness: (team: string, page?: { offset?: number; limit?: number }) => {
+    const params = new URLSearchParams({ team });
+    if (page?.offset) params.set("offset", String(page.offset));
+    if (page?.limit) params.set("limit", String(page.limit));
+    return req<TeamBusiness>(`/api/team/business?${params.toString()}`);
+  },
   teamBusinessAdvance: (body: {
     team: string;
     stage: "analyst" | "bidder";
