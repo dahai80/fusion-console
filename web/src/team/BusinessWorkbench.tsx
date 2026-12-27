@@ -199,12 +199,18 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     }, [team, page]);
 
     useEffect(() => {
+        // Reset page on team change only; resetting inside an effect that
+        // also depends on load() would undo the page increment on every
+        // page change (load depends on page).
+        setPage(0);
+    }, [team]);
+
+    useEffect(() => {
         setData(null);
         setError("");
         setSelectedID("");
         setChecked(new Set());
         setNotice("");
-        setPage(0);
         if (team !== BUSINESS_TEAM) return () => businessGuard.invalidate();
         void load();
         return () => businessGuard.invalidate();
