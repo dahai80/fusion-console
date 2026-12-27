@@ -504,6 +504,7 @@ export const ZH: Record<string, string> = {
   "Filter closed projects": "过滤已关闭项目",
   "Queue check finished": "队列体检完成",
   "checked": "条已检查",
+  "quotes drafted": "条已生成报价草稿",
   "closed leads removed": "条已关闭线索被移除",
   "errors": "个错误",
   "Approver name is required": "审批人姓名必填",

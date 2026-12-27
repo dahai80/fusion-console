@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -755,69 +756,134 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 		Errors        []string       `json:"errors,omitempty"`
 	}{Team: req.Team, Rejected: []rejectedLead{}}
 	// Sweep every page of the projection: pre-bid leads may sit beyond the
-	// first 100.
+	// first 100. The sweep pushes every pre-bid lead forward so leads only
+	// ever rest at the Bidder queue (quote_drafted) or a terminal stage:
+	// scouted leads are analyzed, analyzed leads get their quote drafted or
+	// are rejected when the analyst said skip, and leads whose upstream
+	// project died are retired.
+	type sweepLead struct {
+		CanonicalID string
+		Stage       string
+	}
+	var sweep []sweepLead
 	for offset := 0; ; {
 		projection := readTeamBusiness(s.cfg.Server.DataDir, offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 		for _, lead := range projection.Leads {
-			if lead.Stage != "quote_drafted" && lead.Stage != "analyzed" {
-				continue
-			}
-			projectID, convErr := strconv.ParseInt(strings.TrimPrefix(lead.CanonicalID, "freelancer:"), 10, 64)
-			if convErr != nil || projectID <= 0 {
-				continue
-			}
-			out.Checked++
-			preflight, preflightErr := client.ProjectPreflight(r.Context(), projectID)
-			var verdict string
-			switch {
-			case preflightErr != nil:
-				if !isFreelancerProjectMissing(preflightErr) {
-					out.Errors = append(out.Errors, lead.CanonicalID+": "+preflightErr.Error())
-					continue
-				}
-				verdict = "upstream project missing: " + preflightErr.Error()
-			default:
-				if validateErr := preflight.ValidateForBid(); validateErr != nil {
-					if !isFreelancerProjectUnbiddable(validateErr) {
-						out.Errors = append(out.Errors, lead.CanonicalID+": "+validateErr.Error())
-						continue
-					}
-					verdict = "upstream project not biddable: " + validateErr.Error()
-				}
-			}
-			if verdict == "" {
-				// Project is live: auto-draft the quote for analyzed leads
-				// (idempotent) so they reach the Bidder queue in this sweep.
-				if lead.Stage == "analyzed" {
-					mu := s.businessLeadLock(lead.CanonicalID)
-					mu.Lock()
-					drafted, draftErr := draftBusinessQuoteFromAnalysis(s.cfg.Server.DataDir, lead.CanonicalID)
-					mu.Unlock()
-					if draftErr != nil {
-						out.Errors = append(out.Errors, lead.CanonicalID+": quote draft failed: "+draftErr.Error())
-					} else if drafted {
-						out.QuotesDrafted++
-						log.Printf("server: business queue refresh auto-drafted quote canonical=%s", lead.CanonicalID)
-					}
-				}
-				out.Open++
-				continue
-			}
-			mu := s.businessLeadLock(lead.CanonicalID)
-			mu.Lock()
-			rejectErr := s.autoRejectBusinessLead(lead.CanonicalID, "system", verdict)
-			mu.Unlock()
-			if rejectErr != nil {
-				out.Errors = append(out.Errors, lead.CanonicalID+": "+rejectErr.Error())
-				continue
-			}
-			log.Printf("server: business queue refresh retired lead canonical=%s reason=%s", lead.CanonicalID, verdict)
-			out.Rejected = append(out.Rejected, rejectedLead{CanonicalID: lead.CanonicalID, Reason: verdict})
+			sweep = append(sweep, sweepLead{CanonicalID: lead.CanonicalID, Stage: lead.Stage})
 		}
 		if !projection.Truncated || len(projection.Leads) == 0 {
 			break
 		}
 		offset += len(projection.Leads)
+	}
+
+	// Phase 1: analyze scouted leads (same batch cap as the advance route).
+	scouted := []string{}
+	for _, l := range sweep {
+		if l.Stage == "scouted" {
+			scouted = append(scouted, l.CanonicalID)
+		}
+	}
+	if len(scouted) > 0 {
+		if scriptDir := locateBusinessScriptDir(); scriptDir == "" {
+			out.Errors = append(out.Errors, "analyst script directory unavailable; scouted leads left unanalyzed")
+		} else {
+			batch := scouted
+			if len(batch) > 25 {
+				batch = batch[:25]
+				out.Errors = append(out.Errors, fmt.Sprintf("scouted backlog is %d; analyzed the first 25 this pass", len(scouted)))
+			}
+			args := []string{filepath.Join(scriptDir, "freelancer_analyst.py"), "--data-root", filepath.Join(s.cfg.Server.DataDir, "business-team", "analysis")}
+			for _, id := range batch {
+				args = append(args, "--lead-id", id)
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+			stdout, stderr, runErr := s.runBusinessScript(ctx, args[0], args[1:]...)
+			cancel()
+			if runErr != nil {
+				log.Printf("server: business queue refresh analyst failed: %v stderr=%s", runErr, strings.TrimSpace(stderr))
+				out.Errors = append(out.Errors, "analyst run failed: "+strings.TrimSpace(stderr))
+			} else {
+				var summary struct {
+					Written []struct {
+						CanonicalID string `json:"canonical_id"`
+					} `json:"written"`
+				}
+				if parseErr := json.Unmarshal([]byte(stdout), &summary); parseErr != nil {
+					out.Errors = append(out.Errors, "analyst output unreadable: "+parseErr.Error())
+				}
+				log.Printf("server: business queue refresh analyzed scouted=%d written=%d", len(batch), len(summary.Written))
+			}
+		}
+	}
+
+	// Phase 2: per-lead forward pass with fresh stages.
+	for _, l := range sweep {
+		stage, stageErr := s.businessLeadStageFor(l.CanonicalID)
+		if stageErr != nil || (stage != "analyzed" && stage != "quote_drafted") {
+			continue
+		}
+		projectID, convErr := strconv.ParseInt(strings.TrimPrefix(l.CanonicalID, "freelancer:"), 10, 64)
+		if convErr != nil || projectID <= 0 {
+			continue
+		}
+		out.Checked++
+		preflight, preflightErr := client.ProjectPreflight(r.Context(), projectID)
+		var verdict string
+		switch {
+		case preflightErr != nil:
+			if !isFreelancerProjectMissing(preflightErr) {
+				out.Errors = append(out.Errors, l.CanonicalID+": "+preflightErr.Error())
+				continue
+			}
+			verdict = "upstream project missing: " + preflightErr.Error()
+		default:
+			if validateErr := preflight.ValidateForBid(); validateErr != nil {
+				if !isFreelancerProjectUnbiddable(validateErr) {
+					out.Errors = append(out.Errors, l.CanonicalID+": "+validateErr.Error())
+					continue
+				}
+				verdict = "upstream project not biddable: " + validateErr.Error()
+			}
+		}
+		if verdict == "" {
+			// Project is live. Analyzed leads move forward: the analyst's
+			// skip recommendation rejects the lead, otherwise the quote
+			// suggestion becomes a draft (idempotent) and the lead lands
+			// in the Bidder queue.
+			if stage == "analyzed" {
+				analysis := readBusinessAnalysis(s.cfg.Server.DataDir, l.CanonicalID)
+				if analysis != nil && analysis.Recommendation != nil && *analysis.Recommendation == "skip" {
+					verdict = "analyst recommendation skip (weak fit, no quote suggestion)"
+				} else {
+					mu := s.businessLeadLock(l.CanonicalID)
+					mu.Lock()
+					drafted, draftErr := draftBusinessQuoteFromAnalysis(s.cfg.Server.DataDir, l.CanonicalID)
+					mu.Unlock()
+					if draftErr != nil {
+						out.Errors = append(out.Errors, l.CanonicalID+": quote draft failed: "+draftErr.Error())
+					} else if drafted {
+						out.QuotesDrafted++
+						log.Printf("server: business queue refresh auto-drafted quote canonical=%s", l.CanonicalID)
+					}
+					out.Open++
+					continue
+				}
+			} else {
+				out.Open++
+				continue
+			}
+		}
+		mu := s.businessLeadLock(l.CanonicalID)
+		mu.Lock()
+		rejectErr := s.autoRejectBusinessLead(l.CanonicalID, "system", verdict)
+		mu.Unlock()
+		if rejectErr != nil {
+			out.Errors = append(out.Errors, l.CanonicalID+": "+rejectErr.Error())
+			continue
+		}
+		log.Printf("server: business queue refresh retired lead canonical=%s reason=%s", l.CanonicalID, verdict)
+		out.Rejected = append(out.Rejected, rejectedLead{CanonicalID: l.CanonicalID, Reason: verdict})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

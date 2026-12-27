@@ -405,7 +405,7 @@ export const api = {
     return req<TeamBusiness>(`/api/team/business?${params.toString()}`);
   },
   teamBusinessBidQueueRefresh: (team: string) =>
-    req<{ team: string; checked: number; open: number; rejected: { canonical_id: string; reason: string }[]; errors?: string[] }>(
+    req<{ team: string; checked: number; open: number; quotes_drafted: number; rejected: { canonical_id: string; reason: string }[]; errors?: string[] }>(
       "/api/team/business/bids/refresh-queue",
       { method: "POST", body: JSON.stringify({ team }) },
     ),

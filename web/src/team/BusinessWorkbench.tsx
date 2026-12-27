@@ -330,7 +330,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         setNotice("");
         try {
             const resp = await api.teamBusinessBidQueueRefresh(BUSINESS_TEAM);
-            setNotice(`${tl("Queue check finished")}: ${resp.checked} ${tl("checked")}, ${resp.rejected.length} ${tl("closed leads removed")}${resp.errors?.length ? `, ${resp.errors.length} ${tl("errors")}` : ""}`);
+            setNotice(`${tl("Queue check finished")}: ${resp.checked} ${tl("checked")}, ${resp.quotes_drafted} ${tl("quotes drafted")}, ${resp.rejected.length} ${tl("closed leads removed")}${resp.errors?.length ? `, ${resp.errors.length} ${tl("errors")}` : ""}`);
             await load();
         } catch (cause) {
             setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));

@@ -432,6 +432,9 @@ func TestTeamBusinessAdvanceAnalystInvokesScript(t *testing.T) {
 
 func TestAnalystAdvanceAutoDraftsQuoteFromSuggestion(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
+	// Force the rules-mode analyst: the LLM path would call the live gateway
+	// (key leaks from the OS keychain on this host) and is non-hermetic.
+	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
 	leadLine := `{"canonical_id":"freelancer:889","project_id":889,"title":"AI bot","jobs":[{"id":1,"name":"Python"}],"budget":{"minimum":1000,"maximum":2000},"bid_stats":{"bid_count":3},"sources":{"api":[{"raw_file":"api.json"}],"email":[]}}` + "\n"
 	writeBusinessEvidence(t, s, leadLine)
 	payload := `{"team":"freelancer-business","stage":"analyst","lead_ids":["freelancer:889"]}`
