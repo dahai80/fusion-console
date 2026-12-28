@@ -164,6 +164,15 @@ export type BusinessCard = {
     description: string;
 };
 
+export type BusinessRingHealth = {
+    state: "ok" | "failing";
+    consecutive_failures: number;
+    last_status: string;
+    last_run_id: string;
+    last_error?: string;
+    checked_at: string;
+};
+
 export type TeamBusiness = {
     source: "api" | "empty" | "partial" | "offline";
     team: string;
@@ -178,6 +187,8 @@ export type TeamBusiness = {
     roles: BusinessRole[];
     cards: BusinessCard[];
     warnings: string[];
+    hidden_by_filter: number;
+    ring_health?: BusinessRingHealth | null;
 };
 
 export const BUSINESS_TEAM = "freelancer-business";

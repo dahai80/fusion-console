@@ -643,7 +643,14 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         </div>
         {error && <Card className="p-4 text-sm text-red-600 dark:text-red-400">{error}</Card>}
         {notice && <Card className="p-4 text-sm text-emerald-700 dark:text-emerald-400">{notice}</Card>}
+        {data?.ring_health?.state === "failing" && (
+            <Card className="p-4 text-sm text-red-600 dark:text-red-400" data-testid="ring-health-banner">
+                {tl("The business ring (factory_ring) has failed {0} consecutive runs. Inspect the cowork run history before trusting the counts below.", data.ring_health.consecutive_failures)}
+                {data.ring_health.last_error && <span className="mt-1 block text-xs text-red-500 dark:text-red-300">{data.ring_health.last_error}</span>}
+            </Card>
+        )}
         {data?.source === "offline" && !error && <Card className="p-4 text-sm text-amber-600 dark:text-amber-400">{tl("Scout evidence is unavailable. No business results are being substituted.")}</Card>}
+        {(data?.hidden_by_filter ?? 0) > 0 && <Card className="p-4 text-sm text-amber-600 dark:text-amber-400" data-testid="filter-hidden-note">{tl("{0} lead(s) are hidden by the operator budget filter; the counts above cover the filtered view only.", data?.hidden_by_filter)}</Card>}
         {(data?.warnings || []).map((warning, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{warning}</p>)}
         <RoleFlow data={data} activeRole={activeRole} onSelect={setActiveRole} />
         <div className="grid gap-4 xl:grid-cols-[minmax(220px,1fr)_minmax(300px,1.6fr)]" data-business-layout="two-column">

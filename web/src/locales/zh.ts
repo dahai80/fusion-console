@@ -428,6 +428,8 @@ export const ZH: Record<string, string> = {
   "Evidence updated": "证据更新时间",
   "Loading business evidence…": "业务证据加载中…",
   "Scout evidence is unavailable. No business results are being substituted.": "Scout 证据不可用，不展示替代业务结果。",
+  "The business ring (factory_ring) has failed {0} consecutive runs. Inspect the cowork run history before trusting the counts below.": "商业环（factory_ring）已连续失败 {0} 次。请先检查 cowork 运行历史，再相信下方计数。",
+  "{0} lead(s) are hidden by the operator budget filter; the counts above cover the filtered view only.": "预算过滤器隐藏了 {0} 条线索；上方计数仅覆盖过滤后的视图。",
   "Lead": "Lead",
   "Analyst": "Analyst",
   "Bidder": "Bidder",
