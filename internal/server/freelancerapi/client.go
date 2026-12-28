@@ -401,12 +401,35 @@ var bidSkillEvictionOrder = []int64{
 	37,  // Project Management
 }
 
+// bidSkillDropNameHints are lowercase substrings of niche skill names that
+// are safe to drop when the platform cap blocks an add. Core engineering
+// skills (languages, frameworks, databases, devops) deliberately do not
+// match, so a swap can never evict the profile's competitive core.
+var bidSkillDropNameHints = []string{
+	"translat", "account", "bookkeep", "market", "seo", "design", "logo",
+	"photoshop", "illustrat", "video", "audio", "voice", "legal", "sales",
+	"financ", "assistant", "data entry", "typing", "research", "writing",
+	"editing", "proofread",
+}
+
+func bidSkillNameDroppable(name string) bool {
+	lower := strings.ToLower(name)
+	for _, hint := range bidSkillDropNameHints {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+	return false
+}
+
 // SwapBidSkills adds the missing project skills to the profile. Eviction is
-// a fallback only: real profiles hold far more skills than the eviction
-// whitelist covers (84 observed live), so the add runs first and skills are
-// dropped (eviction order, never ones the project requires) solely when the
-// platform rejects the add with a cap error. Returns the ids actually
-// removed and added; fails when even eviction cannot free enough slots.
+// a fallback only: the add runs first, and skills are dropped solely when
+// the platform rejects the add (cap or similar). Eviction candidates come
+// from the fixed niche-id order first, then from any owned skill whose name
+// matches a niche hint — never skills the project requires and never
+// non-matching (core) names. Returns the ids actually removed and added;
+// fails with the upstream add error included when even eviction cannot free
+// enough slots.
 func (c *Client) SwapBidSkills(ctx context.Context, missing []Job, profile []Job) (added, removed []int64, err error) {
 	requiredIDs := make(map[int64]bool, len(missing))
 	for _, j := range missing {
@@ -424,20 +447,36 @@ func (c *Client) SwapBidSkills(ctx context.Context, missing []Job, profile []Job
 	if len(added) == 0 {
 		return nil, nil, nil
 	}
-	if err := c.UpdateProfileSkills(ctx, added, nil); err == nil {
+	addErr := c.UpdateProfileSkills(ctx, added, nil)
+	if addErr == nil {
 		return added, nil, nil
 	}
-	// Add rejected (platform cap): free slots via the eviction order.
+	// Add rejected: free slots. Whitelist ids first (fixed niche order),
+	// then any other owned niche-named skill; never required skills.
+	removedIDs := make(map[int64]bool)
 	for _, id := range bidSkillEvictionOrder {
 		if len(removed) >= len(added) {
 			break
 		}
 		if owned[id] && !requiredIDs[id] {
 			removed = append(removed, id)
+			removedIDs[id] = true
+		}
+	}
+	for _, j := range profile {
+		if len(removed) >= len(added) {
+			break
+		}
+		if requiredIDs[j.ID] || removedIDs[j.ID] {
+			continue
+		}
+		if bidSkillNameDroppable(j.Name) {
+			removed = append(removed, j.ID)
+			removedIDs[j.ID] = true
 		}
 	}
 	if len(removed) < len(added) {
-		return nil, nil, fmt.Errorf("not enough droppable profile skills to cover %d missing (droppable found: %d)", len(added), len(removed))
+		return nil, nil, fmt.Errorf("profile skill add failed (%v) and only %d of %d needed skills could be freed from the profile; fix on Freelancer before bidding", addErr, len(removed), len(added))
 	}
 	removed = removed[:len(added)]
 	if err := c.UpdateProfileSkills(ctx, added, removed); err != nil {

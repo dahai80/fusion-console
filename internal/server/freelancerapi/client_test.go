@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -102,7 +103,7 @@ func TestSubmitBidSecondCallReusesBidderID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	for i := 0; i < 2; i++ {
 		if _, err := c.SubmitBid(context.Background(), BidRequest{ProjectID: 1, Amount: 5, PeriodDays: 1, Description: "x"}); err != nil {
 			t.Fatalf("SubmitBid #%d: %v", i+1, err)
@@ -163,7 +164,7 @@ func TestBidStatusParsesAwarded(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	rc, err := c.BidStatus(context.Background(), 777)
 	if err != nil {
 		t.Fatalf("BidStatus: %v", err)
@@ -202,7 +203,7 @@ func TestSendMessagePostsBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	mc, err := c.SendMessage(context.Background(), 42, "delivery message")
 	if err != nil {
 		t.Fatalf("SendMessage: %v", err)
@@ -231,7 +232,7 @@ func TestCheckBidSkillsBlocksWhenProfileMissingSkills(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	err := c.CheckBidSkills(context.Background(), 40877696)
 	if err == nil {
 		t.Fatal("expected skill gap error")
@@ -262,7 +263,7 @@ func TestCheckBidSkillsPassesWhenProfileCoversProject(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	if err := c.CheckBidSkills(context.Background(), 42); err != nil {
 		t.Fatalf("CheckBidSkills should pass: %v", err)
 	}
@@ -278,7 +279,7 @@ func TestCheckBidSkillsPassesWhenProjectListsNoSkills(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	if err := c.CheckBidSkills(context.Background(), 43); err != nil {
 		t.Fatalf("no project skills must pass: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestCheckBidSkillsDegradesOpenOnReadFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	if err := c.CheckBidSkills(context.Background(), 42); err != nil {
 		t.Fatalf("read failure must degrade open, got: %v", err)
 	}
@@ -345,7 +346,7 @@ func TestMissingBidSkillsReturnsMissingJobs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	missing, err := c.MissingBidSkills(context.Background(), 44)
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +380,7 @@ func TestUpdateProfileSkillsSwapProtocol(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	if err := c.UpdateProfileSkills(context.Background(), []int64{44, 1031}, []int64{22, 53}); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +420,7 @@ func TestSwapBidSkillsAddsDirectlyWithoutEviction(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	missing := []Job{{ID: 44, Name: "Git"}, {ID: 31, Name: "Docker"}}
 	added, removed, err := c.SwapBidSkills(context.Background(), missing, profile)
 	if err != nil {
@@ -463,7 +464,7 @@ func TestSwapBidSkillsEvictsOnlyWhenAddHitsCap(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "t"}
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
 	missing := []Job{{ID: 44, Name: "Mobile App Development"}, {ID: 1031, Name: "Web Development"}}
 	added, removed, err := c.SwapBidSkills(context.Background(), missing, profile)
 	if err != nil {
@@ -474,5 +475,112 @@ func TestSwapBidSkillsEvictsOnlyWhenAddHitsCap(t *testing.T) {
 	}
 	if len(removed) != 2 || removed[0] != 22 || removed[1] != 53 {
 		t.Fatalf("removed = %v, want [22 53]", removed)
+	}
+}
+
+func TestSwapBidSkillsEvictsByNameWhenWhitelistExhausted(t *testing.T) {
+	// After earlier swaps the whitelist skills are gone from the profile;
+	// niche skills remain droppable by name so a cap never dead-ends a bid.
+	profile := []Job{
+		{ID: 13, Name: "Python"},
+		{ID: 777, Name: "Technical Translation"},
+		{ID: 778, Name: "Bookkeeping"},
+		{ID: 779, Name: "Facebook Marketing"},
+	}
+	capped := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/users/0.1/self/jobs/":
+			if r.Method == http.MethodDelete {
+				kept := profile[:0]
+				for _, j := range profile {
+					dropped := false
+					for _, id := range []int64{777, 778, 779} {
+						if j.ID == id {
+							dropped = true
+						}
+					}
+					if !dropped {
+						kept = append(kept, j)
+					}
+				}
+				profile = kept
+				capped = false
+				w.Write([]byte(`{"status":"success"}`))
+				return
+			}
+			if r.Method == http.MethodPost {
+				if capped {
+					w.WriteHeader(http.StatusBadRequest)
+					w.Write([]byte(`{"status":"error","message":"too many jobs"}`))
+					return
+				}
+				w.Write([]byte(`{"status":"success"}`))
+				return
+			}
+		case r.URL.Path == "/api/users/0.1/self/":
+			body := `{"result":{"id":7,"jobs":[`
+			for i, j := range profile {
+				if i > 0 {
+					body += ","
+				}
+				body += `{"id":` + fmt.Sprintf("%d", j.ID) + `,"name":"` + j.Name + `"}`
+			}
+			w.Write([]byte(body + `]}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
+	missing := []Job{{ID: 44, Name: "Git"}, {ID: 31, Name: "Docker"}, {ID: 1031, Name: "Web Development"}}
+	added, removed, err := c.SwapBidSkills(context.Background(), missing, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added) != 3 {
+		t.Fatalf("added = %v", added)
+	}
+	if len(removed) != 3 {
+		t.Fatalf("removed = %v, want the three niche skills", removed)
+	}
+	for _, id := range removed {
+		if id == 13 {
+			t.Fatalf("core skill Python must not be evicted: %v", removed)
+		}
+	}
+}
+
+func TestSwapBidSkillsFailsVisibleWhenNothingDroppable(t *testing.T) {
+	profile := []Job{{ID: 13, Name: "Python"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/users/0.1/self/jobs/":
+			if r.Method == http.MethodDelete {
+				t.Error("eviction DELETE must not fire when nothing is droppable")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"status":"error","message":"too many jobs"}`))
+		case r.URL.Path == "/api/users/0.1/self/":
+			w.Write([]byte(`{"result":{"id":7,"jobs":[{"id":13,"name":"Python"}]}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL, Token: "tok-123"}
+	missing := []Job{{ID: 44, Name: "Git"}, {ID: 31, Name: "Docker"}}
+	_, _, err := c.SwapBidSkills(context.Background(), missing, profile)
+	if err == nil {
+		t.Fatal("expected visible failure")
+	}
+	if !strings.Contains(err.Error(), "too many jobs") {
+		t.Fatalf("upstream add error not propagated: %v", err)
 	}
 }
