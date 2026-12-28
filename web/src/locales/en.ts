@@ -1103,4 +1103,6 @@ export const EN: Record<string, string> = {
   "Lead filter saved": "Lead filter saved",
   "budget ceiling": "budget ceiling",
   "Lead filter cleared": "Lead filter cleared",
+  "拒绝": "Reject",
+  "批准": "Approve",
 };

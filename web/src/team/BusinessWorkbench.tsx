@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BriefcaseBusiness, ChevronDown, ChevronRight, ExternalLink, FileText, Loader2, LockKeyhole, RefreshCw, RotateCcw, Settings, XCircle } from "lucide-react";
-import { api } from "../api";
+import { api, type CoworkApproval } from "../api";
 import { Badge, Button, Card, Input } from "../components/ui";
 import { tl } from "../i18n";
 import { BUSINESS_ROLES, BUSINESS_TEAM, businessErrorText, businessRoleState, type BusinessLead, type TeamBusiness } from "./business";
@@ -178,6 +178,17 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [historyLoading, setHistoryLoading] = useState(false);
     const [historyError, setHistoryError] = useState("");
     const [page, setPage] = useState(0);
+    const [gates, setGates] = useState<CoworkApproval[]>([]);
+    const [gateBusy, setGateBusy] = useState("");
+    const loadGates = useCallback(async () => {
+        try {
+            const res = await api.coworkApprovals();
+            setGates((res.approvals || []).filter((item) => item.tool_name === "factory_gate"));
+        } catch (cause) {
+            console.warn("cowork approvals load failed", cause);
+            setGates([]);
+        }
+    }, []);
     const load = useCallback(async () => {
         const token = businessGuard.begin();
         setError("");
@@ -185,6 +196,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             const next = await api.teamBusiness(team, { offset: page * 100, limit: 100 });
             if (!businessGuard.current(token)) return;
             setData(next);
+            void loadGates();
             api.teamBusinessRetro().then(setRetro).catch((cause) => { console.warn("retro load failed", cause); setRetro(null); });
             setSelectedID((current) => next.leads.some((lead) => lead.canonical_id === current) ? current : next.leads[0]?.canonical_id || "");
             setChecked((prev) => {
@@ -198,7 +210,19 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setData(null);
             setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         }
-    }, [team, page]);
+    }, [team, page, loadGates]);
+    const decideGate = useCallback(async (approvalID: string, approve: boolean) => {
+        setGateBusy(approvalID);
+        try {
+            await api.decideCoworkApproval(approvalID, approve ? "approve" : "reject", 0);
+            setNotice(approve ? tl("G1 gate approved") : tl("G1 gate denied"));
+            await Promise.all([load(), loadGates()]);
+        } catch (cause) {
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
+        } finally {
+            setGateBusy("");
+        }
+    }, [load, loadGates]);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [minBudget, setMinBudget] = useState("");
     const [filtersSaving, setFiltersSaving] = useState(false);
@@ -647,6 +671,24 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             <Card className="p-4 text-sm text-red-600 dark:text-red-400" data-testid="ring-health-banner">
                 {tl("The business ring (factory_ring) has failed {0} consecutive runs. Inspect the cowork run history before trusting the counts below.", data.ring_health.consecutive_failures)}
                 {data.ring_health.last_error && <span className="mt-1 block text-xs text-red-500 dark:text-red-300">{data.ring_health.last_error}</span>}
+            </Card>
+        )}
+        {gates.length > 0 && (
+            <Card className="p-4 text-sm" data-testid="gate-approvals">
+                <p className="font-medium text-amber-600 dark:text-amber-400">{tl("{0} G1 gate approval(s) waiting in the business ring", gates.length)}</p>
+                <ul className="mt-2 space-y-2">
+                    {gates.map((gate) => (
+                        <li key={gate.approval_id} className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                            <span className="font-mono">{gate.job_id || gate.approval_id}</span>
+                            <span>{gate.node_id}</span>
+                            {gate.restored && <Badge tone="warn">{tl("restored")}</Badge>}
+                            {gate.created_at && <span>{new Date(gate.created_at).toLocaleString()}</span>}
+                            <span className="flex-1" />
+                            <Button variant="outline" disabled={gateBusy === gate.approval_id} onClick={() => void decideGate(gate.approval_id, false)} data-testid={`gate-deny-${gate.approval_id}`}>{tl("拒绝")}</Button>
+                            <Button disabled={gateBusy === gate.approval_id} onClick={() => void decideGate(gate.approval_id, true)} data-testid={`gate-approve-${gate.approval_id}`}>{tl("批准")}</Button>
+                        </li>
+                    ))}
+                </ul>
             </Card>
         )}
         {data?.source === "offline" && !error && <Card className="p-4 text-sm text-amber-600 dark:text-amber-400">{tl("Scout evidence is unavailable. No business results are being substituted.")}</Card>}

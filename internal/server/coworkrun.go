@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const coworkHTTPBodyLimit = 1 << 20
@@ -80,6 +80,11 @@ type coworkApproval struct {
 	ToolName   string         `json:"tool_name,omitempty"`
 	ToolInput  map[string]any `json:"tool_input,omitempty"`
 	CreatedAt  string         `json:"created_at,omitempty"`
+	// Upstream HITL extras (GET /api/permissions/pending). Version stays 0:
+	// the upstream confirm endpoint is once-only, no CAS version.
+	Workflow string `json:"workflow,omitempty"`
+	NodeID   string `json:"node_id,omitempty"`
+	Restored bool   `json:"restored,omitempty"`
 }
 
 type coworkRun struct {
@@ -326,18 +331,62 @@ func (c *coworkClient) cancelRun(ctx context.Context, jobID string) (coworkCance
 	return result, err
 }
 
-// pendingApprovals: upstream cowork exposes no approval list for workflow
-// runs (HITL is pause + interrupt/resolve, a different product shape), so
-// the console reports none. Visible in the run bar via the state map.
-func (c *coworkClient) pendingApprovals(ctx context.Context) ([]coworkApproval, error) {
-	log.Printf("server: cowork approvals — upstream exposes no approval list; returning none")
-	return []coworkApproval{}, nil
+// pendingApprovalPayload is one entry of the upstream GET
+// /api/permissions/pending response ({"approvals": [...]}).
+type pendingApprovalPayload struct {
+	ActionID    string         `json:"action_id"`
+	Source      string         `json:"source"`
+	ToolName    string         `json:"tool_name"`
+	Params      map[string]any `json:"params"`
+	Ts          float64        `json:"ts"`
+	Workflow    string         `json:"workflow"`
+	NodeID      string         `json:"node_id"`
+	ExecutionID string         `json:"execution_id"`
+	Restored    bool           `json:"restored"`
 }
 
-// decideApproval fails visible: there is no upstream approval decision
-// endpoint to proxy to.
+// pendingApprovals proxies the upstream HITL approval list. Entries include
+// journal-restored items from old runs and non-factory tools (shell_exec,
+// approval_gate); the caller decides what to surface.
+func (c *coworkClient) pendingApprovals(ctx context.Context) ([]coworkApproval, error) {
+	var payload struct {
+		Approvals []pendingApprovalPayload `json:"approvals"`
+	}
+	if err := c.doHTTP(ctx, http.MethodGet, "/api/permissions/pending", nil, &payload); err != nil {
+		return nil, err
+	}
+	approvals := make([]coworkApproval, 0, len(payload.Approvals))
+	for _, item := range payload.Approvals {
+		created := ""
+		if item.Ts > 0 {
+			created = time.Unix(int64(item.Ts), 0).UTC().Format(time.RFC3339)
+		}
+		approvals = append(approvals, coworkApproval{
+			ApprovalID: item.ActionID,
+			JobID:      item.ExecutionID,
+			ToolName:   item.ToolName,
+			ToolInput:  item.Params,
+			CreatedAt:  created,
+			Workflow:   item.Workflow,
+			NodeID:     item.NodeID,
+			Restored:   item.Restored,
+		})
+	}
+	return approvals, nil
+}
+
+// decideApproval proxies the upstream once-only HITL confirm. Only
+// "approve" maps to approved=true; everything else is a deny. Mutations
+// fail visible — upstream errors carry the daemon message.
 func (c *coworkClient) decideApproval(ctx context.Context, approvalID string, decision coworkApprovalDecision) error {
-	return errors.New("cowork upstream exposes no approval decision endpoint (HITL runs pause via interrupt/resolve)")
+	if strings.TrimSpace(approvalID) == "" || strings.Contains(approvalID, "/") {
+		return errors.New("invalid cowork approval_id")
+	}
+	body := map[string]any{
+		"approved": decision.Decision == "approve",
+		"comments": decision.Comment,
+	}
+	return c.doHTTP(ctx, http.MethodPost, "/api/permissions/pending/"+url.PathEscape(approvalID)+"/confirm", body, nil)
 }
 
 type coworkEvent struct {

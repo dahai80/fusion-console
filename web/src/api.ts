@@ -81,6 +81,9 @@ export type CoworkApproval = {
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   created_at?: string;
+  workflow?: string;
+  node_id?: string;
+  restored?: boolean;
 };
 
 // ApiError carries the daemon's structured reason_code (issue #45 F1) when

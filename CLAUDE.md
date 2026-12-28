@@ -88,9 +88,16 @@ snapshot and ignores Last-Event-ID, so reconnects self-heal). Upstream
 statuses map queued/running/paused/success/failed/cancelled to the console
 vocabulary; unknown states fail visible. Cowork routes are fail-visible:
 daemon errors surface (502 with the daemon message), never an offline demo
-envelope. Upstream exposes no approval CAS endpoint for workflow runs (HITL
-pauses via interrupt/resolve): `GET /api/cowork/approvals/pending` returns
-`[]` with a log line and `POST /api/cowork/approvals/{id}` answers 502.
+envelope. HITL approvals: `GET /api/cowork/approvals/pending` proxies the
+upstream `GET /api/permissions/pending` list (entries carry the upstream
+`action_id` as `approval_id`, `execution_id` as `job_id`, plus
+`workflow`/`node_id`/`restored`; the list includes journal-restored items
+from old runs and non-factory tools — callers filter, e.g. the Business
+page shows only `tool_name == "factory_gate"`), and
+`POST /api/cowork/approvals/{id}` proxies the once-only upstream
+`POST /api/permissions/pending/{action_id}/confirm` (`decision: approve`
+maps to `approved: true`, anything else denies; there is no CAS version —
+`expected_version` is accepted and ignored).
 
 fusion-harness is a shared service, not a sidecar (spec 5.4):
 `internal/harness/client.go` dials its UDS (newline-delimited JSON-RPC;

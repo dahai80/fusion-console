@@ -32,6 +32,12 @@ type coworkRouteFixture struct {
 	running      bool
 }
 
+func (f *coworkRouteFixture) approvalsEmpty() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.approvals) == 0
+}
+
 func (f *coworkRouteFixture) record(jobID, status string, stepCount int) map[string]any {
 	steps := make([]map[string]any, 0, len(f.text[jobID]))
 	for i, s := range f.text[jobID] {
@@ -117,14 +123,24 @@ func (f *coworkRouteFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.cancelled[jobID] = true
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "cancelling", "run_id": jobID})
-	case r.Method == http.MethodGet && r.URL.Path == "/api/cowork/approvals/pending":
-		_ = json.NewEncoder(w).Encode(map[string]any{"approvals": f.approvals})
-	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/cowork/approvals/"):
-		var decision coworkApprovalDecision
-		_ = json.NewDecoder(r.Body).Decode(&decision)
-		if decision.ExpectedVersion != f.approvals[0].Version {
-			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": "version_conflict", "message": "version changed"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/permissions/pending":
+		encoded := make([]map[string]any, 0, len(f.approvals))
+		for _, a := range f.approvals {
+			encoded = append(encoded, map[string]any{
+				"action_id": a.ApprovalID, "source": "local", "tool_name": a.ToolName,
+				"workflow": a.Workflow, "node_id": a.NodeID, "execution_id": a.JobID,
+				"restored": a.Restored,
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"approvals": encoded})
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/permissions/pending/") && strings.HasSuffix(r.URL.Path, "/confirm"):
+		var body struct {
+			Approved bool `json:"approved"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if !body.Approved {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"detail": map[string]any{"code": "rejected", "message": "deny is not a fixture path"}})
 			return
 		}
 		f.approvals = nil
@@ -233,22 +249,22 @@ func TestCoworkRunCancelRoute(t *testing.T) {
 	}
 }
 
-func TestCoworkApprovalsUpstreamGapProxy(t *testing.T) {
-	fixture := &coworkRouteFixture{jobs: map[string]coworkRun{}, text: map[string][]string{}, cancelled: map[string]bool{}, approvals: []coworkApproval{{ApprovalID: "approval-1", JobID: "job-1", Version: 2}}}
+func TestCoworkApprovalsProxyRoutes(t *testing.T) {
+	fixture := &coworkRouteFixture{jobs: map[string]coworkRun{}, text: map[string][]string{}, cancelled: map[string]bool{}, approvals: []coworkApproval{{ApprovalID: "local_875664fa", JobID: "run_77e871ac5feb", ToolName: "factory_gate", Workflow: "工厂商业环", NodeID: "gate_g1"}}}
 	s, _ := newCoworkRouteServer(t, fixture)
 	pending := httptest.NewRequest(http.MethodGet, "/api/cowork/approvals/pending", nil)
 	pending.AddCookie(loginCookie(t, s))
 	pendingRec := httptest.NewRecorder()
 	s.mux.ServeHTTP(pendingRec, pending)
-	if pendingRec.Code != http.StatusOK || !strings.Contains(pendingRec.Body.String(), `"approvals":[]`) {
-		t.Fatalf("pending status=%d body=%s (upstream exposes no approval list)", pendingRec.Code, pendingRec.Body.String())
+	if pendingRec.Code != http.StatusOK || !strings.Contains(pendingRec.Body.String(), "local_875664fa") || !strings.Contains(pendingRec.Body.String(), "factory_gate") {
+		t.Fatalf("pending status=%d body=%s", pendingRec.Code, pendingRec.Body.String())
 	}
-	decide := httptest.NewRequest(http.MethodPost, "/api/cowork/approvals/approval-1", strings.NewReader(`{"decision":"approve","comment":"ok","expected_version":1}`))
+	decide := httptest.NewRequest(http.MethodPost, "/api/cowork/approvals/local_875664fa", strings.NewReader(`{"decision":"approve","comment":"g1 ok"}`))
 	decide.AddCookie(loginCookie(t, s))
 	decideRec := httptest.NewRecorder()
 	s.mux.ServeHTTP(decideRec, decide)
-	if decideRec.Code != http.StatusBadGateway {
-		t.Fatalf("decide status=%d body=%s (fail visible: no upstream decision endpoint)", decideRec.Code, decideRec.Body.String())
+	if decideRec.Code != http.StatusOK || !fixture.approvalsEmpty() {
+		t.Fatalf("decide status=%d body=%s approvals=%+v", decideRec.Code, decideRec.Body.String(), fixture.approvals)
 	}
 }
 

@@ -114,18 +114,77 @@ func TestCoworkRunCancel(t *testing.T) {
 	}
 }
 
-func TestCoworkApprovalsUpstreamGap(t *testing.T) {
-	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		t.Error("no approval HTTP call expected — upstream exposes no approval endpoints")
-		w.WriteHeader(http.StatusNotFound)
+func TestCoworkPendingApprovalsProxiesUpstream(t *testing.T) {
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/permissions/pending" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"approvals": []map[string]any{{
+			"action_id": "local_875664fa", "source": "local", "tool_name": "factory_gate",
+			"params": map[string]any{"gate": "G1"}, "ts": 1798292116.72,
+			"workflow": "工厂商业环", "node_id": "gate_g1",
+			"execution_id": "run_77e871ac5feb", "restored": true,
+		}}})
 	}))
 	client := &coworkClient{cfg: coworkSocketConfig{}}
 	approvals, err := client.pendingApprovals(context.Background())
-	if err != nil || len(approvals) != 0 {
-		t.Fatalf("pendingApprovals = %+v, %v", approvals, err)
+	if err != nil {
+		t.Fatalf("pendingApprovals: %v", err)
 	}
-	err = client.decideApproval(context.Background(), "approval-1", coworkApprovalDecision{Decision: "approve", ExpectedVersion: 1})
-	if err == nil || !strings.Contains(err.Error(), "no approval decision endpoint") {
+	if len(approvals) != 1 {
+		t.Fatalf("approvals = %+v", approvals)
+	}
+	a := approvals[0]
+	if a.ApprovalID != "local_875664fa" || a.JobID != "run_77e871ac5feb" || a.ToolName != "factory_gate" || a.NodeID != "gate_g1" || !a.Restored {
+		t.Fatalf("approval mapping = %+v", a)
+	}
+	if a.ToolInput["gate"] != "G1" || a.CreatedAt == "" {
+		t.Fatalf("approval mapping = %+v", a)
+	}
+}
+
+func TestCoworkDecideApprovalProxiesUpstreamConfirm(t *testing.T) {
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/permissions/pending/local_875664fa/confirm" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			Approved bool   `json:"approved"`
+			Comments string `json:"comments"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode confirm body: %v", err)
+		}
+		if !body.Approved || body.Comments != "g1 ok" {
+			t.Errorf("confirm body = %+v", body)
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "decision": "approved"})
+	}))
+	client := &coworkClient{cfg: coworkSocketConfig{}}
+	err := client.decideApproval(context.Background(), "local_875664fa", coworkApprovalDecision{Decision: "approve", Comment: "g1 ok"})
+	if err != nil {
+		t.Fatalf("decideApproval: %v", err)
+	}
+}
+
+func TestCoworkApprovalUpstreamErrorFailsVisible(t *testing.T) {
+	startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{"detail": map[string]any{"code": "daemon_error", "message": "boom"}})
+	}))
+	client := &coworkClient{cfg: coworkSocketConfig{}}
+	_, err := client.pendingApprovals(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("pendingApprovals error = %v", err)
+	}
+	err = client.decideApproval(context.Background(), "local_x", coworkApprovalDecision{Decision: "approve"})
+	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("decideApproval error = %v", err)
 	}
 }
