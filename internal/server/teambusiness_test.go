@@ -1364,3 +1364,118 @@ func TestTeamBusinessLeadDispatchUnknownLeadFailsVisible(t *testing.T) {
 		t.Fatalf("unknown lead status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestTeamBusinessGatesPendingProxiesFactoryApprovals(t *testing.T) {
+	// G1 approval records live in the factory-ai approval store (operator
+	// architecture 2026-12-28): the Business card reads approval.list and
+	// decides via approval.decide (CAS rowid). The console is still a thin
+	// proxy — no approval state stored console-side.
+	var decided struct {
+		ID       int64
+		Decision string
+	}
+	factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "approval.list":
+			result = map[string]any{"approvals": []map[string]any{
+				{
+					"id": 41, "ref": "apr-1", "subject_type": "g1_quote",
+					"subject_hash": "abc", "action": "quote-approve",
+					"status": "pending", "requested_at": "2026-12-28T12:00:00Z",
+				},
+				{
+					"id": 42, "ref": "apr-2", "subject_type": "g1_quote",
+					"subject_hash": "def", "action": "quote-approve",
+					"status": "approved", "requested_at": "2026-12-28T11:00:00Z",
+					"decided_at": "2026-12-28T11:05:00Z",
+				},
+				{
+					"id": 43, "ref": "apr-3", "subject_type": "artifact",
+					"subject_hash": "ghi", "action": "award",
+					"status": "pending", "requested_at": "2026-12-28T10:00:00Z",
+				},
+			}, "count": 3}
+		case "approval.decide":
+			var params struct {
+				ID       int64  `json:"id"`
+				Decision string `json:"decision"`
+			}
+			_ = json.Unmarshal(env.Params, &params)
+			decided.ID = params.ID
+			decided.Decision = params.Decision
+			result = map[string]any{"id": params.ID, "decision": params.Decision}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(factory.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(factory.URL)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/team/business/gates/pending", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gates pending status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Approvals []struct {
+			ID          int64  `json:"id"`
+			SubjectHash string `json:"subject_hash"`
+			Action      string `json:"action"`
+			Status      string `json:"status"`
+			RequestedAt string `json:"requested_at"`
+		} `json:"approvals"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if len(out.Approvals) != 1 || out.Approvals[0].ID != 41 || out.Approvals[0].Status != "pending" {
+		t.Fatalf("pending filter wrong: %+v", out.Approvals)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/team/business/gates/41/decide", strings.NewReader(`{"decision":"approve"}`))
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("decide status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if decided.ID != 41 || decided.Decision != "approve" {
+		t.Fatalf("approval.decide params wrong: %+v", decided)
+	}
+}
+
+func TestTeamBusinessGateDecideInvalidDecisionFails(t *testing.T) {
+	factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		if env.Method == "approval.decide" {
+			result = map[string]any{"id": 41, "decision": "maybe"}
+		} else {
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(factory.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(factory.URL)
+	req := httptest.NewRequest(http.MethodPost, "/api/team/business/gates/41/decide", strings.NewReader(`{"decision":"maybe"}`))
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid decision status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}

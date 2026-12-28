@@ -1757,3 +1757,50 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 	log.Printf("server: business lead dispatched canonical=%s project=%s workflow=%s job=%s state=%s", canonicalID, projectID, workflowID, res.JobID, res.RunState)
 	writeJSON(w, http.StatusOK, map[string]string{"job_id": res.JobID, "project_id": projectID, "run_state": res.RunState})
 }
+
+// handleTeamBusinessGatesPending proxies the factory-ai approval store for
+// the Business page G1 card (2026-12-28: the G1 record lives in factory-ai,
+// the cowork gate pause consumes its decision). Filter is server-side thin:
+// only pending quote-approve rows are surfaced; the console stores nothing.
+func (s *Server) handleTeamBusinessGatesPending(w http.ResponseWriter, r *http.Request) {
+	res, err := s.factoryAI.approvalList()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai approval list failed: " + err.Error()})
+		return
+	}
+	pending := []approvalRow{}
+	for _, row := range res.Approvals {
+		if row.Status == "pending" && row.Action == "quote-approve" {
+			pending = append(pending, row)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"approvals": pending, "count": len(pending)})
+}
+
+// handleTeamBusinessGateDecide forwards the human G1 decision into the
+// factory-ai approval store (approval.decide, CAS rowid via harness gates
+// when wired). Decision vocabulary is factory-ai's: approve | reject.
+func (s *Server) handleTeamBusinessGateDecide(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Decision string `json:"decision"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*1024)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.Decision != "approve" && req.Decision != "reject" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "decision must be approve or reject"})
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("gate_id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "gate id must be a positive approval rowid"})
+		return
+	}
+	if _, err := s.factoryAI.approvalDecide(id, req.Decision, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai approval decide failed: " + err.Error()})
+		return
+	}
+	log.Printf("server: business gate decided id=%d decision=%s", id, req.Decision)
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "decision": req.Decision})
+}

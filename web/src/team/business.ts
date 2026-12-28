@@ -1,3 +1,17 @@
+// One pending G1 quote-approve row from the factory-ai approval store,
+// proxied through GET /api/team/business/gates/pending (the console stores
+// nothing; decisions go back via approval.decide on the rowid).
+export type BusinessGate = {
+    id: number;
+    ref: string;
+    subject_type: string;
+    subject_hash: string;
+    action: string;
+    status: string;
+    requested_at: string;
+    decided_at?: string;
+};
+
 export type BusinessRole = {
     id: string;
     status: string;

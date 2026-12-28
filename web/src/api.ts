@@ -443,6 +443,10 @@ export const api = {
     req<import("./team/business").BusinessBidResponse>("/api/team/business/bid", { method: "POST", body: JSON.stringify(body) }),
   teamBusinessAwardCheck: (canonical_id: string) =>
     req<import("./team/business").BusinessAwardCheckResponse>("/api/team/business/bid/award-check", { method: "POST", body: JSON.stringify({ canonical_id }) }),
+  businessGatesPending: () =>
+    req<{ approvals: import("./team/business").BusinessGate[]; count: number }>("/api/team/business/gates/pending"),
+  decideBusinessGate: (id: number, decision: "approve" | "reject") =>
+    req<{ id: number; decision: string }>(`/api/team/business/gates/${id}/decide`, { method: "POST", body: JSON.stringify({ decision }) }),
   teamBusinessLeadDispatch: (canonical_id: string) =>
     req<{ job_id: string; project_id: string; run_state: string }>(`/api/team/business/leads/${encodeURIComponent(canonical_id)}/dispatch`, { method: "POST", body: "{}" }),
   teamBusinessBuilderRun: (canonical_id: string) =>

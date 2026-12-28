@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BriefcaseBusiness, ChevronDown, ChevronRight, ExternalLink, FileText, Loader2, LockKeyhole, RefreshCw, RotateCcw, Settings, XCircle } from "lucide-react";
-import { api, type CoworkApproval } from "../api";
+import { api } from "../api";
 import { Badge, Button, Card, Input } from "../components/ui";
 import { tl } from "../i18n";
 import { BUSINESS_ROLES, BUSINESS_TEAM, businessErrorText, businessRoleState, type BusinessLead, type TeamBusiness } from "./business";
@@ -178,15 +178,18 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [historyLoading, setHistoryLoading] = useState(false);
     const [historyError, setHistoryError] = useState("");
     const [page, setPage] = useState(0);
-    const [gates, setGates] = useState<CoworkApproval[]>([]);
+    const [gates, setGates] = useState<import("./business").BusinessGate[]>([]);
     const [gateBusy, setGateBusy] = useState("");
     const [dispatchResult, setDispatchResult] = useState("");
     const loadGates = useCallback(async () => {
+        // G1 approval records live in the factory-ai approval store (2026-12-28):
+        // the card reads the factory-ai proxy and decides via approval.decide
+        // (CAS rowid); the cowork gate pause consumes that decision.
         try {
-            const res = await api.coworkApprovals();
-            setGates((res.approvals || []).filter((item) => item.tool_name === "factory_gate"));
+            const res = await api.businessGatesPending();
+            setGates(res.approvals || []);
         } catch (cause) {
-            console.warn("cowork approvals load failed", cause);
+            console.warn("factory-ai approvals load failed", cause);
             setGates([]);
         }
     }, []);
@@ -215,7 +218,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const decideGate = useCallback(async (approvalID: string, approve: boolean) => {
         setGateBusy(approvalID);
         try {
-            await api.decideCoworkApproval(approvalID, approve ? "approve" : "reject", 0);
+            await api.decideBusinessGate(Number(approvalID), approve ? "approve" : "reject");
             setNotice(approve ? tl("G1 gate approved") : tl("G1 gate denied"));
             await Promise.all([load(), loadGates()]);
         } catch (cause) {
@@ -697,14 +700,13 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 <p className="font-medium text-amber-600 dark:text-amber-400">{tl("{0} G1 gate approval(s) waiting in the business ring", gates.length)}</p>
                 <ul className="mt-2 space-y-2">
                     {gates.map((gate) => (
-                        <li key={gate.approval_id} className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                            <span className="font-mono">{gate.job_id || gate.approval_id}</span>
-                            <span>{gate.node_id}</span>
-                            {gate.restored && <Badge tone="warn">{tl("restored")}</Badge>}
-                            {gate.created_at && <span>{new Date(gate.created_at).toLocaleString()}</span>}
+                        <li key={gate.id} className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                            <span className="font-mono">{gate.ref || `#${gate.id}`}</span>
+                            <span className="font-mono text-zinc-400 dark:text-zinc-500">{gate.subject_hash.slice(0, 12)}</span>
+                            {gate.requested_at && <span>{new Date(gate.requested_at).toLocaleString()}</span>}
                             <span className="flex-1" />
-                            <Button variant="outline" disabled={gateBusy === gate.approval_id} onClick={() => void decideGate(gate.approval_id, false)} data-testid={`gate-deny-${gate.approval_id}`}>{tl("拒绝")}</Button>
-                            <Button disabled={gateBusy === gate.approval_id} onClick={() => void decideGate(gate.approval_id, true)} data-testid={`gate-approve-${gate.approval_id}`}>{tl("批准")}</Button>
+                            <Button variant="outline" disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), false)} data-testid={`gate-deny-${gate.id}`}>{tl("拒绝")}</Button>
+                            <Button disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), true)} data-testid={`gate-approve-${gate.id}`}>{tl("批准")}</Button>
                         </li>
                     ))}
                 </ul>
