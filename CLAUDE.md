@@ -163,6 +163,21 @@ NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
 harness `rpcError` string codes), and `pipelinehandlers.go` adapts RPC
 results into the PipelineConfig shape for `web/src/pipeline/`.
 
+**Division of labor (boundary authority, mirrored in factory-ai's
+CLAUDE.md)**: factory-ai is the business state authority — lead intake
+(email + platform), the lead/project state machine, approvals, run
+dispatch, outbound, reports, retro. The console is the operator surface
+and the **only** Freelancer write path (bids, skill swaps, award checks
+via its keychain token); factory-ai never writes to Freelancer. Reads
+cross the boundary only as JSON-RPC (`lead.list` / `lead.raw` / `state`
+/ `project.*`); neither side touches the other's SQLite or files.
+Transitional overlap: the console's legacy email scout +
+`unified_leads.jsonl` evidence chain duplicates factory-ai's lead store;
+the watcher merge pass (`internal/server/businessplatform.go`) bridges
+platform leads into it via `lead.raw`. End state is factory-ai as the
+single lead store with the Business page reading it directly — new intake
+sources and new business state belong in factory-ai, never duplicated
+console-side.
 - Invite-only: every `/api/pipeline/*` route except `/api/pipeline/access`
   is wrapped in `s.requirePipeline` (403 `{code:"pipeline_locked"}`) until an
   Ed25519-signed invite (format and tiers in `internal/pipelineinvite`,
