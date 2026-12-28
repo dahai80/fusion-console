@@ -819,6 +819,26 @@ EmailStore(root).save([lead])
         self.assertEqual(sum(len(record["sources"][name]) for record in records
                              for name in ("api", "email")), 2)
 
+    def test_unified_leads_preserve_platform_observations(self):
+        platform = {
+            "canonical_id": "freelancer:40886300", "project_id": 40886300,
+            "title": "Platform lead", "description": "Build a dashboard",
+            "budget": {"minimum": 250, "maximum": 900},
+            "sources": {"platform": [{"source": "factory-ai", "lead_id": "lead-p2",
+                                       "raw_sha256": "c" * 64,
+                                       "collected_at": "2026-12-28T02:00:00Z"}]},
+        }
+        records = merge_unified_leads([platform], [], [])
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record["canonical_id"], "freelancer:40886300")
+        self.assertEqual(len(record["sources"]["platform"]), 1)
+        self.assertEqual(record["sources"]["platform"][0]["lead_id"], "lead-p2")
+        self.assertEqual(record["title"], "Platform lead")
+        # A second merge round must stay idempotent for platform records.
+        records = merge_unified_leads(records, [], [])
+        self.assertEqual(len(records[0]["sources"]["platform"]), 1)
+
     def test_unified_leads_model_scope_stamped_from_argument(self):
         api = {"project_id": 42, "collected_at": "2026-12-22T01:00:00Z"}
         records = merge_unified_leads([], [api], [], model_scope="auto")

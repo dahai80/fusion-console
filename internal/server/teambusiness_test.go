@@ -1044,3 +1044,19 @@ func TestBusinessRolesIncludeBidPendingStage(t *testing.T) {
 		}
 	}
 }
+
+func TestTeamBusinessPlatformSourceObservationProjects(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer:40886237\",\"project_id\":40886237,\"title\":\"Interpretation gig\",\"budget\":{\"minimum\":100,\"maximum\":300},\"currency\":{\"code\":\"USD\"},\"sources\":{\"platform\":[{\"source\":\"factory-ai\",\"lead_id\":\"lead-platform-1\",\"raw_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"collected_at\":\"2026-12-28T00:00:00Z\"}]}}\n")
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || len(out.Leads) != 1 {
+		t.Fatalf("platform-sourced lead status=%d body=%s", code, body)
+	}
+	lead := out.Leads[0]
+	if lead.Platform != "Freelancer" || len(lead.Sources) != 1 || lead.Sources[0].Kind != "platform" {
+		t.Fatalf("platform lead projected wrong: %+v", lead)
+	}
+	if lead.Sources[0].RawSHA256 == nil || *lead.Sources[0].RawSHA256 != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("platform observation hash lost: %+v", lead.Sources[0])
+	}
+}

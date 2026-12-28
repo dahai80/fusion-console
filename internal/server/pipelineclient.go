@@ -689,6 +689,21 @@ func (c *factoryAIClient) leadList() ([]leadRow, error) {
 	return res, err
 }
 
+// leadRawResult mirrors the factory-ai lead.raw result: the verbatim
+// intake payload of one lead with its hash and tree-relative path.
+type leadRawResult struct {
+	ID        string `json:"id"`
+	RawSHA256 string `json:"raw_sha256"`
+	RawPath   string `json:"raw_path"`
+	Raw       string `json:"raw"`
+}
+
+func (c *factoryAIClient) leadRaw(id string) (leadRawResult, error) {
+	var res leadRawResult
+	err := c.call("lead.raw", map[string]any{"id": id}, &res)
+	return res, err
+}
+
 func (c *factoryAIClient) projectList() ([]projectRow, error) {
 	var res []projectRow
 	err := c.call("project.list", nil, &res)

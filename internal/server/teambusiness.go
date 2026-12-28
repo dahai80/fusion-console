@@ -339,7 +339,7 @@ func projectBusinessLead(record map[string]any) (businessLead, error) {
 		}
 	}
 	sources, _ := record["sources"].(map[string]any)
-	for _, kind := range []string{"api", "email"} {
+	for _, kind := range []string{"api", "email", "platform"} {
 		observations, _ := sources[kind].([]any)
 		for _, item := range observations {
 			observation, ok := item.(map[string]any)

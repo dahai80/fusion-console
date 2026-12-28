@@ -702,10 +702,11 @@ def merge_unified_leads(existing_unified, api_leads, email_leads, model_scope=No
     def ensure(canonical_id):
         record = records.setdefault(canonical_id, {
             "canonical_id": canonical_id,
-            "sources": {"api": [], "email": []},
+            "sources": {"api": [], "email": [], "platform": []},
         })
         record.setdefault("sources", {}).setdefault("api", [])
         record["sources"].setdefault("email", [])
+        record["sources"].setdefault("platform", [])
         seen_times.setdefault(canonical_id, [])
         if canonical_id.startswith("freelancer:"):
             record["project_id"] = int(canonical_id.split(":", 1)[1])
@@ -767,6 +768,7 @@ def merge_unified_leads(existing_unified, api_leads, email_leads, model_scope=No
         sources = prior.get("sources") or {}
         api_sources = sources.get("api") or []
         email_sources = sources.get("email") or []
+        platform_sources = sources.get("platform") or []
         canonical_id = prior.get("canonical_id")
         if not canonical_id and isinstance(prior.get("project_id"), int):
             canonical_id = project_key(prior["project_id"])
@@ -791,6 +793,8 @@ def merge_unified_leads(existing_unified, api_leads, email_leads, model_scope=No
         for observation in api_sources:
             project_id = observation.get("project_id", prior.get("project_id"))
             add_observation(project_key(project_id), "api", observation)
+        for observation in platform_sources:
+            add_observation(canonical_id, "platform", observation)
         for observation in email_sources:
             targets = {project_key(project_id) for project_id in observation.get("project_ids") or []}
             if canonical_id.startswith("freelancer:"):
@@ -799,7 +803,7 @@ def merge_unified_leads(existing_unified, api_leads, email_leads, model_scope=No
                 targets = set(target_ids)
             for target_id in targets:
                 add_observation(target_id, "email", observation)
-        if not api_sources and not email_sources:
+        if not api_sources and not email_sources and not platform_sources:
             legacy = {key: copy.deepcopy(value) for key, value in prior.items()
                       if key not in ("canonical_id", "project_id", "sources", "first_seen_at")}
             if canonical_id.startswith("freelancer:"):
