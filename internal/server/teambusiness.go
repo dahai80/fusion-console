@@ -471,6 +471,16 @@ func businessArtifactBasename(canonicalID string) (string, bool) {
 	return "", false
 }
 
+// businessArtifactIdentity normalizes a canonical id so legacy snapshot
+// records and factory-ai export rows compare equal across the vocabulary
+// drift (freelancer:40861660 vs freelancer_40861660).
+func businessArtifactIdentity(canonicalID string) string {
+	if base, ok := businessArtifactBasename(canonicalID); ok {
+		return base
+	}
+	return canonicalID
+}
+
 func readBusinessAnalysis(root, canonicalID string) *businessAnalysis {
 	base, ok := businessArtifactBasename(canonicalID)
 	if !ok {
@@ -730,13 +740,50 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 		rows, err := s.factoryAI.leadExport()
 		if err == nil {
 			records := make([]map[string]any, 0, len(rows))
+			seen := map[string]bool{}
 			for _, row := range rows {
 				if row.Record != nil && row.CanonicalID != "" {
 					records = append(records, row.Record)
+					seen[businessArtifactIdentity(row.CanonicalID)] = true
 				}
 			}
+			// The daemon store only holds leads factory-ai has seen itself.
+			// Leads staged by the legacy console pipeline (analyzed /
+			// quote_drafted, awaiting the operator's bid approval) exist only
+			// in the evidence snapshot — merging them keeps the Bidder
+			// approval queue visible (2026-12-28 regression: the convergence
+			// dropped them and every lead fell back to scouted).
+			snapshotRecords, _, snapWarnings := businessEvidenceRecordSource(s.cfg.Server.DataDir)()
+			merged := 0
+			for _, record := range snapshotRecords {
+				id := businessText(record["canonical_id"], 256)
+				if id == "" || seen[businessArtifactIdentity(id)] {
+					continue
+				}
+				// Only staged legacy leads merge back: a row with no analysis,
+				// quote, or reject tombstone is an unstaged scout observation,
+				// not pipeline state — merging those would flood the workbench
+				// with stale scouted noise.
+				root := s.cfg.Server.DataDir
+				if readBusinessAnalysis(root, id) == nil && readBusinessQuote(root, id) == nil {
+					tombstone, tombErr := readBusinessRejectTombstone(root, id)
+					if tombErr != nil || tombstone == nil {
+						continue
+					}
+				}
+				seen[businessArtifactIdentity(id)] = true
+				records = append(records, record)
+				merged++
+			}
+			if merged > 0 || len(snapWarnings) > 0 {
+				log.Printf("server: business projection merged %d legacy staged lead(s) into the export read", merged)
+			}
+			warnings := append([]string{}, snapWarnings...)
+			if merged > 0 {
+				warnings = append(warnings, fmt.Sprintf("%d legacy staged lead(s) are not yet in the factory-ai store and were merged from the evidence snapshot", merged))
+			}
 			log.Printf("server: business projection read %d lead(s) from factory-ai", len(records))
-			return records, "daemon", nil
+			return records, "daemon", warnings
 		}
 		log.Printf("server: business projection falling back to the evidence snapshot: %v", err)
 		return businessEvidenceRecordSource(s.cfg.Server.DataDir)()

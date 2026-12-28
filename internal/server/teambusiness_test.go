@@ -1123,3 +1123,105 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 		t.Fatalf("source = %q, want api for the daemon read", out.Source)
 	}
 }
+
+func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
+	// 2026-12-28 regression: the convergence switched the workbench projection
+	// to factory-ai lead.export, whose store only holds freshly scanned leads.
+	// The legacy pipeline state (analyzed / quote_drafted leads awaiting the
+	// operator's bid approval) vanished from the workbench even though the
+	// analysis and quote artifacts are still on disk. The projection must
+	// overlay those legacy-staged leads onto the export read.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.export":
+			result = []map[string]any{{
+				"id": "lead-x2", "source": "platform", "external_ref": "freelancer:40886500",
+				"title": "Exported platform lead", "status": "intake",
+				"canonical_id": "freelancer:40886500",
+				"record": map[string]any{
+					"canonical_id": "freelancer:40886500", "project_id": 40886500,
+					"title": "Exported platform lead", "collected_at": "2026-12-28T03:00:00Z",
+					"first_seen_at": "2026-12-28T03:00:00Z",
+					"description":   "Build the export projection",
+					"budget":        map[string]any{"minimum": 250, "maximum": 900},
+					"currency":      map[string]any{"code": "USD"},
+					"sources": map[string]any{"platform": []map[string]any{{
+						"source": "factory-ai", "lead_id": "lead-x2",
+						"raw_sha256":   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+						"collected_at": "2026-12-28T03:00:00Z",
+					}}},
+				},
+			}}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(srv.URL)
+	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer:40861660\",\"project_id\":40861660,\"title\":\"Legacy quoted lead\",\"budget\":{\"minimum\":100,\"maximum\":200},\"currency\":{\"code\":\"USD\"},\"sources\":{\"api\":[{\"raw_file\":\"legacy.json\"}],\"email\":[]}}\n{\"canonical_id\":\"freelancer:40869999\",\"project_id\":40869999,\"title\":\"Legacy unstaged lead\",\"budget\":{\"minimum\":100,\"maximum\":200},\"currency\":{\"code\":\"USD\"},\"sources\":{\"api\":[{\"raw_file\":\"noise.json\"}],\"email\":[]}}\n")
+	writeBusinessArtifact(t, s, "analysis", "freelancer_40861660", map[string]any{
+		"canonical_id": "freelancer:40861660", "fit_tier": "medium", "fit_score": 5,
+		"recommendation": "bid", "summary": "legacy analysis", "analyzed_at": "2026-12-24T02:55:49Z",
+	})
+	writeBusinessArtifact(t, s, "quotes", "freelancer_40861660", map[string]any{
+		"canonical_id": "freelancer:40861660", "amount": 140, "currency": "USD",
+		"duration_days": 21, "drafted_at": "2026-12-24T03:00:00Z",
+	})
+
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=500")
+	if code != http.StatusOK {
+		t.Fatalf("merged read status=%d body=%s", code, body)
+	}
+	seen := map[string]businessTestLead{}
+	for _, lead := range out.Leads {
+		seen[lead.CanonicalID] = lead
+	}
+	exported, ok := seen["freelancer:40886500"]
+	if !ok || exported.Stage != "scouted" {
+		t.Fatalf("export lead missing or mistaged: %+v", exported)
+	}
+	if _, ok := seen["freelancer:40869999"]; ok {
+		t.Fatalf("unstaged legacy lead must not merge back into the workbench: %s", body)
+	}
+	legacy, ok := seen["freelancer:40861660"]
+	if !ok {
+		t.Fatalf("legacy quote_drafted lead vanished from the workbench: %s", body)
+	}
+	if legacy.Stage != "quote_drafted" {
+		t.Fatalf("legacy lead must keep its quote_drafted stage, got %q", legacy.Stage)
+	}
+	if legacy.Quote == nil || legacy.Quote.Amount == nil || *legacy.Quote.Amount != 140 {
+		t.Fatalf("legacy quote not attached: %+v", legacy.Quote)
+	}
+	if legacy.Analysis == nil || legacy.Analysis.Recommendation == nil || *legacy.Analysis.Recommendation != "bid" {
+		t.Fatalf("legacy analysis not attached: %+v", legacy.Analysis)
+	}
+	for _, card := range out.Cards {
+		if card.Role == "bidder" && card.Count != 1 {
+			t.Fatalf("bidder card must count the legacy staged lead: %+v", card)
+		}
+	}
+}
+
+func writeBusinessArtifact(t *testing.T, s *Server, dir, base string, payload map[string]any) {
+	t.Helper()
+	path := filepath.Join(s.cfg.Server.DataDir, "business-team", dir, base+".json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
