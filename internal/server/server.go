@@ -62,6 +62,8 @@ type Server struct {
 	businessAccountLocksMu sync.Mutex
 	businessAccountLocks   map[string]*businessOwnershipLock
 	businessOwnershipNow   func() time.Time
+	businessRingMu         sync.Mutex
+	businessRingState      *businessRingHealth // last factory_ring watcher outcome (fail-visible on the workbench)
 	pilotReviews           *pilotReviewTracker
 	srcInstall             ragInstallState // background source install job (macfabric stage-1)
 	mux                    *http.ServeMux

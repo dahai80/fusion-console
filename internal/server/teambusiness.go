@@ -106,19 +106,21 @@ type businessCard struct {
 }
 
 type teamBusinessResponse struct {
-	Source    string         `json:"source"`
-	Team      string         `json:"team"`
-	FetchedAt string         `json:"fetched_at"`
-	UpdatedAt *string        `json:"updated_at"`
-	Total     int            `json:"total"`
-	Returned  int            `json:"returned"`
-	Offset    int            `json:"offset"`
-	Limit     int            `json:"limit"`
-	Truncated bool           `json:"truncated"`
-	Leads     []businessLead `json:"leads"`
-	Roles     []businessRole `json:"roles"`
-	Cards     []businessCard `json:"cards"`
-	Warnings  []string       `json:"warnings"`
+	Source         string              `json:"source"`
+	Team           string              `json:"team"`
+	FetchedAt      string              `json:"fetched_at"`
+	UpdatedAt      *string             `json:"updated_at"`
+	Total          int                 `json:"total"`
+	Returned       int                 `json:"returned"`
+	Offset         int                 `json:"offset"`
+	Limit          int                 `json:"limit"`
+	Truncated      bool                `json:"truncated"`
+	Leads          []businessLead      `json:"leads"`
+	Roles          []businessRole      `json:"roles"`
+	Cards          []businessCard      `json:"cards"`
+	Warnings       []string            `json:"warnings"`
+	HiddenByFilter int                 `json:"hidden_by_filter"`
+	RingHealth     *businessRingHealth `json:"ring_health,omitempty"`
 }
 
 func businessText(value any, limit int) string {
@@ -752,11 +754,16 @@ func applyBusinessLeadFilter(root string, response teamBusinessResponse, offset 
 				kept = append(kept, lead)
 			}
 		}
-		log.Printf("server: business lead filter applied: kept=%d hidden=%d", len(kept), len(response.Leads)-len(kept))
+		hidden := len(response.Leads) - len(kept)
+		log.Printf("server: business lead filter applied: kept=%d hidden=%d", len(kept), hidden)
 		response.Leads = kept
 		response.Total = len(kept)
 		response.Returned = len(kept)
+		response.HiddenByFilter = hidden
 		response.Truncated = offset+response.Returned < response.Total
+		// The hidden count is surfaced as data (hidden_by_filter) and the
+		// frontend composes the bilingual note: a filtered view that looks
+		// like the full pipeline caused the 2026-12-28 misread.
 		// Roles and cards are recomputed so dashboard counts exclude
 		// hidden leads too.
 		response.Roles = businessRoles(response.Leads)
@@ -1334,6 +1341,7 @@ func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := applyBusinessLeadFilter(s.cfg.Server.DataDir, readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery), offset)
+	response.RingHealth = s.businessRingHealth()
 	response.Team = team
 	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))
 	writeJSON(w, http.StatusOK, response)

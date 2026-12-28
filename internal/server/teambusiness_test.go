@@ -40,7 +40,16 @@ type businessResponse struct {
 		Role  string `json:"role"`
 		Count int    `json:"count"`
 	} `json:"cards"`
-	Warnings []string `json:"warnings"`
+	Warnings       []string `json:"warnings"`
+	HiddenByFilter int      `json:"hidden_by_filter"`
+	RingHealth     *struct {
+		State               string `json:"state"`
+		ConsecutiveFailures int    `json:"consecutive_failures"`
+		LastStatus          string `json:"last_status"`
+		LastRunID           string `json:"last_run_id"`
+		LastError           string `json:"last_error"`
+		CheckedAt           string `json:"checked_at"`
+	} `json:"ring_health"`
 }
 
 type businessTestLead struct {

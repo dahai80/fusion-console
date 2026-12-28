@@ -88,6 +88,15 @@ func TestTeamBusinessMinBudgetFilterHidesLowBudgetLeads(t *testing.T) {
 			t.Fatalf("scout card count not filtered: %+v", card)
 		}
 	}
+	// 2026-12-28 incident: the filtered view silently hid 49 of 100 leads and
+	// the operator read the remaining count as the full pipeline. The response
+	// must state how many leads the operator filter hid.
+	if out.HiddenByFilter != 1 {
+		t.Fatalf("hidden_by_filter = %d, want 1 (body=%s)", out.HiddenByFilter, body)
+	}
+	if out.Total != 3 {
+		t.Fatalf("total must stay the filtered count, got %d", out.Total)
+	}
 }
 
 func TestTeamBusinessFiltersClear(t *testing.T) {

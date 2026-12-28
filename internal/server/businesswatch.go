@@ -73,6 +73,7 @@ func (s *Server) businessWatcherPass() {
 		res, err := s.cowork.dispatch(workflowID, map[string]any{"project_ref": businessTenant(s.cfg)}, nil)
 		if err != nil {
 			log.Printf("server: business cowork dispatch of workflow=%s failed: %v", workflowID, err)
+			s.recordBusinessRingDispatchError(err.Error())
 			return
 		}
 		dir := filepath.Join(s.cfg.Server.DataDir, "business-team", "cowork_runs")
@@ -84,6 +85,11 @@ func (s *Server) businessWatcherPass() {
 			log.Printf("server: business cowork run record write failed: %v", wErr)
 		}
 		log.Printf("server: business ring dispatched to cowork workflow=%s job=%s state=%s", workflowID, res.JobID, res.RunState)
+		// Fail visible: observe the run outcome instead of leaving failures
+		// buried in cowork logs (2026-12-28: 22 consecutive failed runs).
+		// Inline on the watcher goroutine: bounded by the poll timeout, and
+		// the next tick is hours away.
+		s.watchBusinessRingOutcome(res.JobID)
 		return
 	}
 	log.Printf("server: business cowork dispatch disabled; watcher pass skipped (legacy loop retired 2026-12-26)")
