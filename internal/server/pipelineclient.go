@@ -704,6 +704,26 @@ func (c *factoryAIClient) leadRaw(id string) (leadRawResult, error) {
 	return res, err
 }
 
+// leadExportRow mirrors the factory-ai lead.export row: one lead with its
+// already-mapped evidence record (nil record = no exportable mapping).
+type leadExportRow struct {
+	ID          string         `json:"id"`
+	Source      string         `json:"source"`
+	ExternalRef string         `json:"external_ref"`
+	Title       string         `json:"title"`
+	Status      string         `json:"status"`
+	RawSHA256   string         `json:"raw_sha256"`
+	CollectedAt string         `json:"collected_at"`
+	CanonicalID string         `json:"canonical_id"`
+	Record      map[string]any `json:"record"`
+}
+
+func (c *factoryAIClient) leadExport() ([]leadExportRow, error) {
+	var res []leadExportRow
+	err := c.call("lead.export", nil, &res)
+	return res, err
+}
+
 func (c *factoryAIClient) projectList() ([]projectRow, error) {
 	var res []projectRow
 	err := c.call("project.list", nil, &res)

@@ -1060,3 +1060,57 @@ func TestTeamBusinessPlatformSourceObservationProjects(t *testing.T) {
 		t.Fatalf("platform observation hash lost: %+v", lead.Sources[0])
 	}
 }
+
+func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.export":
+			result = []map[string]any{{
+				"id": "lead-x1", "source": "platform", "external_ref": "freelancer:40886500",
+				"title": "Exported platform lead", "status": "intake",
+				"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"collected_at": "2026-12-28T03:00:00Z", "canonical_id": "freelancer:40886500",
+				"record": map[string]any{
+					"canonical_id": "freelancer:40886500", "project_id": 40886500,
+					"title": "Exported platform lead", "collected_at": "2026-12-28T03:00:00Z",
+					"first_seen_at": "2026-12-28T03:00:00Z",
+					"description":   "Build the export projection",
+					"budget":        map[string]any{"minimum": 250, "maximum": 900},
+					"currency":      map[string]any{"code": "USD"},
+					"sources": map[string]any{"platform": []map[string]any{{
+						"source": "factory-ai", "lead_id": "lead-x1",
+						"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+						"collected_at": "2026-12-28T03:00:00Z",
+					}}},
+				},
+			}}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(srv.URL)
+
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
+	if code != http.StatusOK || len(out.Leads) != 1 {
+		t.Fatalf("exported lead status=%d leads=%d body=%s", code, len(out.Leads), body)
+	}
+	lead := out.Leads[0]
+	if lead.CanonicalID != "freelancer:40886500" || lead.Title != "Exported platform lead" {
+		t.Fatalf("exported lead projected wrong: %+v", lead)
+	}
+	if lead.Budget == nil || !strings.Contains(string(lead.Budget), "900") {
+		t.Fatalf("exported lead budget lost: %s", string(lead.Budget))
+	}
+	if out.Source != "api" {
+		t.Fatalf("source = %q, want api for the daemon read", out.Source)
+	}
+}

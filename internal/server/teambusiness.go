@@ -654,8 +654,96 @@ func readBusinessQuote(root, canonicalID string) *businessQuote {
 	return out
 }
 
-func readTeamBusiness(root string, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
-	response := readTeamBusinessProjection(root, offset, limit, projectRecord, deliveryRecord)
+// businessLeadRecordSource yields the raw evidence records the projection
+// consumes plus the read state ("daemon", "snapshot", "empty",
+// "unreadable") and any read warnings.
+type businessLeadRecordSource func() (records []map[string]any, state string, warnings []string)
+
+// businessEvidenceRecordSource scans the legacy unified_leads.jsonl
+// snapshot. It is the offline fallback when the factory-ai daemon cannot
+// answer lead.export.
+func businessEvidenceRecordSource(root string) businessLeadRecordSource {
+	return func() ([]map[string]any, string, []string) {
+		var warnings []string
+		records := []map[string]any{}
+		path := filepath.Join(root, "business-team", "scout", "unified_leads.jsonl")
+		file, err := os.Open(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return records, "empty", warnings
+			}
+			log.Printf("server: business workbench evidence unavailable: %v", err)
+			warnings = append(warnings, "Scout evidence is unreadable; no business results are substituted")
+			return records, "unreadable", warnings
+		}
+		defer file.Close()
+		reader := io.LimitReader(file, businessFileLimit+1)
+		content, err := io.ReadAll(reader)
+		if err != nil {
+			log.Printf("server: business workbench evidence read failed: %v", err)
+			warnings = append(warnings, "Scout evidence could not be read; no business results are substituted")
+			return records, "unreadable", warnings
+		}
+		if len(content) > businessFileLimit {
+			content = content[:businessFileLimit]
+			warnings = append(warnings, "Scout evidence exceeds the 16 MiB read limit; the projection is partial")
+		}
+		scanner := bufio.NewScanner(bytes.NewReader(content))
+		scanner.Buffer(make([]byte, 64*1024), businessLineLimit)
+		invalid := 0
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			decoder := json.NewDecoder(bytes.NewReader(line))
+			decoder.UseNumber()
+			var record map[string]any
+			if err := decoder.Decode(&record); err != nil {
+				invalid++
+				continue
+			}
+			records = append(records, record)
+		}
+		if err := scanner.Err(); err != nil {
+			log.Printf("server: business workbench evidence parse failed: %v", err)
+			warnings = append(warnings, "Scout evidence contains an oversized line; later records were not read")
+		}
+		if invalid > 0 {
+			warnings = append(warnings, fmt.Sprintf("%d malformed Scout records were skipped", invalid))
+		}
+		return records, "snapshot", warnings
+	}
+}
+
+// businessLeadRecords prefers the factory-ai daemon's lead.export (the
+// single lead store, one RPC per read) and degrades to the last synced
+// evidence snapshot when the daemon is unreachable, so an outage shows
+// stale real data instead of an empty workbench.
+func (s *Server) businessLeadRecords() businessLeadRecordSource {
+	if s.factoryAI == nil || !s.factoryAI.cfg.FactoryAI.Enabled {
+		return businessEvidenceRecordSource(s.cfg.Server.DataDir)
+	}
+	return func() ([]map[string]any, string, []string) {
+		rows, err := s.factoryAI.leadExport()
+		if err == nil {
+			records := make([]map[string]any, 0, len(rows))
+			for _, row := range rows {
+				if row.Record != nil && row.CanonicalID != "" {
+					records = append(records, row.Record)
+				}
+			}
+			log.Printf("server: business projection read %d lead(s) from factory-ai", len(records))
+			return records, "daemon", nil
+		}
+		log.Printf("server: business projection falling back to the evidence snapshot: %v", err)
+		return businessEvidenceRecordSource(s.cfg.Server.DataDir)()
+	}
+}
+
+// applyBusinessLeadFilter narrows a projection to the operator's saved
+// lead filter so counts never include hidden leads.
+func applyBusinessLeadFilter(root string, response teamBusinessResponse, offset int) teamBusinessResponse {
 	// The operator filter runs first so counts never include hidden leads.
 	if filters := readBusinessLeadFilters(root); filters.MinBudgetMax != nil {
 		kept := make([]businessLead, 0, len(response.Leads))
@@ -680,59 +768,28 @@ func readTeamBusiness(root string, offset, limit int, projectRecord func(string)
 // readTeamBusinessProjection projects every lead without the operator view
 // filter. The queue sweep uses it: it must see hidden leads so it can
 // retire them instead of leaving them invisible forever.
-func readTeamBusinessProjection(root string, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
+func readTeamBusinessProjection(root string, records businessLeadRecordSource, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
 	response := teamBusinessResponse{
 		Source: "empty", Team: freelancerBusinessTeam,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
 		Leads:     []businessLead{}, Warnings: []string{},
 	}
-	path := filepath.Join(root, "business-team", "scout", "unified_leads.jsonl")
-	file, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			response.Roles = businessRoles(nil)
-			return response
+	leadRecords, readState, recordWarnings := records()
+	if readState == "daemon" {
+		response.Source = "api"
+		now := time.Now().UTC().Format(time.RFC3339)
+		response.UpdatedAt = &now
+	} else {
+		path := filepath.Join(root, "business-team", "scout", "unified_leads.jsonl")
+		if info, statErr := os.Stat(path); statErr == nil {
+			updatedAt := info.ModTime().UTC().Format(time.RFC3339)
+			response.UpdatedAt = &updatedAt
 		}
-		log.Printf("server: business workbench evidence unavailable: %v", err)
-		response.Source = "offline"
-		response.Warnings = append(response.Warnings, "Scout evidence is unreadable; no business results are substituted")
-		response.Roles = businessRoles(nil)
-		return response
 	}
-	defer file.Close()
-	if info, statErr := file.Stat(); statErr == nil {
-		updatedAt := info.ModTime().UTC().Format(time.RFC3339)
-		response.UpdatedAt = &updatedAt
-	}
-	reader := io.LimitReader(file, businessFileLimit+1)
-	content, err := io.ReadAll(reader)
-	if err != nil {
-		log.Printf("server: business workbench evidence read failed: %v", err)
-		response.Source = "offline"
-		response.Warnings = append(response.Warnings, "Scout evidence could not be read; no business results are substituted")
-		response.Roles = businessRoles(nil)
-		return response
-	}
-	if len(content) > businessFileLimit {
-		content = content[:businessFileLimit]
-		response.Warnings = append(response.Warnings, "Scout evidence exceeds the 16 MiB read limit; the projection is partial")
-	}
-	scanner := bufio.NewScanner(bytes.NewReader(content))
-	scanner.Buffer(make([]byte, 64*1024), businessLineLimit)
+	response.Warnings = append(response.Warnings, recordWarnings...)
 	identities := map[string]bool{}
 	invalid := 0
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		decoder := json.NewDecoder(bytes.NewReader(line))
-		decoder.UseNumber()
-		var record map[string]any
-		if err := decoder.Decode(&record); err != nil {
-			invalid++
-			continue
-		}
+	for _, record := range leadRecords {
 		lead, err := projectBusinessLead(record)
 		if err != nil || identities[lead.CanonicalID] {
 			invalid++
@@ -741,10 +798,6 @@ func readTeamBusinessProjection(root string, offset, limit int, projectRecord fu
 		identities[lead.CanonicalID] = true
 		response.Total++
 		response.Leads = append(response.Leads, lead)
-	}
-	if err := scanner.Err(); err != nil {
-		log.Printf("server: business workbench evidence parse failed: %v", err)
-		response.Warnings = append(response.Warnings, "Scout evidence contains an oversized line; later records were not read")
 	}
 	if invalid > 0 {
 		response.Warnings = append(response.Warnings, fmt.Sprintf("%d malformed or duplicate Scout records were not projected", invalid))
@@ -759,9 +812,19 @@ func readTeamBusinessProjection(root string, offset, limit int, projectRecord fu
 		}
 		return left.CanonicalID < right.CanonicalID
 	})
-	response.Source = "api"
-	if len(response.Warnings) > 0 {
-		response.Source = "partial"
+	// Source vocabulary: "api" for clean reads (daemon or a valid
+	// snapshot), "partial" when some records were dropped, "empty" when
+	// nothing was ever collected, "offline" when the snapshot is
+	// unreadable. No demo data is ever substituted.
+	switch readState {
+	case "daemon", "snapshot":
+		if len(response.Warnings) > 0 {
+			response.Source = "partial"
+		} else {
+			response.Source = "api"
+		}
+	case "unreadable":
+		response.Source = "offline"
 	}
 	for idx := range response.Leads {
 		if analysis := readBusinessAnalysis(root, response.Leads[idx].CanonicalID); analysis != nil {
@@ -1270,7 +1333,7 @@ func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": bad})
 		return
 	}
-	response := readTeamBusiness(s.cfg.Server.DataDir, offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+	response := applyBusinessLeadFilter(s.cfg.Server.DataDir, readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery), offset)
 	response.Team = team
 	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))
 	writeJSON(w, http.StatusOK, response)
