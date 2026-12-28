@@ -171,13 +171,13 @@ and the **only** Freelancer write path (bids, skill swaps, award checks
 via its keychain token); factory-ai never writes to Freelancer. Reads
 cross the boundary only as JSON-RPC (`lead.list` / `lead.raw` / `state`
 / `project.*`); neither side touches the other's SQLite or files.
-Transitional overlap: the console's legacy email scout +
-`unified_leads.jsonl` evidence chain duplicates factory-ai's lead store;
-the watcher merge pass (`internal/server/businessplatform.go`) bridges
-factory-ai platform and email leads into it via `lead.raw` (email rows land
-under the legacy `freelancer_email:` namespace with the rfc822 text body as
-description, so both writers dedup on the same canonical ids). End state is factory-ai as the
-single lead store with the Business page reading it directly — new intake
+Transitional overlap (converged): the Business workbench projects from the
+daemon's `lead.export` (one RPC, records already mapped to the legacy
+canonical namespaces); the console's legacy `unified_leads.jsonl` evidence
+chain survives only as the offline fallback snapshot, kept in sync by the
+watcher merge pass (`internal/server/businessplatform.go`, which bridges
+factory-ai platform and email leads into it via `lead.raw`). The console
+email scout is retired — factory-ai is the only intake. New intake
 sources and new business state belong in factory-ai, never duplicated
 console-side.
 - Invite-only: every `/api/pipeline/*` route except `/api/pipeline/access`
