@@ -84,6 +84,10 @@ type businessTestLead struct {
 		ApprovedBy   *string  `json:"approved_by"`
 		DraftedAt    *string  `json:"drafted_at"`
 	} `json:"quote"`
+	Rejected *struct {
+		Reason    *string `json:"reason"`
+		LastStage *string `json:"last_stage"`
+	} `json:"rejected"`
 }
 
 func writeBusinessEvidence(t *testing.T, s *Server, lines string) string {
@@ -1124,13 +1128,11 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 	}
 }
 
-func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
-	// 2026-12-28 regression: the convergence switched the workbench projection
-	// to factory-ai lead.export, whose store only holds freshly scanned leads.
-	// The legacy pipeline state (analyzed / quote_drafted leads awaiting the
-	// operator's bid approval) vanished from the workbench even though the
-	// analysis and quote artifacts are still on disk. The projection must
-	// overlay those legacy-staged leads onto the export read.
+func TestTeamBusinessStageStateReplacesLegacyStageFiles(t *testing.T) {
+	// 2026-12-29 cutover: the factory-ai lead_stage_state table is the only
+	// pipeline-state authority. Staged leads arrive inside the export rows
+	// (with stage/analysis/quote docs annotated); console stage files are
+	// retired and must not be consulted even when they still exist on disk.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var env struct {
 			Method string `json:"method"`
@@ -1140,24 +1142,48 @@ func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
 		var result any
 		switch env.Method {
 		case "lead.export":
-			result = map[string]any{"rows": []map[string]any{{
-				"id": "lead-x2", "source": "platform", "external_ref": "freelancer:40886500",
-				"title": "Exported platform lead", "status": "intake",
-				"canonical_id": "freelancer:40886500",
-				"record": map[string]any{
-					"canonical_id": "freelancer:40886500", "project_id": 40886500,
-					"title": "Exported platform lead", "collected_at": "2026-12-28T03:00:00Z",
-					"first_seen_at": "2026-12-28T03:00:00Z",
-					"description":   "Build the export projection",
-					"budget":        map[string]any{"minimum": 250, "maximum": 900},
-					"currency":      map[string]any{"code": "USD"},
-					"sources": map[string]any{"platform": []map[string]any{{
-						"source": "factory-ai", "lead_id": "lead-x2",
-						"raw_sha256":   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-						"collected_at": "2026-12-28T03:00:00Z",
-					}}},
+			result = map[string]any{
+				"rows": []map[string]any{
+					{
+						"id": "lead-x2", "source": "platform", "external_ref": "freelancer:40886500",
+						"title": "Exported platform lead", "status": "intake",
+						"canonical_id": "freelancer:40886500",
+						"record": map[string]any{
+							"canonical_id": "freelancer:40886500", "project_id": 40886500,
+							"title": "Exported platform lead", "collected_at": "2026-12-28T03:00:00Z",
+							"first_seen_at": "2026-12-28T03:00:00Z",
+							"description":   "Build the export projection",
+							"budget":        map[string]any{"minimum": 250, "maximum": 900},
+							"currency":      map[string]any{"code": "USD"},
+							"sources": map[string]any{"platform": []map[string]any{{
+								"source": "factory-ai", "lead_id": "lead-x2",
+								"raw_sha256":   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+								"collected_at": "2026-12-28T03:00:00Z",
+							}}},
+						},
+					},
+					{
+						"id": "lead-x1", "source": "platform", "external_ref": "freelancer:40861660",
+						"title": "Legacy quoted lead", "status": "intake",
+						"canonical_id": "freelancer:40861660",
+						"record": map[string]any{
+							"canonical_id": "freelancer:40861660", "project_id": 40861660,
+							"title": "Legacy quoted lead", "collected_at": "2026-12-28T03:00:00Z",
+							"budget":   map[string]any{"minimum": 100, "maximum": 200},
+							"currency": map[string]any{"code": "USD"},
+							"sources": map[string]any{"platform": []map[string]any{{
+								"source": "factory-ai", "lead_id": "lead-x1",
+								"raw_sha256":   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+								"collected_at": "2026-12-28T03:00:00Z",
+							}}},
+						},
+						"stage":         "quote_drafted",
+						"analysis_json": `{"canonical_id":"freelancer:40861660","fit_tier":"medium","fit_score":5,"recommendation":"bid","summary":"daemon analysis","analyzed_at":"2026-12-24T02:55:49Z"}`,
+						"quote_json":    `{"canonical_id":"freelancer:40861660","amount":150,"currency":"USD","duration_days":21,"drafted_at":"2026-12-24T03:00:00Z"}`,
+					},
 				},
-			}}, "hidden_count": 0}
+				"hidden_count": 0,
+			}
 		default:
 			result = map[string]any{}
 		}
@@ -1166,10 +1192,11 @@ func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
 	t.Cleanup(srv.Close)
 	s, cookie := newTeamOperationsServer(t, "")
 	s.factoryAI = testFactoryAIClient(srv.URL)
-	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer:40861660\",\"project_id\":40861660,\"title\":\"Legacy quoted lead\",\"budget\":{\"minimum\":100,\"maximum\":200},\"currency\":{\"code\":\"USD\"},\"sources\":{\"api\":[{\"raw_file\":\"legacy.json\"}],\"email\":[]}}\n{\"canonical_id\":\"freelancer:40869999\",\"project_id\":40869999,\"title\":\"Legacy unstaged lead\",\"budget\":{\"minimum\":100,\"maximum\":200},\"currency\":{\"code\":\"USD\"},\"sources\":{\"api\":[{\"raw_file\":\"noise.json\"}],\"email\":[]}}\n")
+	// Stale console stage files still on disk: the projection must ignore
+	// them entirely (daemon amount 150 wins over the file's 140).
 	writeBusinessArtifact(t, s, "analysis", "freelancer_40861660", map[string]any{
-		"canonical_id": "freelancer:40861660", "fit_tier": "medium", "fit_score": 5,
-		"recommendation": "bid", "summary": "legacy analysis", "analyzed_at": "2026-12-24T02:55:49Z",
+		"canonical_id": "freelancer:40861660", "fit_tier": "weak", "fit_score": 2,
+		"recommendation": "skip", "summary": "legacy analysis", "analyzed_at": "2026-12-24T02:55:49Z",
 	})
 	writeBusinessArtifact(t, s, "quotes", "freelancer_40861660", map[string]any{
 		"canonical_id": "freelancer:40861660", "amount": 140, "currency": "USD",
@@ -1178,7 +1205,7 @@ func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
 
 	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=500")
 	if code != http.StatusOK {
-		t.Fatalf("merged read status=%d body=%s", code, body)
+		t.Fatalf("read status=%d body=%s", code, body)
 	}
 	seen := map[string]businessTestLead{}
 	for _, lead := range out.Leads {
@@ -1189,25 +1216,20 @@ func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
 		t.Fatalf("export lead missing or mistaged: %+v", exported)
 	}
 	if _, ok := seen["freelancer:40869999"]; ok {
-		t.Fatalf("unstaged legacy lead must not merge back into the workbench: %s", body)
+		t.Fatalf("legacy snapshot-only lead must not appear: %s", body)
 	}
 	legacy, ok := seen["freelancer:40861660"]
 	if !ok {
-		t.Fatalf("legacy quote_drafted lead vanished from the workbench: %s", body)
+		t.Fatalf("staged lead vanished from the workbench: %s", body)
 	}
 	if legacy.Stage != "quote_drafted" {
-		t.Fatalf("legacy lead must keep its quote_drafted stage, got %q", legacy.Stage)
+		t.Fatalf("staged lead must keep its quote_drafted stage, got %q", legacy.Stage)
 	}
-	if legacy.Quote == nil || legacy.Quote.Amount == nil || *legacy.Quote.Amount != 140 {
-		t.Fatalf("legacy quote not attached: %+v", legacy.Quote)
+	if legacy.Quote == nil || legacy.Quote.Amount == nil || *legacy.Quote.Amount != 150 {
+		t.Fatalf("daemon quote doc must win over the retired stage file: %+v", legacy.Quote)
 	}
 	if legacy.Analysis == nil || legacy.Analysis.Recommendation == nil || *legacy.Analysis.Recommendation != "bid" {
-		t.Fatalf("legacy analysis not attached: %+v", legacy.Analysis)
-	}
-	for _, card := range out.Cards {
-		if card.Role == "bidder" && card.Count != 1 {
-			t.Fatalf("bidder card must count the legacy staged lead: %+v", card)
-		}
+		t.Fatalf("daemon analysis doc must win over the retired stage file: %+v", legacy.Analysis)
 	}
 }
 

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +16,7 @@ func newFilterDaemon(t *testing.T) (*httptest.Server, *any, *int) {
 	t.Helper()
 	stored := any(nil)
 	sets := 0
+	stages := map[string]stageGetResult{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var env struct {
 			Method string          `json:"method"`
@@ -37,6 +40,32 @@ func newFilterDaemon(t *testing.T) (*httptest.Server, *any, *int) {
 			result = map[string]any{"min_budget_max": stored}
 		case "filter.get":
 			result = map[string]any{"min_budget_max": stored}
+		case "stage.put":
+			var params stageGetResult
+			_ = json.Unmarshal(env.Params, &params)
+			prev := stages[params.CanonicalID]
+			if params.AnalysisJSON == "" {
+				params.AnalysisJSON = prev.AnalysisJSON
+			}
+			if params.QuoteJSON == "" {
+				params.QuoteJSON = prev.QuoteJSON
+			}
+			if params.RejectJSON == "" {
+				params.RejectJSON = prev.RejectJSON
+			}
+			stages[params.CanonicalID] = params
+			result = map[string]any{"canonical_id": params.CanonicalID, "stage": params.Stage}
+		case "stage.get":
+			var params struct {
+				CanonicalID string `json:"canonical_id"`
+			}
+			_ = json.Unmarshal(env.Params, &params)
+			state, ok := stages[params.CanonicalID]
+			if !ok {
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{"code": -32000, "message": "lead stage state not found: " + params.CanonicalID}})
+				return
+			}
+			result = state
 		default:
 			result = map[string]any{}
 		}
@@ -52,10 +81,11 @@ func newFilterDaemonWithExport(t *testing.T, rows []map[string]any) *httptest.Se
 	base, _, _ := newFilterDaemon(t)
 	old := base.Config.Handler
 	base.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		var env struct {
 			Method string `json:"method"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&env)
+		_ = json.Unmarshal(body, &env)
 		if env.Method == "lead.export" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -64,6 +94,7 @@ func newFilterDaemonWithExport(t *testing.T, rows []map[string]any) *httptest.Se
 			})
 			return
 		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		old.ServeHTTP(w, r)
 	})
 	return base
@@ -178,5 +209,85 @@ func TestTeamBusinessHiddenCountFromFactoryAIExport(t *testing.T) {
 	}
 	if out.Total != 2 || out.HiddenByFilter != 1 {
 		t.Fatalf("total=%d hidden=%d body=%s", out.Total, out.HiddenByFilter, body)
+	}
+}
+
+func TestTeamBusinessStageStateFromFactoryAIExport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.export":
+			result = map[string]any{
+				"rows": []map[string]any{
+					{
+						"id": "lead-1", "source": "platform", "external_ref": "freelancer:9101",
+						"canonical_id": "freelancer:9101",
+						"record": map[string]any{
+							"canonical_id": "freelancer:9101", "project_id": 9101,
+							"title": "Quoted lead", "collected_at": "2026-12-29T03:00:00Z",
+							"sources": map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": "lead-1"}}},
+						},
+						"stage":         "quote_drafted",
+						"analysis_json": `{"fit_tier":"strong","summary":"fits"}`,
+						"quote_json":    `{"amount":140,"currency":"USD","status":"draft"}`,
+					},
+					{
+						"id": "lead-2", "source": "platform", "external_ref": "freelancer:9102",
+						"canonical_id": "freelancer:9102",
+						"record": map[string]any{
+							"canonical_id": "freelancer:9102", "project_id": 9102,
+							"title": "Rejected lead", "collected_at": "2026-12-29T04:00:00Z",
+							"sources": map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": "lead-2"}}},
+						},
+						"stage":       "rejected",
+						"reject_json": `{"reason":"low budget","last_stage":"analyzed"}`,
+					},
+				},
+				"hidden_count": 0,
+			}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(srv.URL)
+
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=500")
+	if code != http.StatusOK {
+		t.Fatalf("read status=%d body=%s", code, body)
+	}
+	byID := map[string]*businessTestLead{}
+	for i := range out.Leads {
+		byID[out.Leads[i].CanonicalID] = &out.Leads[i]
+	}
+	quoted, ok := byID["freelancer:9101"]
+	if !ok {
+		t.Fatalf("quoted lead missing: %s", body)
+	}
+	if quoted.Stage != "quote_drafted" {
+		t.Errorf("quoted stage = %q, want quote_drafted", quoted.Stage)
+	}
+	if quoted.Analysis == nil || quoted.Analysis.FitTier == nil || *quoted.Analysis.FitTier != "strong" {
+		t.Errorf("quoted analysis = %+v", quoted.Analysis)
+	}
+	if quoted.Quote == nil || quoted.Quote.Amount == nil || *quoted.Quote.Amount != 140 {
+		t.Errorf("quoted quote = %+v", quoted.Quote)
+	}
+	rejected, ok := byID["freelancer:9102"]
+	if !ok {
+		t.Fatalf("rejected lead missing: %s", body)
+	}
+	if rejected.Stage != "rejected" {
+		t.Errorf("rejected stage = %q", rejected.Stage)
+	}
+	if rejected.Rejected == nil || rejected.Rejected.Reason == nil || *rejected.Rejected.Reason != "low budget" {
+		t.Errorf("rejected tombstone = %+v", rejected.Rejected)
 	}
 }

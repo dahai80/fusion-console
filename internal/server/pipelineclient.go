@@ -716,6 +716,12 @@ type leadExportRow struct {
 	CollectedAt string         `json:"collected_at"`
 	CanonicalID string         `json:"canonical_id"`
 	Record      map[string]any `json:"record"`
+	// Migrated pipeline state (ea5fc7d): the daemon annotates every row
+	// with the lead's stage state from the lead_stage_state table.
+	Stage        string `json:"stage,omitempty"`
+	AnalysisJSON string `json:"analysis_json,omitempty"`
+	QuoteJSON    string `json:"quote_json,omitempty"`
+	RejectJSON   string `json:"reject_json,omitempty"`
 }
 
 // leadExportResult mirrors the factory-ai lead.export result: the mapped
@@ -798,6 +804,38 @@ func (c *factoryAIClient) filterSet(minBudgetMax *float64) (filterGetResult, err
 	params := map[string]any{"min_budget_max": minBudgetMax}
 	var res filterGetResult
 	err := c.call("filter.set", params, &res)
+	return res, err
+}
+
+// stagePut upserts one lead's pipeline stage state in the factory-ai store
+// (2026-12-29 boundary ruling: stage state is a business fact and lives
+// with the ledger; the console no longer keeps stage files as truth).
+func (c *factoryAIClient) stagePut(canonicalID, stage string, analysis, quote, reject json.RawMessage) error {
+	params := map[string]any{"canonical_id": canonicalID, "stage": stage}
+	if len(analysis) > 0 {
+		params["analysis"] = analysis
+	}
+	if len(quote) > 0 {
+		params["quote"] = quote
+	}
+	if len(reject) > 0 {
+		params["reject"] = reject
+	}
+	return c.call("stage.put", params, nil)
+}
+
+// stageGetResult mirrors the factory-ai stage.get result (leadStageState).
+type stageGetResult struct {
+	CanonicalID  string `json:"canonical_id"`
+	Stage        string `json:"stage"`
+	AnalysisJSON string `json:"analysis_json"`
+	QuoteJSON    string `json:"quote_json"`
+	RejectJSON   string `json:"reject_json"`
+}
+
+func (c *factoryAIClient) stageGet(canonicalID string) (stageGetResult, error) {
+	var res stageGetResult
+	err := c.call("stage.get", map[string]any{"canonical_id": canonicalID}, &res)
 	return res, err
 }
 

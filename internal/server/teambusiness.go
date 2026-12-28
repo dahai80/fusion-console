@@ -743,54 +743,32 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 		export, err := s.factoryAI.leadExport()
 		if err == nil {
 			records := make([]map[string]any, 0, len(export.Rows))
-			seen := map[string]bool{}
 			for _, row := range export.Rows {
-				if row.Record != nil && row.CanonicalID != "" {
-					records = append(records, row.Record)
-					seen[businessArtifactIdentity(row.CanonicalID)] = true
-				}
-			}
-			// The daemon store only holds leads factory-ai has seen itself.
-			// Leads staged by the legacy console pipeline (analyzed /
-			// quote_drafted, awaiting the operator's bid approval) exist only
-			// in the evidence snapshot — merging them keeps the Bidder
-			// approval queue visible (2026-12-28 regression: the convergence
-			// dropped them and every lead fell back to scouted).
-			snapshotRecords, _, snapWarnings, _ := legacyEvidenceRecordSource(s.cfg.Server.DataDir)()
-			merged := 0
-			for _, record := range snapshotRecords {
-				id := businessText(record["canonical_id"], 256)
-				if id == "" || seen[businessArtifactIdentity(id)] {
+				if row.Record == nil || row.CanonicalID == "" {
 					continue
 				}
-				// Only staged legacy leads merge back: a row with no analysis,
-				// quote, or reject tombstone is an unstaged scout observation,
-				// not pipeline state — merging those would flood the workbench
-				// with stale scouted noise.
-				root := s.cfg.Server.DataDir
-				if readBusinessAnalysis(root, id) == nil && readBusinessQuote(root, id) == nil {
-					tombstone, tombErr := readBusinessRejectTombstone(root, id)
-					if tombErr != nil || tombstone == nil {
-						continue
+				// Migrated stage state rides the same row (ea5fc7d): the
+				// projection consumes it instead of console stage files.
+				if row.Stage != "" {
+					state := map[string]any{"stage": row.Stage}
+					if row.AnalysisJSON != "" {
+						state["analysis"] = json.RawMessage(row.AnalysisJSON)
 					}
+					if row.QuoteJSON != "" {
+						state["quote"] = json.RawMessage(row.QuoteJSON)
+					}
+					if row.RejectJSON != "" {
+						state["reject"] = json.RawMessage(row.RejectJSON)
+					}
+					row.Record["_stage_state"] = state
 				}
-				seen[businessArtifactIdentity(id)] = true
-				records = append(records, record)
-				merged++
-			}
-			if merged > 0 || len(snapWarnings) > 0 {
-				log.Printf("server: business projection merged %d legacy staged lead(s) into the export read", merged)
-			}
-			warnings := append([]string{}, snapWarnings...)
-			if merged > 0 {
-				warnings = append(warnings, fmt.Sprintf("%d legacy staged lead(s) are not yet in the factory-ai store and were merged from the evidence snapshot", merged))
+				records = append(records, row.Record)
 			}
 			log.Printf("server: business projection read %d lead(s) from factory-ai (%d hidden by the operator filter)", len(records), export.HiddenCount)
-			return records, "daemon", warnings, export.HiddenCount
+			return records, "daemon", nil, export.HiddenCount
 		}
-		log.Printf("server: business projection falling back to the evidence snapshot: %v", err)
-		records, _, warnings, _ := legacyEvidenceRecordSource(s.cfg.Server.DataDir)()
-		return records, "snapshot", warnings, 0
+		log.Printf("server: business projection unavailable, factory-ai export failed: %v", err)
+		return []map[string]any{}, "offline", []string{"Factory-ai is unreachable; the workbench shows no leads instead of stale snapshot data"}, 0
 	}
 }
 
@@ -857,30 +835,68 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 		response.Source = "offline"
 	}
 	for idx := range response.Leads {
-		if analysis := readBusinessAnalysis(root, response.Leads[idx].CanonicalID); analysis != nil {
-			response.Leads[idx].Analysis = analysis
-			if response.Leads[idx].Stage == "scouted" {
-				response.Leads[idx].Stage = "analyzed"
+		// Stage state rides the export row (_stage_state, ea5fc7d cutover):
+		// the factory-ai lead_stage_state table is the only pipeline-state
+		// authority; console stage files are retired.
+		if state := stageStateOf(leadRecords, response.Leads[idx].CanonicalID); state != nil {
+			if analysis, ok := state["analysis"].(json.RawMessage); ok {
+				var doc businessAnalysis
+				if json.Unmarshal(analysis, &doc) == nil {
+					response.Leads[idx].Analysis = &doc
+				}
 			}
-		}
-		if quote := readBusinessQuote(root, response.Leads[idx].CanonicalID); quote != nil {
-			response.Leads[idx].Quote = quote
-			response.Leads[idx].Stage = "quote_drafted"
-		}
-		tombstone, tombErr := readBusinessRejectTombstone(root, response.Leads[idx].CanonicalID)
-		if tombErr != nil {
-			log.Printf("server: business read tombstone corrupt canonical=%s err=%v", response.Leads[idx].CanonicalID, tombErr)
-			response.Leads[idx].Stage = "unknown"
-			response.Leads[idx].ReadWarning = "tombstone unreadable"
-			response.Leads[idx].Quote = nil
-			response.Leads[idx].Analysis = nil
-			continue
-		}
-		if tombstone != nil {
-			// Rejected is terminal: the tombstone wins over project.json.
-			response.Leads[idx].Stage = "rejected"
-			response.Leads[idx].Rejected = tombstone
-			continue
+			if quote, ok := state["quote"].(json.RawMessage); ok {
+				var doc businessQuote
+				if json.Unmarshal(quote, &doc) == nil {
+					response.Leads[idx].Quote = &doc
+				}
+			}
+			if reject, ok := state["reject"].(json.RawMessage); ok {
+				var tombstone businessRejection
+				if err := json.Unmarshal(reject, &tombstone); err != nil {
+					log.Printf("server: business stage state reject doc corrupt canonical=%s err=%v", response.Leads[idx].CanonicalID, err)
+					response.Leads[idx].Stage = "unknown"
+					response.Leads[idx].ReadWarning = "reject record unreadable"
+					response.Leads[idx].Quote = nil
+					response.Leads[idx].Analysis = nil
+					continue
+				}
+				// Rejected is terminal: it wins over every other stage source.
+				response.Leads[idx].Stage = "rejected"
+				response.Leads[idx].Rejected = &tombstone
+				continue
+			}
+			if stage, ok := state["stage"].(string); ok && stage != "" {
+				response.Leads[idx].Stage = stage
+			}
+		} else if readState != "daemon" {
+			// Integration-disabled (legacy) mode: stage files remain the
+			// only pipeline-state source. Daemon mode never consults them.
+			if analysis := readBusinessAnalysis(root, response.Leads[idx].CanonicalID); analysis != nil {
+				response.Leads[idx].Analysis = analysis
+				if response.Leads[idx].Stage == "scouted" {
+					response.Leads[idx].Stage = "analyzed"
+				}
+			}
+			if quote := readBusinessQuote(root, response.Leads[idx].CanonicalID); quote != nil {
+				response.Leads[idx].Quote = quote
+				response.Leads[idx].Stage = "quote_drafted"
+			}
+			tombstone, tombErr := readBusinessRejectTombstone(root, response.Leads[idx].CanonicalID)
+			if tombErr != nil {
+				log.Printf("server: business read tombstone corrupt canonical=%s err=%v", response.Leads[idx].CanonicalID, tombErr)
+				response.Leads[idx].Stage = "unknown"
+				response.Leads[idx].ReadWarning = "tombstone unreadable"
+				response.Leads[idx].Quote = nil
+				response.Leads[idx].Analysis = nil
+				continue
+			}
+			if tombstone != nil {
+				// Rejected is terminal: the tombstone wins over project.json.
+				response.Leads[idx].Stage = "rejected"
+				response.Leads[idx].Rejected = tombstone
+				continue
+			}
 		}
 		// Post-bid stage truth lives in the project work directory's
 		// project.json; it overrides the artifact-derived stage. ProjectDir
@@ -1475,6 +1491,17 @@ type businessReworkResponse struct {
 }
 
 func (s *Server) businessLeadStageFor(canonicalID string) (string, error) {
+	// 2026-12-29 cutover: the factory-ai lead_stage_state table is the
+	// stage authority. Any stage.get failure (transport or unknown lead)
+	// falls back to the legacy stage files so integration-disabled
+	// installs and not-yet-migrated leads keep working.
+	if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
+		if state, err := s.factoryAI.stageGet(canonicalID); err == nil && state.Stage != "" {
+			return state.Stage, nil
+		} else if err != nil {
+			log.Printf("server: business stage.get unavailable canonical=%s err=%v (legacy stage-file fallback)", canonicalID, err)
+		}
+	}
 	// The reject tombstone is always the later human decision: it wins over
 	// a project.json stage written before the reject, so a tombstoned lead
 	// can never re-enter the bid gate.
@@ -1779,4 +1806,17 @@ func (s *Server) handleTeamBusinessGateDecide(w http.ResponseWriter, r *http.Req
 	}
 	log.Printf("server: business gate decided id=%d decision=%s", id, req.Decision)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "decision": req.Decision})
+}
+
+// stageStateOf looks up the _stage_state map the daemon read injected into
+// the lead's record (nil when the row carries no migrated state).
+func stageStateOf(records []map[string]any, canonicalID string) map[string]any {
+	for _, record := range records {
+		if businessText(record["canonical_id"], 256) != canonicalID {
+			continue
+		}
+		state, _ := record["_stage_state"].(map[string]any)
+		return state
+	}
+	return nil
 }

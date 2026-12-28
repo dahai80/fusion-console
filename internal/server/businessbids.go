@@ -794,6 +794,9 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 			if !filters.budgetBelow(l.Budget, l.Currency) {
 				continue
 			}
+			if cur, err := s.businessLeadStageFor(l.CanonicalID); err == nil && cur == "rejected" {
+				continue
+			}
 			mu := s.businessLeadLock(l.CanonicalID)
 			mu.Lock()
 			rejectErr := s.autoRejectBusinessLead(l.CanonicalID, "system", reason)
@@ -897,6 +900,23 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 					if draftErr != nil {
 						out.Errors = append(out.Errors, l.CanonicalID+": quote draft failed: "+draftErr.Error())
 					} else if drafted {
+						// Cutover: mirror the drafted quote into stage.put so
+						// daemon-mode projections see quote_drafted.
+						if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
+							base, baseOK := businessArtifactBasename(l.CanonicalID)
+							if !baseOK {
+								out.QuotesDrafted++
+								continue
+							}
+							quotePath := filepath.Join(s.cfg.Server.DataDir, "business-team", "quotes", base+".json")
+							quoteBytes, readErr := os.ReadFile(quotePath)
+							if readErr == nil {
+								if err := s.factoryAI.stagePut(l.CanonicalID, "quote_drafted", nil, json.RawMessage(quoteBytes), nil); err != nil {
+									out.Errors = append(out.Errors, l.CanonicalID+": stage.put quote_drafted failed: "+err.Error())
+									continue
+								}
+							}
+						}
 						out.QuotesDrafted++
 						log.Printf("server: business queue refresh auto-drafted quote canonical=%s", l.CanonicalID)
 					}
@@ -981,6 +1001,19 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 	if err := writeBusinessRejectTombstone(s.cfg.Server.DataDir, canonicalID, rejectedBy, reason, stage, version); err != nil {
 		return err
 	}
+	// 2026-12-29 cutover: the factory-ai store is the stage authority —
+	// mirror the tombstone into stage.put so daemon-mode projections see
+	// the rejection. Local tombstone write stays as the audit trail.
+	if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
+		tombPath := businessRejectTombstonePath(s.cfg.Server.DataDir, canonicalID)
+		tombBytes, readErr := os.ReadFile(tombPath)
+		if readErr != nil {
+			return fmt.Errorf("tombstone re-read failed: %w", readErr)
+		}
+		if err := s.factoryAI.stagePut(canonicalID, "rejected", nil, nil, json.RawMessage(tombBytes)); err != nil {
+			return fmt.Errorf("stage.put rejected failed: %w", err)
+		}
+	}
 	if dir, found := findBusinessProjectDir(s.cfg.Server.DataDir, canonicalID); found {
 		if err := s.setBusinessProjectStage(canonicalID, dir, "rejected"); err != nil {
 			return err
@@ -1009,6 +1042,9 @@ func (s *Server) businessBudgetRejectPass() int {
 				continue
 			}
 			if !filters.budgetBelow(lead.Budget, lead.Currency) {
+				continue
+			}
+			if cur, err := s.businessLeadStageFor(lead.CanonicalID); err == nil && cur == "rejected" {
 				continue
 			}
 			mu := s.businessLeadLock(lead.CanonicalID)

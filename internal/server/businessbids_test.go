@@ -813,13 +813,50 @@ func seedAnalyzedLeadWithBudget(t *testing.T, s *Server, id int64, budgetMax int
 	}
 }
 
+// analyzedExportRows builds lead.export rows carrying the analyzed stage
+// state (the daemon annotates rows from lead_stage_state).
+func analyzedExportRows(t *testing.T, lines ...string) []map[string]any {
+	t.Helper()
+	rows := make([]map[string]any, 0, len(lines))
+	for _, line := range lines {
+		row := exportRowFromLine(t, line)
+		var analysis struct {
+			CanonicalID string `json:"canonical_id"`
+		}
+		_ = json.Unmarshal([]byte(line), &analysis)
+		analysisJSON := fmt.Sprintf(`{"canonical_id":"freelancer:%s","fit_tier":"strong","fit_score":9,"recommendation":"proceed_to_quote_draft","quote_suggestion":{"amount":1650,"currency":"USD","duration_days":7,"estimated_cost":660,"pitch":"I can deliver this project.","rationale":"midpoint estimate"}}`, strings.TrimPrefix(analysis.CanonicalID, "freelancer:"))
+		row["stage"] = "analyzed"
+		row["analysis_json"] = analysisJSON
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// exportRowFromLine wraps a legacy evidence line as a lead.export row so
+// daemon-mode fixtures carry the same record the snapshot used to.
+func exportRowFromLine(t *testing.T, line string) map[string]any {
+	t.Helper()
+	var record map[string]any
+	if err := json.Unmarshal([]byte(line), &record); err != nil {
+		t.Fatal(err)
+	}
+	canonical, _ := record["canonical_id"].(string)
+	return map[string]any{
+		"id": "lead-" + canonical, "source": "platform",
+		"external_ref": canonical, "canonical_id": canonical, "record": record,
+	}
+}
+
 func TestBidQueueRefreshAutoRejectsLowBudgetLeads(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
 	seedAnalyzedLeadWithBudget(t, s, 40877801, 200)
 	seedAnalyzedLeadWithBudget(t, s, 40877802, 500)
 	writeBusinessEvidence(t, s, analyzedLeadLine(40877801, 200)+analyzedLeadLine(40877802, 500))
-	daemon, _, _ := newFilterDaemon(t)
+	rows := analyzedExportRows(t,
+		analyzedLeadLine(40877801, 200),
+		analyzedLeadLine(40877802, 500))
+	daemon := newFilterDaemonWithExport(t, rows)
 	t.Cleanup(daemon.Close)
 	s.factoryAI = testFactoryAIClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
@@ -896,7 +933,10 @@ func TestBusinessBudgetRejectPassRetiresLowBudgetLeads(t *testing.T) {
 	seedAnalyzedLeadWithBudget(t, s, 40877811, 200)
 	seedAnalyzedLeadWithBudget(t, s, 40877812, 500)
 	writeBusinessEvidence(t, s, analyzedLeadLine(40877811, 200)+analyzedLeadLine(40877812, 500))
-	daemon, _, _ := newFilterDaemon(t)
+	rows := analyzedExportRows(t,
+		analyzedLeadLine(40877811, 200),
+		analyzedLeadLine(40877812, 500))
+	daemon := newFilterDaemonWithExport(t, rows)
 	t.Cleanup(daemon.Close)
 	s.factoryAI = testFactoryAIClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
