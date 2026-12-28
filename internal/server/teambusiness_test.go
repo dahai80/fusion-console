@@ -1225,3 +1225,142 @@ func writeBusinessArtifact(t *testing.T, s *Server, dir, base string, payload ma
 		t.Fatal(err)
 	}
 }
+
+func TestTeamBusinessLeadDispatchBindsProject(t *testing.T) {
+	// Per-project ring dispatch (operator decision 2026-12-28): the Business
+	// page trigger binds the lead to a factory-ai project and dispatches one
+	// factory_ring run carrying project_id — the console stays a thin GUI
+	// trigger, all logic lives in factory-ai/cowork.
+	var dispatchParams map[string]any
+	var createdLeadID string
+	var listedProjects bool
+	factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+			Params struct {
+				LeadID string `json:"lead_id"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.export":
+			result = []map[string]any{{
+				"id": "lead-x1", "source": "platform", "external_ref": "freelancer:40886500",
+				"title": "Exported platform lead", "status": "intake",
+				"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"collected_at": "2026-12-28T03:00:00Z", "canonical_id": "freelancer:40886500",
+				"record": map[string]any{
+					"canonical_id": "freelancer:40886500", "project_id": 40886500,
+					"title": "Exported platform lead", "collected_at": "2026-12-28T03:00:00Z",
+					"first_seen_at": "2026-12-28T03:00:00Z", "description": "Build it",
+					"budget":   map[string]any{"minimum": 250, "maximum": 900},
+					"currency": map[string]any{"code": "USD"},
+					"sources": map[string]any{"platform": []map[string]any{{
+						"source": "factory-ai", "lead_id": "lead-x1",
+						"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+						"collected_at": "2026-12-28T03:00:00Z",
+					}}},
+				},
+			}}
+		case "project.list":
+			listedProjects = true
+			result = []map[string]any{}
+		case "project.create":
+			createdLeadID = env.Params.LeadID
+			result = map[string]any{"id": "ai-9001", "code": "OP-0042", "lead_id": env.Params.LeadID, "status": "active"}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(factory.Close)
+
+	cowork := startCoworkHTTPFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/dispatch" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			WorkflowID string         `json:"workflow_id"`
+			Params     map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		dispatchParams = body.Params
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"run_id": "run-dispatch-1", "status": "queued",
+			"events_url": "/api/runs/run-dispatch-1/events", "created_at": "2026-12-28T12:00:00Z",
+		})
+	}))
+	_ = cowork
+
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(factory.URL)
+	s.cfg.Features.CoworkDispatch = true
+	s.cfg.Cowork.BusinessWorkflowID = "factory_ring"
+	s.cfg.Cowork.StudioTeam = "biz"
+	// synchronous outcome watcher would dial the fixture for run status; the
+	// dispatch route itself must not block on polling in tests
+	businessRingPollInterval = time.Millisecond
+	t.Cleanup(func() { businessRingPollInterval = 5 * time.Second })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/team/business/leads/freelancer:40886500/dispatch", strings.NewReader(`{}`))
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dispatch status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		JobID     string `json:"job_id"`
+		ProjectID string `json:"project_id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.JobID != "run-dispatch-1" || out.ProjectID != "ai-9001" {
+		t.Fatalf("dispatch result = %+v body=%s", out, rec.Body.String())
+	}
+	if createdLeadID != "lead-x1" || !listedProjects {
+		t.Fatalf("project binding calls wrong: lead=%q listed=%v", createdLeadID, listedProjects)
+	}
+	if dispatchParams == nil {
+		t.Fatalf("cowork dispatch never received params")
+	}
+	if dispatchParams["project_id"] != "ai-9001" || dispatchParams["lead_id"] != "lead-x1" {
+		t.Fatalf("dispatch params missing binding: %+v", dispatchParams)
+	}
+	if dispatchParams["project_ref"] != "freelancer:40886500" || dispatchParams["studio_team"] != "biz" {
+		t.Fatalf("dispatch params missing ref/team: %+v", dispatchParams)
+	}
+}
+
+func TestTeamBusinessLeadDispatchUnknownLeadFailsVisible(t *testing.T) {
+	factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		if env.Method == "lead.export" {
+			result = []map[string]any{}
+		} else {
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(factory.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.factoryAI = testFactoryAIClient(factory.URL)
+	s.cfg.Features.CoworkDispatch = true
+	s.cfg.Cowork.BusinessWorkflowID = "factory_ring"
+	s.cfg.Cowork.StudioTeam = "biz"
+	req := httptest.NewRequest(http.MethodPost, "/api/team/business/leads/freelancer:00000000/dispatch", strings.NewReader(`{}`))
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown lead status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}

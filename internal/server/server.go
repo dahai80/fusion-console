@@ -294,6 +294,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/team/business/delivery/build", s.auth.Require(s.handleTeamBusinessDeliveryBuild))
 	m.HandleFunc("POST /api/team/business/delivery/confirm", s.auth.Require(s.handleTeamBusinessDeliveryConfirm))
 	m.HandleFunc("POST /api/team/business/close", s.auth.Require(s.handleTeamBusinessClose))
+	m.HandleFunc("POST /api/team/business/leads/{canonical_id}/dispatch", s.auth.Require(s.handleTeamBusinessLeadDispatch))
 	m.HandleFunc("GET /api/team/business/history", s.auth.Require(s.handleTeamBusinessHistory))
 	m.HandleFunc("GET /api/team/business/retro", s.auth.Require(s.handleTeamBusinessRetro))
 	m.HandleFunc("GET /api/team/business/daily-report", s.auth.Require(s.handleTeamBusinessDailyReport))

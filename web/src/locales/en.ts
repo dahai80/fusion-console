@@ -1105,4 +1105,8 @@ export const EN: Record<string, string> = {
   "Lead filter cleared": "Lead filter cleared",
   "拒绝": "Reject",
   "批准": "Approve",
+  "Business ring": "Business ring",
+  "Bind this lead to a factory-ai project and dispatch one per-project ring run (scout, quote, build, delivery) through cowork.": "Bind this lead to a factory-ai project and dispatch one per-project ring run (scout, quote, build, delivery) through cowork.",
+  "Dispatch ring for this lead": "Dispatch ring for this lead",
+  "Ring run dispatched": "Ring run dispatched",
 };

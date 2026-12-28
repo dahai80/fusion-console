@@ -438,6 +438,11 @@ type CoworkConfig struct {
 	// Explicit only — enabling the flag without a real workflow id is a
 	// configuration error, never a silent legacy fallback.
 	BusinessWorkflowID string `json:"business_workflow_id"`
+	// StudioTeam is the agent-studio team the factory_ring work stages drive
+	// directly (cowork calls agent-studio, no factory-ai run.dispatch glue).
+	// Explicit only — an empty team makes per-lead dispatch fail visible
+	// instead of guessing which team executes the ring.
+	StudioTeam string `json:"studio_team"`
 }
 
 // DefaultCoworkSocketPath is the fallback socket when no config is present.

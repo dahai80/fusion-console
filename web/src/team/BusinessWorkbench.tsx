@@ -180,6 +180,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [page, setPage] = useState(0);
     const [gates, setGates] = useState<CoworkApproval[]>([]);
     const [gateBusy, setGateBusy] = useState("");
+    const [dispatchResult, setDispatchResult] = useState("");
     const loadGates = useCallback(async () => {
         try {
             const res = await api.coworkApprovals();
@@ -507,6 +508,24 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         }
     }, [busy, selected, load]);
 
+    const dispatchRing = useCallback(async () => {
+        const target = selected?.canonical_id;
+        if (busy || !target) return;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        setDispatchResult("");
+        try {
+            const res = await api.teamBusinessLeadDispatch(target);
+            setDispatchResult(tl("Ring run dispatched") + `: ${res.project_id} (${res.job_id})`);
+            await load();
+        } catch (cause) {
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
+        } finally {
+            setBusy(false);
+        }
+    }, [busy, selected, load]);
+
     const runBuilder = useCallback(async () => {
         const target = selected?.canonical_id;
         if (busy || !target) return;
@@ -767,6 +786,12 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                         <p className="mt-1 break-all font-mono text-xs text-zinc-400">{selected.canonical_id}</p>
                         <p className="mt-2 text-xs text-zinc-500">{tl("Official platform")}: <span className="font-medium text-zinc-700 dark:text-zinc-300" data-detail-platform>{selected.platform || tl("Unknown platform")}</span></p>
                         {selected.url && <a href={selected.url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-indigo-600 hover:underline dark:text-indigo-400">{`${tl("Open official project")} · ${selected.platform || tl("Unknown platform")}`}<ExternalLink size={12} /></a>}
+                    </div>
+                    <div className="rounded-xl border border-zinc-200/70 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-950/40" data-testid="ring-dispatch">
+                        <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{tl("Business ring")}</p>
+                        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{tl("Bind this lead to a factory-ai project and dispatch one per-project ring run (scout, quote, build, delivery) through cowork.")}</p>
+                        <div className="mt-3"><Button onClick={() => void dispatchRing()} disabled={busy} data-testid="ring-dispatch-run">{busy && <Loader2 size={14} className="mr-1 animate-spin" aria-hidden />}{tl("Dispatch ring for this lead")}</Button></div>
+                        {dispatchResult && <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400" data-testid="ring-dispatch-result">{dispatchResult}</p>}
                     </div>
                     <div className="rounded-xl border border-indigo-200/70 bg-indigo-500/5 p-3 dark:border-indigo-900/50 dark:bg-indigo-500/10" data-testid="review-actions">
                         <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">{tl("Review actions")}</p>

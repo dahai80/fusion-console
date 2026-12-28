@@ -1677,3 +1677,83 @@ func (s *Server) handleTeamBusinessRework(w http.ResponseWriter, r *http.Request
 	log.Printf("server: business rework canonical=%s version=%s by=%s", cid, version, reworkedBy)
 	writeJSON(w, http.StatusOK, businessReworkResponse{Team: req.Team, CanonicalID: cid, Status: "reworked", ArchivedVersion: version})
 }
+
+// handleTeamBusinessLeadDispatch is the Business page per-lead ring trigger.
+// GUI only (operator architecture 2026-12-28): the console binds the lead to
+// a factory-ai project (idempotent — project.create has no dedupe, so an
+// existing project for the lead is reused) and forwards one factory_ring
+// dispatch to cowork carrying project_id/lead_id/studio_team. All business
+// logic stays in factory-ai/cowork; the console stores nothing.
+func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCowork(w) {
+		return
+	}
+	workflowID := strings.TrimSpace(s.cfg.Cowork.BusinessWorkflowID)
+	if workflowID == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "cowork.business_workflow_id is not configured", "code": "workflow_not_configured"})
+		return
+	}
+	studioTeam := strings.TrimSpace(s.cfg.Cowork.StudioTeam)
+	if studioTeam == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "cowork.studio_team is not configured: the ring work stages need an agent-studio team to execute", "code": "studio_team_not_configured"})
+		return
+	}
+	canonicalID := r.PathValue("canonical_id")
+	if strings.TrimSpace(canonicalID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "canonical_id required"})
+		return
+	}
+	rows, err := s.factoryAI.leadExport()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai lead export failed: " + err.Error()})
+		return
+	}
+	var lead *leadExportRow
+	for i := range rows {
+		if rows[i].CanonicalID == canonicalID {
+			lead = &rows[i]
+			break
+		}
+	}
+	if lead == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "lead not found in factory-ai export: " + canonicalID, "code": "lead_not_found"})
+		return
+	}
+	projects, err := s.factoryAI.projectList()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai project list failed: " + err.Error()})
+		return
+	}
+	projectID := ""
+	for _, p := range projects {
+		if p.LeadID == lead.ID {
+			projectID = p.ID
+			break
+		}
+	}
+	if projectID == "" {
+		created, err := s.factoryAI.projectCreate(lead.ID)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai project create failed: " + err.Error()})
+			return
+		}
+		projectID = created.ID
+		log.Printf("server: business lead bound to new factory-ai project canonical=%s lead=%s project=%s", canonicalID, lead.ID, projectID)
+	}
+	res, err := s.cowork.dispatch(workflowID, map[string]any{
+		"project_ref": canonicalID,
+		"project_id":  projectID,
+		"lead_id":     lead.ID,
+		"studio_team": studioTeam,
+	}, map[string]any{"source": "business_workbench", "canonical_id": canonicalID, "project_id": projectID})
+	if err != nil {
+		log.Printf("server: business lead dispatch failed canonical=%s workflow=%s err=%v", canonicalID, workflowID, err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cowork dispatch failed: " + err.Error()})
+		return
+	}
+	// Observe the run outcome for the workbench health banner without
+	// blocking the operator's click.
+	go s.watchBusinessRingOutcome(res.JobID)
+	log.Printf("server: business lead dispatched canonical=%s project=%s workflow=%s job=%s state=%s", canonicalID, projectID, workflowID, res.JobID, res.RunState)
+	writeJSON(w, http.StatusOK, map[string]string{"job_id": res.JobID, "project_id": projectID, "run_state": res.RunState})
+}
