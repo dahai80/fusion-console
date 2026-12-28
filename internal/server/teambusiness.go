@@ -668,25 +668,26 @@ func readBusinessQuote(root, canonicalID string) *businessQuote {
 
 // businessLeadRecordSource yields the raw evidence records the projection
 // consumes plus the read state ("daemon", "snapshot", "empty",
-// "unreadable") and any read warnings.
-type businessLeadRecordSource func() (records []map[string]any, state string, warnings []string)
+// "unreadable"), any read warnings, and the count of rows the daemon-side
+// operator budget filter hid (0 for legacy reads, which never filter).
+type businessLeadRecordSource func() (records []map[string]any, state string, warnings []string, hidden int)
 
-// businessEvidenceRecordSource scans the legacy unified_leads.jsonl
+// legacyEvidenceRecordSource scans the legacy unified_leads.jsonl
 // snapshot. It is the offline fallback when the factory-ai daemon cannot
 // answer lead.export.
-func businessEvidenceRecordSource(root string) businessLeadRecordSource {
-	return func() ([]map[string]any, string, []string) {
+func legacyEvidenceRecordSource(root string) businessLeadRecordSource {
+	return func() ([]map[string]any, string, []string, int) {
 		var warnings []string
 		records := []map[string]any{}
 		path := filepath.Join(root, "business-team", "scout", "unified_leads.jsonl")
 		file, err := os.Open(path)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return records, "empty", warnings
+				return records, "empty", warnings, 0
 			}
 			log.Printf("server: business workbench evidence unavailable: %v", err)
 			warnings = append(warnings, "Scout evidence is unreadable; no business results are substituted")
-			return records, "unreadable", warnings
+			return records, "unreadable", warnings, 0
 		}
 		defer file.Close()
 		reader := io.LimitReader(file, businessFileLimit+1)
@@ -694,7 +695,7 @@ func businessEvidenceRecordSource(root string) businessLeadRecordSource {
 		if err != nil {
 			log.Printf("server: business workbench evidence read failed: %v", err)
 			warnings = append(warnings, "Scout evidence could not be read; no business results are substituted")
-			return records, "unreadable", warnings
+			return records, "unreadable", warnings, 0
 		}
 		if len(content) > businessFileLimit {
 			content = content[:businessFileLimit]
@@ -724,24 +725,26 @@ func businessEvidenceRecordSource(root string) businessLeadRecordSource {
 		if invalid > 0 {
 			warnings = append(warnings, fmt.Sprintf("%d malformed Scout records were skipped", invalid))
 		}
-		return records, "snapshot", warnings
+		return records, "snapshot", warnings, 0
 	}
 }
 
 // businessLeadRecords prefers the factory-ai daemon's lead.export (the
 // single lead store, one RPC per read) and degrades to the last synced
 // evidence snapshot when the daemon is unreachable, so an outage shows
-// stale real data instead of an empty workbench.
+// stale real data instead of an empty workbench. The export comes back
+// already narrowed by the daemon-side operator budget filter; the fourth
+// return carries the rows the filter hid (hidden_by_filter).
 func (s *Server) businessLeadRecords() businessLeadRecordSource {
 	if s.factoryAI == nil || !s.factoryAI.cfg.FactoryAI.Enabled {
-		return businessEvidenceRecordSource(s.cfg.Server.DataDir)
+		return legacyEvidenceRecordSource(s.cfg.Server.DataDir)
 	}
-	return func() ([]map[string]any, string, []string) {
-		rows, err := s.factoryAI.leadExport()
+	return func() ([]map[string]any, string, []string, int) {
+		export, err := s.factoryAI.leadExport()
 		if err == nil {
-			records := make([]map[string]any, 0, len(rows))
+			records := make([]map[string]any, 0, len(export.Rows))
 			seen := map[string]bool{}
-			for _, row := range rows {
+			for _, row := range export.Rows {
 				if row.Record != nil && row.CanonicalID != "" {
 					records = append(records, row.Record)
 					seen[businessArtifactIdentity(row.CanonicalID)] = true
@@ -753,7 +756,7 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 			// in the evidence snapshot — merging them keeps the Bidder
 			// approval queue visible (2026-12-28 regression: the convergence
 			// dropped them and every lead fell back to scouted).
-			snapshotRecords, _, snapWarnings := businessEvidenceRecordSource(s.cfg.Server.DataDir)()
+			snapshotRecords, _, snapWarnings, _ := legacyEvidenceRecordSource(s.cfg.Server.DataDir)()
 			merged := 0
 			for _, record := range snapshotRecords {
 				id := businessText(record["canonical_id"], 256)
@@ -782,41 +785,13 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 			if merged > 0 {
 				warnings = append(warnings, fmt.Sprintf("%d legacy staged lead(s) are not yet in the factory-ai store and were merged from the evidence snapshot", merged))
 			}
-			log.Printf("server: business projection read %d lead(s) from factory-ai", len(records))
-			return records, "daemon", warnings
+			log.Printf("server: business projection read %d lead(s) from factory-ai (%d hidden by the operator filter)", len(records), export.HiddenCount)
+			return records, "daemon", warnings, export.HiddenCount
 		}
 		log.Printf("server: business projection falling back to the evidence snapshot: %v", err)
-		return businessEvidenceRecordSource(s.cfg.Server.DataDir)()
+		records, _, warnings, _ := legacyEvidenceRecordSource(s.cfg.Server.DataDir)()
+		return records, "snapshot", warnings, 0
 	}
-}
-
-// applyBusinessLeadFilter narrows a projection to the operator's saved
-// lead filter so counts never include hidden leads.
-func applyBusinessLeadFilter(root string, response teamBusinessResponse, offset int) teamBusinessResponse {
-	// The operator filter runs first so counts never include hidden leads.
-	if filters := readBusinessLeadFilters(root); filters.MinBudgetMax != nil {
-		kept := make([]businessLead, 0, len(response.Leads))
-		for _, lead := range response.Leads {
-			if filters.keep(lead) {
-				kept = append(kept, lead)
-			}
-		}
-		hidden := len(response.Leads) - len(kept)
-		log.Printf("server: business lead filter applied: kept=%d hidden=%d", len(kept), hidden)
-		response.Leads = kept
-		response.Total = len(kept)
-		response.Returned = len(kept)
-		response.HiddenByFilter = hidden
-		response.Truncated = offset+response.Returned < response.Total
-		// The hidden count is surfaced as data (hidden_by_filter) and the
-		// frontend composes the bilingual note: a filtered view that looks
-		// like the full pipeline caused the 2026-12-28 misread.
-		// Roles and cards are recomputed so dashboard counts exclude
-		// hidden leads too.
-		response.Roles = businessRoles(response.Leads)
-		response.Cards = businessCards(response.Leads)
-	}
-	return response
 }
 
 // readTeamBusinessProjection projects every lead without the operator view
@@ -828,7 +803,8 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
 		Leads:     []businessLead{}, Warnings: []string{},
 	}
-	leadRecords, readState, recordWarnings := records()
+	leadRecords, readState, recordWarnings, hidden := records()
+	response.HiddenByFilter = hidden
 	if readState == "daemon" {
 		response.Source = "api"
 		now := time.Now().UTC().Format(time.RFC3339)
@@ -1387,7 +1363,7 @@ func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": bad})
 		return
 	}
-	response := applyBusinessLeadFilter(s.cfg.Server.DataDir, readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery), offset)
+	response := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 	response.RingHealth = s.businessRingHealth()
 	response.Team = team
 	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))
@@ -1709,9 +1685,9 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 		return
 	}
 	var lead *leadExportRow
-	for i := range rows {
-		if rows[i].CanonicalID == canonicalID {
-			lead = &rows[i]
+	for i := range rows.Rows {
+		if rows.Rows[i].CanonicalID == canonicalID {
+			lead = &rows.Rows[i]
 			break
 		}
 	}

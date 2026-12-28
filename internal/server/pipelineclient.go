@@ -718,8 +718,17 @@ type leadExportRow struct {
 	Record      map[string]any `json:"record"`
 }
 
-func (c *factoryAIClient) leadExport() ([]leadExportRow, error) {
-	var res []leadExportRow
+// leadExportResult mirrors the factory-ai lead.export result: the mapped
+// rows already narrowed by the daemon-side operator budget filter, plus the
+// count of rows the filter hid (surfaced as hidden_by_filter, 2026-12-28
+// incident: a filtered view must never read as the full pipeline).
+type leadExportResult struct {
+	Rows        []leadExportRow `json:"rows"`
+	HiddenCount int             `json:"hidden_count"`
+}
+
+func (c *factoryAIClient) leadExport() (leadExportResult, error) {
+	var res leadExportResult
 	err := c.call("lead.export", nil, &res)
 	return res, err
 }
@@ -769,6 +778,26 @@ func (c *factoryAIClient) approvalRequest(subjectType, subjectHash, action, proj
 func (c *factoryAIClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
 	var res approvalDecideResult
 	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision, PriceOverride: priceOverride}, &res)
+	return res, err
+}
+
+// filterGet / filterSet proxy the operator budget filter that lives in the
+// factory-ai lead store (2026-12-28 boundary ruling: the rule belongs with
+// the ledger; the console is a thin GUI proxy).
+type filterGetResult struct {
+	MinBudgetMax *float64 `json:"min_budget_max"`
+}
+
+func (c *factoryAIClient) filterGet() (filterGetResult, error) {
+	var res filterGetResult
+	err := c.call("filter.get", nil, &res)
+	return res, err
+}
+
+func (c *factoryAIClient) filterSet(minBudgetMax *float64) (filterGetResult, error) {
+	params := map[string]any{"min_budget_max": minBudgetMax}
+	var res filterGetResult
+	err := c.call("filter.set", params, &res)
 	return res, err
 }
 

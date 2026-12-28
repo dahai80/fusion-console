@@ -819,6 +819,9 @@ func TestBidQueueRefreshAutoRejectsLowBudgetLeads(t *testing.T) {
 	seedAnalyzedLeadWithBudget(t, s, 40877801, 200)
 	seedAnalyzedLeadWithBudget(t, s, 40877802, 500)
 	writeBusinessEvidence(t, s, analyzedLeadLine(40877801, 200)+analyzedLeadLine(40877802, 500))
+	daemon, _, _ := newFilterDaemon(t)
+	t.Cleanup(daemon.Close)
+	s.factoryAI = testFactoryAIClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
 		t.Fatalf("filters save status=%d", w.Code)
 	}
@@ -859,6 +862,19 @@ func TestBidQueueRefreshRejectsLowBudgetScoutedWithoutAnalysis(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
 	writeBusinessEvidence(t, s, `{"canonical_id":"freelancer:40877803","project_id":40877803,"title":"Small","currency":"USD","budget":{"minimum":50,"maximum":200},"sources":{"api":[{"raw_file":"api.json"}],"email":[]}}`+"\n")
+	daemon := newFilterDaemonWithExport(t, []map[string]any{{
+		"id": "lead-03", "source": "platform", "external_ref": "freelancer:40877803",
+		"title": "Small", "canonical_id": "freelancer:40877803",
+		"record": map[string]any{
+			"canonical_id": "freelancer:40877803", "project_id": 40877803,
+			"title": "Small", "collected_at": "2026-12-28T03:00:00Z",
+			"budget":   map[string]any{"minimum": 50, "maximum": 200},
+			"currency": map[string]any{"code": "USD"},
+			"sources":  map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": "lead-03"}}},
+		},
+	}})
+	t.Cleanup(daemon.Close)
+	s.factoryAI = testFactoryAIClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
 		t.Fatalf("filters save status=%d", w.Code)
 	}
@@ -880,6 +896,9 @@ func TestBusinessBudgetRejectPassRetiresLowBudgetLeads(t *testing.T) {
 	seedAnalyzedLeadWithBudget(t, s, 40877811, 200)
 	seedAnalyzedLeadWithBudget(t, s, 40877812, 500)
 	writeBusinessEvidence(t, s, analyzedLeadLine(40877811, 200)+analyzedLeadLine(40877812, 500))
+	daemon, _, _ := newFilterDaemon(t)
+	t.Cleanup(daemon.Close)
+	s.factoryAI = testFactoryAIClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
 		t.Fatalf("filters save status=%d", w.Code)
 	}

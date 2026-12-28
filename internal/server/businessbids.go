@@ -783,7 +783,7 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 
 	// Phase 0: operator budget rule. Leads below the minimum budget ceiling
 	// are auto-rejected without analysis, preflight, or any Freelancer write.
-	filters := readBusinessLeadFilters(s.cfg.Server.DataDir)
+	filters := s.businessBudgetRule()
 	budgetRejected := map[string]bool{}
 	if filters.MinBudgetMax != nil {
 		reason := fmt.Sprintf("budget ceiling below operator minimum %g USD", *filters.MinBudgetMax)
@@ -996,7 +996,7 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 // run it on every pass and at startup without network dependency.
 // Returns the number of leads retired this pass.
 func (s *Server) businessBudgetRejectPass() int {
-	filters := readBusinessLeadFilters(s.cfg.Server.DataDir)
+	filters := s.businessBudgetRule()
 	if filters.MinBudgetMax == nil {
 		return 0
 	}
@@ -1028,4 +1028,52 @@ func (s *Server) businessBudgetRejectPass() int {
 		offset += len(projection.Leads)
 	}
 	return rejected
+}
+
+// localBudgetFilter is the console-side view of the operator budget rule.
+// The rule's authority is the factory-ai filters.json (2026-12-28 boundary
+// ruling); the queue sweep evaluation stays console-side until the watcher
+// itself migrates to the integration layer.
+type localBudgetFilter struct {
+	MinBudgetMax *float64
+}
+
+// businessBudgetRule reads the operator filter from the factory-ai lead
+// store. Daemon down or unset means no rule: the sweep never auto-rejects
+// on a filter it cannot see.
+func (s *Server) businessBudgetRule() localBudgetFilter {
+	if s.factoryAI == nil {
+		return localBudgetFilter{}
+	}
+	res, err := s.factoryAI.filterGet()
+	if err != nil {
+		log.Printf("server: business budget rule read failed, sweep skips auto-reject: %v", err)
+		return localBudgetFilter{}
+	}
+	return localBudgetFilter{MinBudgetMax: res.MinBudgetMax}
+}
+
+// budgetBelow reports whether a lead's USD budget ceiling sits under the
+// operator minimum. Non-USD and budget-less leads are never below.
+func (f localBudgetFilter) budgetBelow(budget json.RawMessage, currency *string) bool {
+	if f.MinBudgetMax == nil {
+		return false
+	}
+	cur := ""
+	if currency != nil {
+		cur = strings.ToUpper(strings.TrimSpace(*currency))
+	}
+	if cur != "" && cur != "USD" {
+		return false
+	}
+	if len(budget) == 0 {
+		return false
+	}
+	var parsed struct {
+		Maximum *float64 `json:"maximum"`
+	}
+	if err := json.Unmarshal(budget, &parsed); err != nil || parsed.Maximum == nil {
+		return false
+	}
+	return *parsed.Maximum < *f.MinBudgetMax
 }

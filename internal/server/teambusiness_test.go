@@ -1080,7 +1080,7 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 		var result any
 		switch env.Method {
 		case "lead.export":
-			result = []map[string]any{{
+			result = map[string]any{"rows": []map[string]any{{
 				"id": "lead-x1", "source": "platform", "external_ref": "freelancer:40886500",
 				"title": "Exported platform lead", "status": "intake",
 				"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1098,7 +1098,7 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 						"collected_at": "2026-12-28T03:00:00Z",
 					}}},
 				},
-			}}
+			}}, "hidden_count": 0}
 		default:
 			result = map[string]any{}
 		}
@@ -1140,7 +1140,7 @@ func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
 		var result any
 		switch env.Method {
 		case "lead.export":
-			result = []map[string]any{{
+			result = map[string]any{"rows": []map[string]any{{
 				"id": "lead-x2", "source": "platform", "external_ref": "freelancer:40886500",
 				"title": "Exported platform lead", "status": "intake",
 				"canonical_id": "freelancer:40886500",
@@ -1157,7 +1157,7 @@ func TestTeamBusinessMergesLegacyStagedLeadsIntoExport(t *testing.T) {
 						"collected_at": "2026-12-28T03:00:00Z",
 					}}},
 				},
-			}}
+			}}, "hidden_count": 0}
 		default:
 			result = map[string]any{}
 		}
@@ -1246,7 +1246,7 @@ func TestTeamBusinessLeadDispatchBindsProject(t *testing.T) {
 		var result any
 		switch env.Method {
 		case "lead.export":
-			result = []map[string]any{{
+			result = map[string]any{"rows": []map[string]any{{
 				"id": "lead-x1", "source": "platform", "external_ref": "freelancer:40886500",
 				"title": "Exported platform lead", "status": "intake",
 				"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1263,7 +1263,7 @@ func TestTeamBusinessLeadDispatchBindsProject(t *testing.T) {
 						"collected_at": "2026-12-28T03:00:00Z",
 					}}},
 				},
-			}}
+			}}, "hidden_count": 0}
 		case "project.list":
 			listedProjects = true
 			result = []map[string]any{}
@@ -1344,7 +1344,7 @@ func TestTeamBusinessLeadDispatchUnknownLeadFailsVisible(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		var result any
 		if env.Method == "lead.export" {
-			result = []map[string]any{}
+			result = map[string]any{"rows": []map[string]any{}, "hidden_count": 0}
 		} else {
 			result = map[string]any{}
 		}
