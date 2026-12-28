@@ -134,7 +134,7 @@ func TestTeamBusinessMissingEvidenceIsHonestEmpty(t *testing.T) {
 			t.Fatalf("quote gate missing: %+v", role)
 		}
 	}
-	if strings.Join(ids, ",") != "lead,scout,analyst,bidder,builder,acceptor" {
+	if strings.Join(ids, ",") != "lead,scout,analyst,bidder,bid,builder,acceptor" {
 		t.Fatalf("role order=%v", ids)
 	}
 	if _, err := time.Parse(time.RFC3339, out.FetchedAt); err != nil {
@@ -1003,5 +1003,44 @@ func TestTeamBusinessConcurrentReworkSingleWinner(t *testing.T) {
 	}
 	if counts[http.StatusOK] != 1 {
 		t.Fatalf("expected exactly one 200, got counts=%v", counts)
+	}
+}
+
+func TestBusinessRolesIncludeBidPendingStage(t *testing.T) {
+	leads := []businessLead{
+		{CanonicalID: "freelancer:1", Stage: "bid_submitted"},
+		{CanonicalID: "freelancer:2", Stage: "quote_drafted"},
+	}
+	roles := businessRoles(leads)
+	byID := map[string]businessRole{}
+	for _, r := range roles {
+		byID[r.ID] = r
+	}
+	bid, ok := byID["bid"]
+	if !ok {
+		t.Fatalf("bid role missing: %+v", roles)
+	}
+	if bid.Status != "recorded" {
+		t.Fatalf("bid role status = %q, want recorded", bid.Status)
+	}
+	bidderIdx, bidIdx, builderIdx := -1, -1, -1
+	for i, r := range roles {
+		switch r.ID {
+		case "bidder":
+			bidderIdx = i
+		case "bid":
+			bidIdx = i
+		case "builder":
+			builderIdx = i
+		}
+	}
+	if !(bidderIdx < bidIdx && bidIdx < builderIdx) {
+		t.Fatalf("bid role must sit between bidder and builder: bidder=%d bid=%d builder=%d", bidderIdx, bidIdx, builderIdx)
+	}
+	empty := businessRoles([]businessLead{{CanonicalID: "freelancer:3", Stage: "scouted"}})
+	for _, r := range empty {
+		if r.ID == "bid" && r.Status == "recorded" {
+			t.Fatalf("bid role recorded without any submitted bid: %+v", r)
+		}
 	}
 }

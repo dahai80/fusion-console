@@ -11,6 +11,7 @@ const roleLabels: Record<string, string> = {
     scout: "Scout",
     analyst: "Analyst",
     bidder: "Bidder",
+    bid: "Bid submitted",
     rejected: "Rejected",
     builder: "Builder",
     acceptor: "Acceptor",
@@ -73,6 +74,7 @@ function completedCount(leads: BusinessLead[], id: string): number {
         case "scout": return leads.length;
         case "analyst": return leads.filter((l) => !!l.analysis).length;
         case "bidder": return leads.filter((l) => !!l.quote).length;
+        case "bid": return leads.filter((l) => ["awarded", "building", "builder_done", "accepted", "delivery_verification", "delivered", "closed"].includes(l.stage)).length;
         case "rejected": return leads.filter((l) => l.stage === "rejected").length;
         case "builder": return leads.filter((l) => ["awarded", "building", "builder_done", "accepted", "delivery_verification", "delivered", "closed"].includes(l.stage)).length;
         case "acceptor": return leads.filter((l) => ["accepted", "delivery_verification", "delivered", "closed"].includes(l.stage)).length;
@@ -100,7 +102,7 @@ function RoleFlow({ data, activeRole, onSelect }: {
 }) {
     const leads = data?.leads || [];
     const stats = stageStats(leads);
-    return <div aria-label={tl("Freelancer role flow")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">
+    return <div aria-label={tl("Freelancer role flow")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-8">
         {[...BUSINESS_ROLES, "rejected" as const].map((id, index) => {
             const role = data?.roles.find((item) => item.id === id);
             const filter = stageFilterForRole[id];
@@ -121,7 +123,7 @@ function RoleFlow({ data, activeRole, onSelect }: {
                     : "hover:border-zinc-300 dark:hover:border-zinc-700"}`}
             >
                 <div className="flex items-center gap-2">
-                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-xs ${isActive ? "bg-white/20 text-white" : recorded ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800"}`}>{index + 1}</span>
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-xs ${isActive ? "bg-white/20 text-white" : recorded ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800"}`}>{id === "bid" ? "4.5" : index + 1}</span>
                     <p className="truncate text-sm font-medium">{tl(roleLabels[id])}</p>
                     {role?.human_gate && <LockKeyhole size={14} className={`ml-auto shrink-0 ${isActive ? "text-amber-200" : "text-amber-600 dark:text-amber-400"}`} aria-label={tl("Human gate")} />}
                 </div>

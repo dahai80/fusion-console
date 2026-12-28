@@ -371,13 +371,28 @@ func projectBusinessLead(record map[string]any) (businessLead, error) {
 }
 
 func businessRoles(leads []businessLead) []businessRole {
-	roles := make([]businessRole, 0, 6)
-	for _, id := range []string{"lead", "scout", "analyst", "bidder", "builder", "acceptor"} {
+	roles := make([]businessRole, 0, 7)
+	for _, id := range []string{"lead", "scout", "analyst", "bidder", "bid", "builder", "acceptor"} {
 		role := businessRole{ID: id, Status: "not_started", Evidence: "No role artifact or execution record is available"}
 		if id == "bidder" {
 			role.HumanGate = "quote_approval_required"
 		}
 		roles = append(roles, role)
+	}
+	var bidLatest *string
+	submitted := 0
+	for _, lead := range leads {
+		if lead.Stage == "bid_submitted" || lead.Stage == "awarded" {
+			submitted++
+			if lead.UpdatedAt != nil && (bidLatest == nil || *lead.UpdatedAt > *bidLatest) {
+				bidLatest = lead.UpdatedAt
+			}
+		}
+	}
+	if submitted > 0 {
+		roles[4].Status = "recorded"
+		roles[4].Evidence = fmt.Sprintf("%d bid(s) submitted and awaiting award decision on Freelancer", submitted)
+		roles[4].RecordedAt = bidLatest
 	}
 	if len(leads) > 0 {
 		var latest *string
