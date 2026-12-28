@@ -1,9 +1,15 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,22 +32,22 @@ import (
 const businessPlatformEvidenceLock = ".evidence-store.lock"
 
 // businessPlatformMergePass appends every not-yet-known factory-ai platform
-// lead to unified_leads.jsonl and returns how many were added. Transport
-// errors are returned (the watcher logs them; a daemon outage never
-// truncates or corrupts the evidence file) while per-lead failures are
-// logged and skipped so one bad lead cannot block the rest.
+// or email lead to unified_leads.jsonl and returns how many were added.
+// Transport errors are returned (the watcher logs them; a daemon outage
+// never truncates or corrupts the evidence file) while per-lead failures
+// are logged and skipped so one bad lead cannot block the rest.
 func (s *Server) businessPlatformMergePass() (int, error) {
 	rows, err := s.factoryAI.leadList()
 	if err != nil {
 		return 0, fmt.Errorf("platform lead merge: list: %w", err)
 	}
-	platform := make([]leadRow, 0, len(rows))
+	mergeable := make([]leadRow, 0, len(rows))
 	for _, row := range rows {
-		if row.Source == "platform" {
-			platform = append(platform, row)
+		if row.Source == "platform" || row.Source == "email" {
+			mergeable = append(mergeable, row)
 		}
 	}
-	if len(platform) == 0 {
+	if len(mergeable) == 0 {
 		return 0, nil
 	}
 	scoutDir := filepath.Join(s.cfg.Server.DataDir, "business-team", "scout")
@@ -76,9 +82,14 @@ func (s *Server) businessPlatformMergePass() (int, error) {
 		}
 	}
 
-	added := make([]string, 0, len(platform))
-	for _, row := range platform {
-		if row.ExternalRef == "" || known[row.ExternalRef] {
+	added := make([]string, 0, len(mergeable))
+	for _, row := range mergeable {
+		canonical, err := businessLeadCanonical(row)
+		if err != nil {
+			log.Printf("server: platform lead merge: canonical failed lead=%s ref=%s: %v", row.ID, row.ExternalRef, err)
+			continue
+		}
+		if known[canonical] {
 			continue
 		}
 		raw, err := s.factoryAI.leadRaw(row.ID)
@@ -92,7 +103,7 @@ func (s *Server) businessPlatformMergePass() (int, error) {
 			continue
 		}
 		added = append(added, line)
-		known[row.ExternalRef] = true
+		known[canonical] = true
 	}
 	if len(added) == 0 {
 		return 0, nil
@@ -117,12 +128,38 @@ func (s *Server) businessPlatformMergePass() (int, error) {
 	return len(added), nil
 }
 
+// businessLeadCanonical derives the evidence canonical_id for a mergeable
+// factory-ai lead: platform rows keep their "freelancer:<id>" external ref,
+// email rows get "freelancer_email:" plus the angle-stripped message id —
+// the same namespace the legacy email scout used, so records dedup across
+// both writers.
+func businessLeadCanonical(row leadRow) (string, error) {
+	switch row.Source {
+	case "platform":
+		if row.ExternalRef == "" {
+			return "", fmt.Errorf("platform lead has an empty external ref")
+		}
+		return row.ExternalRef, nil
+	case "email":
+		id := strings.Trim(row.ExternalRef, "<>")
+		if id == "" {
+			return "", fmt.Errorf("email lead has an empty message id")
+		}
+		return "freelancer_email:" + id, nil
+	default:
+		return "", fmt.Errorf("source %q is not mergeable", row.Source)
+	}
+}
+
 // businessPlatformEvidenceLine maps one factory-ai platform lead plus its
 // raw Freelancer project payload onto a unified evidence record. The raw
 // payload carries the budget/currency/description the projection and the
 // budget auto-reject need; a payload without an id fails closed (the
 // canonical id is the dedup key half).
 func businessPlatformEvidenceLine(row leadRow, payload leadRawResult) (string, error) {
+	if row.Source == "email" {
+		return businessEmailEvidenceLine(row, payload)
+	}
 	var proj struct {
 		ID                 int64   `json:"id"`
 		Title              string  `json:"title"`
@@ -215,4 +252,130 @@ func businessPlatformEvidenceLine(row leadRow, payload leadRawResult) (string, e
 		return "", fmt.Errorf("encode record: %w", err)
 	}
 	return string(line), nil
+}
+
+// businessEmailEvidenceLine maps one factory-ai email lead plus its raw
+// rfc822 payload onto a unified evidence record under the
+// "freelancer_email:" namespace the legacy email scout used. The extracted
+// text body becomes the record description so the analysis stage sees the
+// same material the old scout records carried.
+func businessEmailEvidenceLine(row leadRow, payload leadRawResult) (string, error) {
+	canonical, err := businessLeadCanonical(row)
+	if err != nil {
+		return "", err
+	}
+	title := strings.TrimSpace(row.Title)
+	if title == "" {
+		return "", fmt.Errorf("email lead has an empty title")
+	}
+	body := businessEmailTextBody(payload.Raw)
+	record := map[string]any{
+		"canonical_id":  canonical,
+		"title":         title,
+		"collected_at":  row.CreatedAt,
+		"first_seen_at": row.CreatedAt,
+		"sources": map[string]any{
+			"email": []map[string]any{{
+				"source":       "factory-ai",
+				"lead_id":      row.ID,
+				"message_id":   row.ExternalRef,
+				"raw_sha256":   payload.RawSHA256,
+				"collected_at": row.CreatedAt,
+				"subject":      title,
+			}},
+		},
+	}
+	if body != "" {
+		record["description"] = body
+	}
+	line, err := json.Marshal(record)
+	if err != nil {
+		return "", fmt.Errorf("encode record: %w", err)
+	}
+	return string(line), nil
+}
+
+// businessEmailTextBody extracts the first text/plain part of a raw rfc822
+// message, decoding quoted-printable and base64 transfer encodings. It
+// falls back to the verbatim payload when the message does not parse.
+func businessEmailTextBody(raw string) string {
+	msg, err := mail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		return strings.TrimSpace(raw)
+	}
+	body, ok := businessMultipartText(msg.Header, msg.Body)
+	if !ok {
+		return strings.TrimSpace(raw)
+	}
+	return strings.TrimSpace(body)
+}
+
+func businessMultipartText(header mail.Header, reader io.Reader) (string, bool) {
+	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
+	if err != nil {
+		mediaType = "text/plain"
+	}
+	decoded := businessDecodeTransfer(header.Get("Content-Transfer-Encoding"), reader)
+	switch {
+	case strings.HasPrefix(mediaType, "multipart/"):
+		mr := multipart.NewReader(decoded, params["boundary"])
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				return "", false
+			}
+			// Recursion covers both text/plain leaves and nested
+			// multipart containers; non-text parts return false and
+			// the walk continues.
+			if body, ok := businessMultipartText(mail.Header(part.Header), part); ok {
+				return body, true
+			}
+		}
+	case mediaType == "text/plain":
+		data, err := io.ReadAll(decoded)
+		if err != nil {
+			return "", false
+		}
+		return string(data), true
+	default:
+		return "", false
+	}
+}
+
+func businessDecodeTransfer(encoding string, reader io.Reader) io.Reader {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "quoted-printable":
+		return quotedprintable.NewReader(reader)
+	case "base64":
+		return base64.NewDecoder(base64.StdEncoding, &whitespaceStripper{r: reader})
+	default:
+		return reader
+	}
+}
+
+// whitespaceStripper drops line breaks and padding whitespace so
+// base64.NewDecoder can stream wrapped MIME base64 bodies.
+type whitespaceStripper struct {
+	r io.Reader
+}
+
+func (w *whitespaceStripper) Read(p []byte) (int, error) {
+	for {
+		n, err := w.r.Read(p)
+		kept := 0
+		for _, b := range p[:n] {
+			switch b {
+			case '\r', '\n', ' ', '\t':
+			default:
+				p[kept] = b
+				kept++
+			}
+		}
+		if kept > 0 {
+			return kept, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }

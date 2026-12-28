@@ -107,6 +107,99 @@ func TestBusinessPlatformMergePassAddsNewLeads(t *testing.T) {
 	}
 }
 
+// platformEmailFakeDaemon serves one known email row (already in the seeded
+// evidence file) and one new email row whose raw payload is a real rfc822
+// message with a quoted-printable text/plain body.
+func platformEmailFakeDaemon(rawEmail string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.list":
+			result = []map[string]any{
+				{"id": "lead-e1", "source": "email", "external_ref": "<noreply+mailer-known@freelancer.com>", "title": "Known email lead", "status": "intake", "created_at": "2026-12-28T01:00:00Z", "updated_at": "2026-12-28T01:00:00Z"},
+				{"id": "lead-e2", "source": "email", "external_ref": "<noreply+mailer-fresh@freelancer.com>", "title": "Fresh email lead", "status": "intake", "created_at": "2026-12-28T02:00:00Z", "updated_at": "2026-12-28T02:00:00Z"},
+			}
+		case "lead.raw":
+			var p struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(env.Params, &p)
+			if p.ID != "lead-e2" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{"code": -32000, "message": "lead not found"}})
+				return
+			}
+			result = map[string]any{"id": "lead-e2", "raw_sha256": strings.Repeat("d", 64), "raw_path": "leads/lead-e2/raw/raw.eml", "raw": rawEmail}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+}
+
+func TestBusinessPlatformMergePassAddsEmailLeads(t *testing.T) {
+	raw := "From: Freelancer <noreply@notifications.freelancer.com>\r\n" +
+		"Subject: New projects for you\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n" +
+		"Content-Transfer-Encoding: quoted-printable\r\n" +
+		"\r\n" +
+		"Build a dashboard =E2=80=94 today\r\n"
+	srv := platformEmailFakeDaemon(raw)
+	t.Cleanup(srv.Close)
+	s, _ := newTeamOperationsServer(t, "")
+	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer_email:noreply+mailer-known@freelancer.com\",\"title\":\"Known email lead\",\"sources\":{\"email\":[]}}\n")
+	s.factoryAI = testFactoryAIClient(srv.URL)
+
+	created, err := s.businessPlatformMergePass()
+	if err != nil {
+		t.Fatalf("merge pass: %v", err)
+	}
+	if created != 1 {
+		t.Fatalf("created = %d, want 1 (the known email lead must not duplicate)", created)
+	}
+	data, err := os.ReadFile(filepath.Join(s.cfg.Server.DataDir, "business-team", "scout", "unified_leads.jsonl"))
+	if err != nil {
+		t.Fatalf("read evidence: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("evidence lines = %d, want 2", len(lines))
+	}
+	var record map[string]any
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &record); err != nil {
+		t.Fatalf("decode new record: %v", err)
+	}
+	if record["canonical_id"] != "freelancer_email:noreply+mailer-fresh@freelancer.com" {
+		t.Fatalf("canonical = %v, want the angle-stripped message id", record["canonical_id"])
+	}
+	if record["title"] != "Fresh email lead" {
+		t.Fatalf("title = %v, want the lead row title", record["title"])
+	}
+	if desc, _ := record["description"].(string); !strings.Contains(desc, "Build a dashboard — today") {
+		t.Fatalf("description = %q, want the decoded text/plain body", desc)
+	}
+	sources, _ := record["sources"].(map[string]any)
+	observations, _ := sources["email"].([]any)
+	if len(observations) != 1 {
+		t.Fatalf("email observations = %v", sources)
+	}
+	obs, _ := observations[0].(map[string]any)
+	if obs["source"] != "factory-ai" || obs["lead_id"] != "lead-e2" || obs["message_id"] != "<noreply+mailer-fresh@freelancer.com>" {
+		t.Fatalf("observation = %v", obs)
+	}
+
+	// Second pass is idempotent.
+	created, err = s.businessPlatformMergePass()
+	if err != nil || created != 0 {
+		t.Fatalf("second pass created=%d err=%v, want 0/nil", created, err)
+	}
+}
+
 func TestBusinessPlatformMergePassDegradesWithoutDaemon(t *testing.T) {
 	s, _ := newTeamOperationsServer(t, "")
 	platformMergeFixture(t, s)

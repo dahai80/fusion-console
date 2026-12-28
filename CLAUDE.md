@@ -174,7 +174,9 @@ cross the boundary only as JSON-RPC (`lead.list` / `lead.raw` / `state`
 Transitional overlap: the console's legacy email scout +
 `unified_leads.jsonl` evidence chain duplicates factory-ai's lead store;
 the watcher merge pass (`internal/server/businessplatform.go`) bridges
-platform leads into it via `lead.raw`. End state is factory-ai as the
+factory-ai platform and email leads into it via `lead.raw` (email rows land
+under the legacy `freelancer_email:` namespace with the rfc822 text body as
+description, so both writers dedup on the same canonical ids). End state is factory-ai as the
 single lead store with the Business page reading it directly — new intake
 sources and new business state belong in factory-ai, never duplicated
 console-side.
