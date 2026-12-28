@@ -178,15 +178,17 @@ and the **only** Freelancer write path (bids, skill swaps, award checks
 via its keychain token); factory-ai never writes to Freelancer. Reads
 cross the boundary only as JSON-RPC (`lead.list` / `lead.raw` / `state`
 / `project.*`); neither side touches the other's SQLite or files.
-Transitional overlap (converged): the Business workbench projects from the
-daemon's `lead.export` (one RPC, records already mapped to the legacy
-canonical namespaces); the console's legacy `unified_leads.jsonl` evidence
-chain survives only as the offline fallback snapshot, kept in sync by the
-watcher merge pass (`internal/server/businessplatform.go`, which bridges
-factory-ai platform and email leads into it via `lead.raw`). The console
-email scout is retired — factory-ai is the only intake. New intake
-sources and new business state belong in factory-ai, never duplicated
-console-side.
+Transitional overlap (converged, 2026-12-29 cutover): the Business workbench
+projects from the daemon's `lead.export` (one RPC, records already mapped to
+the legacy canonical namespaces) with per-lead pipeline state annotated from
+the daemon's `lead_stage_state` table (`stage.put`/`stage.get`; migrated by
+`cmd/legacy-stage-import`). The legacy console stage-file ledger
+(`unified_leads.jsonl`, analysis/quotes/rejected files) is retired as an
+authority: daemon mode never reads it, `businessLeadStageFor` keeps it only
+as the fallback for integration-disabled installs, and auto-reject /
+auto-quote writes mirror into `stage.put`. The console email scout is
+retired — factory-ai is the only intake. New intake sources and new business
+state belong in factory-ai, never duplicated console-side.
 - Invite-only: every `/api/pipeline/*` route except `/api/pipeline/access`
   is wrapped in `s.requirePipeline` (403 `{code:"pipeline_locked"}`) until an
   Ed25519-signed invite (format and tiers in `internal/pipelineinvite`,
