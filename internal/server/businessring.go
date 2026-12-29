@@ -43,28 +43,6 @@ func (s *Server) businessRingHealth() *businessRingHealth {
 	return &snapshot
 }
 
-// recordBusinessRingDispatchError folds a dispatch transport failure (the
-// watcher never reached the cowork plane, e.g. the 2026-12-28 401) into the
-// tracker: same accounting as a failed run.
-func (s *Server) recordBusinessRingDispatchError(errText string) {
-	s.businessRingMu.Lock()
-	defer s.businessRingMu.Unlock()
-	h := &businessRingHealth{CheckedAt: time.Now().UTC().Format(time.RFC3339)}
-	if current := s.businessRingState; current != nil {
-		h.ConsecutiveFailures = current.ConsecutiveFailures + 1
-	} else {
-		h.ConsecutiveFailures = 1
-	}
-	if h.ConsecutiveFailures >= businessRingFailureThreshold {
-		h.State = "failing"
-	} else {
-		h.State = "ok"
-	}
-	h.LastError = errText
-	s.businessRingState = h
-	log.Printf("server: business ring dispatch failed (consecutive=%d): %s", h.ConsecutiveFailures, errText)
-}
-
 // recordBusinessRingRunOutcome folds one observed run state into the
 // tracker. Terminal healthy states (SUCCEEDED, and WAITING_HUMAN_APPROVAL —
 // the G1 gate waiting on a human is the loop progressing as designed) reset
