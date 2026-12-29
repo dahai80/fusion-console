@@ -991,6 +991,25 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 	if stage == "rejected" {
 		return nil
 	}
+	if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
+		// Daemon mode: the factory-ai store is the stage authority. Build
+		// the rejection payload in memory, keep the history audit, and
+		// stage.put — the legacy mirror writes (rejected/ tombstone,
+		// projects/ stage overwrite) stay local-mode only (2026-12-29
+		// mirror retirement).
+		body, version, err := buildBusinessRejection(canonicalID, rejectedBy, reason, stage, "")
+		if err != nil {
+			return err
+		}
+		if err := writeBusinessRejectAudit(s.cfg.Server.DataDir, canonicalID, body, version); err != nil {
+			return err
+		}
+		if err := s.factoryAI.stagePut(canonicalID, "rejected", nil, nil, json.RawMessage(body)); err != nil {
+			return fmt.Errorf("stage.put rejected failed: %w", err)
+		}
+		log.Printf("server: business lead auto-rejected canonical=%s stage=%s reason=%s (daemon mode)", canonicalID, stage, reason)
+		return nil
+	}
 	version, err := archiveBusinessArtifacts(s.cfg.Server.DataDir, canonicalID)
 	if err != nil {
 		return err
@@ -1000,19 +1019,6 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 	}
 	if err := writeBusinessRejectTombstone(s.cfg.Server.DataDir, canonicalID, rejectedBy, reason, stage, version); err != nil {
 		return err
-	}
-	// 2026-12-29 cutover: the factory-ai store is the stage authority —
-	// mirror the tombstone into stage.put so daemon-mode projections see
-	// the rejection. Local tombstone write stays as the audit trail.
-	if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
-		tombPath := businessRejectTombstonePath(s.cfg.Server.DataDir, canonicalID)
-		tombBytes, readErr := os.ReadFile(tombPath)
-		if readErr != nil {
-			return fmt.Errorf("tombstone re-read failed: %w", readErr)
-		}
-		if err := s.factoryAI.stagePut(canonicalID, "rejected", nil, nil, json.RawMessage(tombBytes)); err != nil {
-			return fmt.Errorf("stage.put rejected failed: %w", err)
-		}
 	}
 	if dir, found := findBusinessProjectDir(s.cfg.Server.DataDir, canonicalID); found {
 		if err := s.setBusinessProjectStage(canonicalID, dir, "rejected"); err != nil {

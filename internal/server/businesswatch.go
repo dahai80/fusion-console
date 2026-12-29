@@ -51,15 +51,7 @@ func (s *Server) StartBusinessAwardWatcher() {
 // the flag without a workflow id is a configuration error, fail visible
 // (skip the pass), never a silent fallback.
 func (s *Server) businessWatcherPass() {
-	// Platform leads first: merge factory-ai platform-source leads into the
-	// evidence file so the budget pass and the workbench see them too. A
-	// daemon outage only skips this merge — never the budget pass.
-	if n, err := s.businessPlatformMergePass(); err != nil {
-		log.Printf("server: business platform merge skipped: %v", err)
-	} else if n > 0 {
-		log.Printf("server: business platform merge added %d lead(s)", n)
-	}
-	// Operator budget rule next: purely local, no network needed, so a
+	// Operator budget rule first: purely local, no network needed, so a
 	// daemon outage never delays low-budget lead retirement.
 	if n := s.businessBudgetRejectPass(); n > 0 {
 		log.Printf("server: business budget pass retired %d lead(s)", n)

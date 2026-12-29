@@ -255,7 +255,7 @@ func archiveVersionMatches(versionDir string, analysisBytes []byte, aLive bool, 
 	return true
 }
 
-func writeBusinessRejectTombstone(consoleDir, canonicalID, rejectedBy, reason, lastStage, lastVersion string) error {
+func buildBusinessRejection(canonicalID, rejectedBy, reason, lastStage, lastVersion string) ([]byte, string, error) {
 	tombstone := businessRejection{
 		CanonicalID: canonicalID,
 		RejectedAt:  time.Now().UTC().Format(time.RFC3339),
@@ -266,14 +266,19 @@ func writeBusinessRejectTombstone(consoleDir, canonicalID, rejectedBy, reason, l
 	}
 	body, err := json.MarshalIndent(tombstone, "", "  ")
 	if err != nil {
-		return fmt.Errorf("marshal tombstone: %w", err)
+		return nil, "", fmt.Errorf("marshal tombstone: %w", err)
 	}
 	version := lastVersion
 	if version == "" {
 		version = "v001"
 	}
-	// Write audit first; if it fails the top-level tombstone is never created,
-	// so the lead never enters the rejected state without a durable audit.
+	return body, version, nil
+}
+
+// writeBusinessRejectAudit records the per-lead versioned reject.json under
+// history/ — the durable audit trail shared by both the legacy and the
+// daemon-mode reject paths.
+func writeBusinessRejectAudit(consoleDir, canonicalID string, body []byte, version string) error {
 	auditDir := filepath.Join(businessHistoryRoot(consoleDir, canonicalID), version)
 	if err := os.MkdirAll(auditDir, 0o755); err != nil {
 		return fmt.Errorf("mkdir audit dir: %w", err)
@@ -284,6 +289,24 @@ func writeBusinessRejectTombstone(consoleDir, canonicalID, rejectedBy, reason, l
 	}
 	if err := os.Rename(auditTmp, filepath.Join(auditDir, "reject.json")); err != nil {
 		return fmt.Errorf("commit audit reject: %w", err)
+	}
+	return nil
+}
+
+// writeBusinessRejectTombstone is the legacy full-local reject write: the
+// history audit plus the top-level rejected/ tombstone (the legacy state
+// carrier for integration-disabled installs). Daemon-mode callers use
+// writeBusinessRejectAudit + stage.put instead (2026-12-29 mirror
+// retirement — the top-level tombstone no longer grows).
+func writeBusinessRejectTombstone(consoleDir, canonicalID, rejectedBy, reason, lastStage, lastVersion string) error {
+	body, version, err := buildBusinessRejection(canonicalID, rejectedBy, reason, lastStage, lastVersion)
+	if err != nil {
+		return err
+	}
+	// Write audit first; if it fails the top-level tombstone is never created,
+	// so the lead never enters the rejected state without a durable audit.
+	if err := writeBusinessRejectAudit(consoleDir, canonicalID, body, version); err != nil {
+		return err
 	}
 	topPath := businessRejectTombstonePath(consoleDir, canonicalID)
 	if err := os.MkdirAll(filepath.Dir(topPath), 0o755); err != nil {
