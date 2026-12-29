@@ -1060,7 +1060,7 @@ func TestBusinessRolesIncludeBidPendingStage(t *testing.T) {
 
 func TestTeamBusinessPlatformSourceObservationProjects(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
-	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer:40886237\",\"project_id\":40886237,\"title\":\"Interpretation gig\",\"budget\":{\"minimum\":100,\"maximum\":300},\"currency\":{\"code\":\"USD\"},\"sources\":{\"platform\":[{\"source\":\"factory-ai\",\"lead_id\":\"lead-platform-1\",\"raw_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"collected_at\":\"2026-12-28T00:00:00Z\"}]}}\n")
+	writeBusinessEvidence(t, s, "{\"canonical_id\":\"freelancer:40886237\",\"project_id\":40886237,\"title\":\"Interpretation gig\",\"budget\":{\"minimum\":100,\"maximum\":300},\"currency\":{\"code\":\"USD\"},\"sources\":{\"platform\":[{\"source\":\"domain-factory\",\"lead_id\":\"lead-platform-1\",\"raw_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"collected_at\":\"2026-12-28T00:00:00Z\"}]}}\n")
 	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
 	if code != http.StatusOK || len(out.Leads) != 1 {
 		t.Fatalf("platform-sourced lead status=%d body=%s", code, body)
@@ -1074,7 +1074,7 @@ func TestTeamBusinessPlatformSourceObservationProjects(t *testing.T) {
 	}
 }
 
-func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
+func TestTeamBusinessReadsDomainFactoryLeadExport(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var env struct {
 			Method string `json:"method"`
@@ -1097,7 +1097,7 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 					"budget":        map[string]any{"minimum": 250, "maximum": 900},
 					"currency":      map[string]any{"code": "USD"},
 					"sources": map[string]any{"platform": []map[string]any{{
-						"source": "factory-ai", "lead_id": "lead-x1",
+						"source": "domain-factory", "lead_id": "lead-x1",
 						"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 						"collected_at": "2026-12-28T03:00:00Z",
 					}}},
@@ -1110,7 +1110,7 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(srv.URL)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
 
 	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business")
 	if code != http.StatusOK || len(out.Leads) != 1 {
@@ -1129,7 +1129,7 @@ func TestTeamBusinessReadsFactoryAILeadExport(t *testing.T) {
 }
 
 func TestTeamBusinessStageStateReplacesLegacyStageFiles(t *testing.T) {
-	// 2026-12-29 cutover: the factory-ai lead_stage_state table is the only
+	// 2026-12-29 cutover: the domain-factory lead_stage_state table is the only
 	// pipeline-state authority. Staged leads arrive inside the export rows
 	// (with stage/analysis/quote docs annotated); console stage files are
 	// retired and must not be consulted even when they still exist on disk.
@@ -1156,7 +1156,7 @@ func TestTeamBusinessStageStateReplacesLegacyStageFiles(t *testing.T) {
 							"budget":        map[string]any{"minimum": 250, "maximum": 900},
 							"currency":      map[string]any{"code": "USD"},
 							"sources": map[string]any{"platform": []map[string]any{{
-								"source": "factory-ai", "lead_id": "lead-x2",
+								"source": "domain-factory", "lead_id": "lead-x2",
 								"raw_sha256":   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 								"collected_at": "2026-12-28T03:00:00Z",
 							}}},
@@ -1172,7 +1172,7 @@ func TestTeamBusinessStageStateReplacesLegacyStageFiles(t *testing.T) {
 							"budget":   map[string]any{"minimum": 100, "maximum": 200},
 							"currency": map[string]any{"code": "USD"},
 							"sources": map[string]any{"platform": []map[string]any{{
-								"source": "factory-ai", "lead_id": "lead-x1",
+								"source": "domain-factory", "lead_id": "lead-x1",
 								"raw_sha256":   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 								"collected_at": "2026-12-28T03:00:00Z",
 							}}},
@@ -1191,7 +1191,7 @@ func TestTeamBusinessStageStateReplacesLegacyStageFiles(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(srv.URL)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
 	// Stale console stage files still on disk: the projection must ignore
 	// them entirely (daemon amount 150 wins over the file's 140).
 	writeBusinessArtifact(t, s, "analysis", "freelancer_40861660", map[string]any{
@@ -1250,9 +1250,9 @@ func writeBusinessArtifact(t *testing.T, s *Server, dir, base string, payload ma
 
 func TestTeamBusinessLeadDispatchBindsProject(t *testing.T) {
 	// Per-project ring dispatch (operator decision 2026-12-28): the Business
-	// page trigger binds the lead to a factory-ai project and dispatches one
+	// page trigger binds the lead to a domain-factory project and dispatches one
 	// factory_ring run carrying project_id — the console stays a thin GUI
-	// trigger, all logic lives in factory-ai/cowork.
+	// trigger, all logic lives in domain-factory/cowork.
 	var dispatchParams map[string]any
 	var createdLeadID string
 	var listedProjects bool
@@ -1280,7 +1280,7 @@ func TestTeamBusinessLeadDispatchBindsProject(t *testing.T) {
 					"budget":   map[string]any{"minimum": 250, "maximum": 900},
 					"currency": map[string]any{"code": "USD"},
 					"sources": map[string]any{"platform": []map[string]any{{
-						"source": "factory-ai", "lead_id": "lead-x1",
+						"source": "domain-factory", "lead_id": "lead-x1",
 						"raw_sha256":   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 						"collected_at": "2026-12-28T03:00:00Z",
 					}}},
@@ -1319,7 +1319,7 @@ func TestTeamBusinessLeadDispatchBindsProject(t *testing.T) {
 	_ = cowork
 
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(factory.URL)
+	s.domainFactory = testDomainFactoryClient(factory.URL)
 	s.cfg.Features.CoworkDispatch = true
 	s.cfg.Cowork.BusinessWorkflowID = "factory_ring"
 	s.cfg.Cowork.StudioTeam = "biz"
@@ -1374,7 +1374,7 @@ func TestTeamBusinessLeadDispatchUnknownLeadFailsVisible(t *testing.T) {
 	}))
 	t.Cleanup(factory.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(factory.URL)
+	s.domainFactory = testDomainFactoryClient(factory.URL)
 	s.cfg.Features.CoworkDispatch = true
 	s.cfg.Cowork.BusinessWorkflowID = "factory_ring"
 	s.cfg.Cowork.StudioTeam = "biz"
@@ -1388,7 +1388,7 @@ func TestTeamBusinessLeadDispatchUnknownLeadFailsVisible(t *testing.T) {
 }
 
 func TestTeamBusinessGatesPendingProxiesFactoryApprovals(t *testing.T) {
-	// G1 approval records live in the factory-ai approval store (operator
+	// G1 approval records live in the domain-factory approval store (operator
 	// architecture 2026-12-28): the Business card reads approval.list and
 	// decides via approval.decide (CAS rowid). The console is still a thin
 	// proxy — no approval state stored console-side.
@@ -1440,7 +1440,7 @@ func TestTeamBusinessGatesPendingProxiesFactoryApprovals(t *testing.T) {
 	}))
 	t.Cleanup(factory.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(factory.URL)
+	s.domainFactory = testDomainFactoryClient(factory.URL)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/team/business/gates/pending", nil)
 	req.AddCookie(cookie)
@@ -1492,7 +1492,7 @@ func TestTeamBusinessGateDecideInvalidDecisionFails(t *testing.T) {
 	}))
 	t.Cleanup(factory.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(factory.URL)
+	s.domainFactory = testDomainFactoryClient(factory.URL)
 	req := httptest.NewRequest(http.MethodPost, "/api/team/business/gates/41/decide", strings.NewReader(`{"decision":"maybe"}`))
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()

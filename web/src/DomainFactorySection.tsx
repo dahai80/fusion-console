@@ -5,7 +5,7 @@ import { Badge, Button, Card } from "./components/ui";
 import { SetupError, SetupSteps } from "./pipeline/Onboarding";
 import { tl } from "./i18n";
 
-// FactoryAISection: Setup > Pipeline. Shows the same one-click setup job the
+// DomainFactorySection: Setup > Pipeline. Shows the same one-click setup job the
 // Pipeline page drives (GET/POST /api/pipeline/setup: engine install, control
 // plane, team service) plus control-plane start/stop. A failed read shows the
 // error with a retry instead of an endless "loading…", and polling keeps going
@@ -16,7 +16,7 @@ type View =
   | { kind: "locked"; reason: string }
   | { kind: "failed"; message: string; last?: PipelineSetup };
 
-export function FactoryAISection() {
+export function DomainFactorySection() {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [busy, setBusy] = useState("");
   const [actionErr, setActionErr] = useState("");

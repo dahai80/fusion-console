@@ -902,7 +902,7 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 					} else if drafted {
 						// Cutover: mirror the drafted quote into stage.put so
 						// daemon-mode projections see quote_drafted.
-						if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
+						if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
 							base, baseOK := businessArtifactBasename(l.CanonicalID)
 							if !baseOK {
 								out.QuotesDrafted++
@@ -911,7 +911,7 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 							quotePath := filepath.Join(s.cfg.Server.DataDir, "business-team", "quotes", base+".json")
 							quoteBytes, readErr := os.ReadFile(quotePath)
 							if readErr == nil {
-								if err := s.factoryAI.stagePut(l.CanonicalID, "quote_drafted", nil, json.RawMessage(quoteBytes), nil); err != nil {
+								if err := s.domainFactory.stagePut(l.CanonicalID, "quote_drafted", nil, json.RawMessage(quoteBytes), nil); err != nil {
 									out.Errors = append(out.Errors, l.CanonicalID+": stage.put quote_drafted failed: "+err.Error())
 									continue
 								}
@@ -991,8 +991,8 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 	if stage == "rejected" {
 		return nil
 	}
-	if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
-		// Daemon mode: the factory-ai store is the stage authority. Build
+	if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
+		// Daemon mode: the domain-factory store is the stage authority. Build
 		// the rejection payload in memory, keep the history audit, and
 		// stage.put — the legacy mirror writes (rejected/ tombstone,
 		// projects/ stage overwrite) stay local-mode only (2026-12-29
@@ -1004,7 +1004,7 @@ func (s *Server) autoRejectBusinessLead(canonicalID, rejectedBy, reason string) 
 		if err := writeBusinessRejectAudit(s.cfg.Server.DataDir, canonicalID, body, version); err != nil {
 			return err
 		}
-		if err := s.factoryAI.stagePut(canonicalID, "rejected", nil, nil, json.RawMessage(body)); err != nil {
+		if err := s.domainFactory.stagePut(canonicalID, "rejected", nil, nil, json.RawMessage(body)); err != nil {
 			return fmt.Errorf("stage.put rejected failed: %w", err)
 		}
 		log.Printf("server: business lead auto-rejected canonical=%s stage=%s reason=%s (daemon mode)", canonicalID, stage, reason)
@@ -1073,21 +1073,21 @@ func (s *Server) businessBudgetRejectPass() int {
 }
 
 // localBudgetFilter is the console-side view of the operator budget rule.
-// The rule's authority is the factory-ai filters.json (2026-12-28 boundary
+// The rule's authority is the domain-factory filters.json (2026-12-28 boundary
 // ruling); the queue sweep evaluation stays console-side until the watcher
 // itself migrates to the integration layer.
 type localBudgetFilter struct {
 	MinBudgetMax *float64
 }
 
-// businessBudgetRule reads the operator filter from the factory-ai lead
+// businessBudgetRule reads the operator filter from the domain-factory lead
 // store. Daemon down or unset means no rule: the sweep never auto-rejects
 // on a filter it cannot see.
 func (s *Server) businessBudgetRule() localBudgetFilter {
-	if s.factoryAI == nil {
+	if s.domainFactory == nil {
 		return localBudgetFilter{}
 	}
-	res, err := s.factoryAI.filterGet()
+	res, err := s.domainFactory.filterGet()
 	if err != nil {
 		log.Printf("server: business budget rule read failed, sweep skips auto-reject: %v", err)
 		return localBudgetFilter{}

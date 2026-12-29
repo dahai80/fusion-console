@@ -158,24 +158,24 @@ mutates nothing.
   paused teams keep their state across daemon restarts. The console never
   garbage-collects teams.
 
-## Pipeline (factory-ai integration)
+## Pipeline (domain-factory integration)
 
-The Pipeline page is a thin proxy to the local factory-ai control plane
+The Pipeline page is a thin proxy to the local domain-factory control plane
 (business delivery pipeline daemon, M0 baseline + M1 delivery loop); the
 console stores no pipeline state. The daemon lives at
-github.com/dahai80/factory-ai (extracted from the internal business repo).
+github.com/dahai80/domain-factory (extracted from the internal business repo).
 `internal/server/pipelineclient.go` dials the daemon's UDS socket
-(newline-delimited JSON-RPC 2.0, no auth; factory-ai error codes are JSON
+(newline-delimited JSON-RPC 2.0, no auth; domain-factory error codes are JSON
 NUMBERS on the wire — `pipelineRPCError` decodes them as int, unlike the
 harness `rpcError` string codes), and `pipelinehandlers.go` adapts RPC
 results into the PipelineConfig shape for `web/src/pipeline/`.
 
-**Division of labor (boundary authority, mirrored in factory-ai's
-CLAUDE.md)**: factory-ai is the business state authority — lead intake
+**Division of labor (boundary authority, mirrored in domain-factory's
+CLAUDE.md)**: domain-factory is the business state authority — lead intake
 (email + platform), the lead/project state machine, approvals, run
 dispatch, outbound, reports, retro. The console is the operator surface
 and the **only** Freelancer write path (bids, skill swaps, award checks
-via its keychain token); factory-ai never writes to Freelancer. Reads
+via its keychain token); domain-factory never writes to Freelancer. Reads
 cross the boundary only as JSON-RPC (`lead.list` / `lead.raw` / `state`
 / `project.*`); neither side touches the other's SQLite or files.
 Transitional overlap (converged, 2026-12-29 cutover): the Business workbench
@@ -187,32 +187,32 @@ the daemon's `lead_stage_state` table (`stage.put`/`stage.get`; migrated by
 authority: daemon mode never reads it, `businessLeadStageFor` keeps it only
 as the fallback for integration-disabled installs, and auto-reject /
 auto-quote writes mirror into `stage.put`. The console email scout is
-retired — factory-ai is the only intake. New intake sources and new business
-state belong in factory-ai, never duplicated console-side.
+retired — domain-factory is the only intake. New intake sources and new business
+state belong in domain-factory, never duplicated console-side.
 - Invite-only: every `/api/pipeline/*` route except `/api/pipeline/access`
   is wrapped in `s.requirePipeline` (403 `{code:"pipeline_locked"}`) until an
   Ed25519-signed invite (format and tiers in `internal/pipelineinvite`,
   verified offline against `pipelineInvitePubKeys` / `pipelineMemberPubKeys`
   in `pipelineaccess.go`) is redeemed via `POST /api/pipeline/access` (or
-  opening `/?pipeline_invite=<code>`); it is stored as `factory_ai.invite`.
+  opening `/?pipeline_invite=<code>`); it is stored as `domain_factory.invite`.
   Two tiers: an admin code (root-signed, carries the member-signing seed)
   also unlocks the Settings 邀请 tab (`GET/POST /api/pipeline/invites`,
   `DELETE /api/pipeline/invites/{id}`, `s.requirePipelineAdmin`), which mints
-  member codes recorded in `factory_ai.issued`; a member code unlocks
+  member codes recorded in `domain_factory.issued`; a member code unlocks
   Pipeline only and does not replace a stored admin code unless the redeem
   body sets `force`. Legacy `fpi1.` codes count as member codes. Mint with
   `go run ./cmd/pipeline-invite -role admin|member -days <n>` (root seed in
   `FUSION_PIPELINE_INVITE_KEY`, never committed; `-days 0` = no expiry).
   v2 codes avoid substrings dashboards redact (`eyJ…`, `sk-…`, `gh?_…`).
 - One-click setup (`pipelinesetup.go`, `GET/POST /api/pipeline/setup`):
-  engine (pinned factory-ai release download + sha256 check into
-  `<console-dir>/engines/factory-ai/<ver>`, pip fallback into the managed venv
+  engine (pinned domain-factory release download + sha256 check into
+  `<console-dir>/engines/domain-factory/<ver>`, pip fallback into the managed venv
   `<console-dir>/engines/pyenv`) → daemon spawn → agent-studio install/spawn
   (model env from the first enabled loopback provider; refuses in plain
   language when none). pip/Go downloads inherit the macOS system
   proxy (scutil) and fall back to the tuna PyPI mirror. A supervisor
   (`StartPipelineSupervisor`, 90s) self-heals daemon/studio unless the user
-  stopped the daemon. `factory_ai.enabled` is set by setup — no manual
+  stopped the daemon. `domain_factory.enabled` is set by setup — no manual
   config.json edit.
 - Team / intake: `GET/POST /api/pipeline/team` (proxies `team.get` /
   `team.update` plus local executors and stage names), `POST
@@ -227,8 +227,8 @@ state belong in factory-ai, never duplicated console-side.
   approval legs (G0 screen-accept) bind to the stage's review artifact under
   `<config-root>/<code>/docs`; delivered-stage approve fills in the outbound draft +
   acceptance rows G5b needs before archiving.
-- Socket resolution: `FUSION_FACTORY_AI_SOCKET` env → `socket_path` →
-  default `~/.fusion/factory-ai/factory-ai.sock`.
+- Socket resolution: `FUSION_DOMAIN_FACTORY_SOCKET` env → `socket_path` →
+  default `~/.fusion/domain-factory/domain-factory.sock`.
 - Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
   `GET /api/pipeline/state`, `POST /api/pipeline/lead`,
   `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
@@ -255,17 +255,17 @@ state belong in factory-ai, never duplicated console-side.
   read leg offline-degradable, update is a validated daemon-side mutation,
   fail visible),
   `GET /api/pipeline/install/status` + `POST /api/pipeline/install`
-  (Setup-tab factory-ai bootstrap — probe-based install source
+  (Setup-tab domain-factory bootstrap — probe-based install source
   workspace/brew/pypi, consented background install with the studio
   job-state shape; `pipelineinstall.go` mirrors `studio.go`), plus
   `GET /api/pipeline/daemon/status` and `POST /api/pipeline/daemon/start|stop`
-  (lifecycle via the factory-ai `scripts/start.sh`; with no script —
+  (lifecycle via the domain-factory `scripts/start.sh`; with no script —
   PyPI/Homebrew installs — start is a detached nohup of the resolved
   binary and stop is a pkill on the exact path; socket-answering is the
   liveness truth, script exit 0 without a live socket is a 502).
 - Route-id conventions follow the prefixes: `task/{id}/...` takes the
-  project **code** (resolved to the factory-ai project id server-side);
-  `project/{id}/...` take the factory-ai project id (emitted per task as
+  project **code** (resolved to the domain-factory project id server-side);
+  `project/{id}/...` take the domain-factory project id (emitted per task as
   `project_id` in the state payload).
 - Degraded mode: daemon unreachable → `{"source":"offline"}` (HTTP 200) and
   the frontend falls back to demo data with an offline badge; never show
@@ -279,16 +279,16 @@ state belong in factory-ai, never duplicated console-side.
   requires an M1-level daemon (`5d93915`+): `run.list` is mandatory in the
   state aggregation, so an older daemon 502s the state route.
 - Daemon version pin: this console (`4515b08`+) requires an M2-final
-  factory-ai daemon (`dahai80/factory-ai` `2eb37ca`+): the state route hard-requires
+  domain-factory daemon (`dahai80/domain-factory` `2eb37ca`+): the state route hard-requires
   the `outbound.list` enriched rows (per-row accepted/sent/approved) and
   the weekly-reports additions — an older daemon 502s the state route.
-  Deploy console + factory-ai daemon together.
+  Deploy console + domain-factory daemon together.
 - Boundaries (M1): sources read-only until M2; outbound is draft-only
   (`.eml` under the daemon data root) unless the daemon's `outbound.yaml`
   enables `transmit` — the transmit button surfaces the daemon's
   `{sent, draft_mode}` verdict either way; review
   runs stay record-only; task docs remain declared-only from pipeline.yaml.
-- factory-ai decodes params with `DisallowUnknownFields` — send only the
+- domain-factory decodes params with `DisallowUnknownFields` — send only the
   documented fields; `approval.decide` takes the int64 rowid from
   `approval.request`'s result, never a string ref.
 

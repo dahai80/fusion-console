@@ -1,7 +1,7 @@
 """Pilot journal import (Auto Business V2.2.1).
 
 Reconciles a pilot journal (events.jsonl written by the fusion-console
-pilot) into factory-ai-facing totals. Offline tool: it reads the journal,
+pilot) into domain-factory-facing totals. Offline tool: it reads the journal,
 dedupes by stable event ID, merges canonical opportunities, and reconciles
 counts / minutes / currency totals against an expected summary. The legacy
 journal is made read-only only after an exact totals match.

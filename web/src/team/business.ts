@@ -1,4 +1,4 @@
-// One pending G1 quote-approve row from the factory-ai approval store,
+// One pending G1 quote-approve row from the domain-factory approval store,
 // proxied through GET /api/team/business/gates/pending (the console stores
 // nothing; decisions go back via approval.decide on the rowid).
 export type BusinessGate = {

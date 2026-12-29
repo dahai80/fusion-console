@@ -1,6 +1,6 @@
 // Command legacy-stage-import migrates the console's legacy per-lead stage
 // files (business-team analysis/quotes/rejected + projects/*/project.json)
-// into the factory-ai store via the stage.put RPC over its UDS socket.
+// into the domain-factory store via the stage.put RPC over its UDS socket.
 //
 // One-shot migration tool for the boundary cutover: after a verified run the
 // console projection reads stage state from lead.export rows and the legacy
@@ -36,7 +36,7 @@ var businessStages = map[string]bool{
 
 func main() {
 	dataDir := flag.String("data-dir", defaultConsoleDir(), "console data dir holding business-team/ and projects/")
-	socket := flag.String("socket", defaultSocket(), "factory-ai UDS socket")
+	socket := flag.String("socket", defaultSocket(), "domain-factory UDS socket")
 	dryRun := flag.Bool("dry-run", false, "collect and report without calling stage.put")
 	flag.Parse()
 
@@ -246,14 +246,14 @@ func defaultConsoleDir() string {
 }
 
 func defaultSocket() string {
-	if v := os.Getenv("FUSION_FACTORY_AI_SOCKET"); v != "" {
+	if v := os.Getenv("FUSION_DOMAIN_FACTORY_SOCKET"); v != "" {
 		return v
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".fusion", "factory-ai", "factory-ai.sock")
+	return filepath.Join(home, ".fusion", "domain-factory", "domain-factory.sock")
 }
 
 // importSnapshotLeads pushes every legacy scout snapshot record into the

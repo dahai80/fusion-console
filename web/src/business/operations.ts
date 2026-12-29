@@ -1,5 +1,5 @@
 // V2.2.1 commercial operation flow: pure client-side state machine for the
-// human workbench. The factory-ai daemon owns commercial truth — this module
+// human workbench. The domain-factory daemon owns commercial truth — this module
 // only prevents invalid human actions (double submits, channel switches after
 // preflight, resends during manual_verify, reopening accepted deliveries).
 

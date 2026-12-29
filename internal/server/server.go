@@ -47,7 +47,7 @@ type Server struct {
 	dispatchTok            string                           // loopback secret for MCP background-dispatch handoff
 	team                   teamDialer                       // agent-studio team observer (poller + snapshot cache)
 	pipeSetup              pipelineSetupState               // Pipeline one-click setup job + supervisor
-	factoryAI              *factoryAIClient                 // factory-ai pipeline daemon UDS proxy (Task 2 handlers consume it)
+	domainFactory              *domainFactoryClient                 // domain-factory pipeline daemon UDS proxy (Task 2 handlers consume it)
 	cowork                 *coworkClient                    // fusion-cowork dispatch UDS proxy (v1.6 orchestration handoff)
 	verMu                  sync.Mutex                       // guards verLast + verCache (CLI version fingerprint)
 	verLast                map[string]string                // agent name -> last-seen CLI version
@@ -112,9 +112,9 @@ func New(cfg *config.Config, cfgDir string, st *store.Store) *Server {
 		}
 		return "", nil
 	})
-	s.factoryAI = &factoryAIClient{cfg: cfg}
-	if cfg.FactoryAI.Enabled {
-		log.Printf("server: factory-ai client enabled (rpc=%s lifecycle_socket=%s)", factoryAIURL(cfg), factoryAISocketPath(cfg))
+	s.domainFactory = &domainFactoryClient{cfg: cfg}
+	if cfg.DomainFactory.Enabled {
+		log.Printf("server: domain-factory client enabled (rpc=%s lifecycle_socket=%s)", domainFactoryURL(cfg), domainFactorySocketPath(cfg))
 	}
 	s.cowork = &coworkClient{cfg: cfg}
 	if cfg.Features.CoworkDispatch {
@@ -311,7 +311,7 @@ func (s *Server) routes() {
 		m.Handle(method+" /shell/fusion-code/", codeProxyHandler)
 	}
 
-	// factory-ai pipeline proxy (opt-in; see pipelinehandlers.go). All routes
+	// domain-factory pipeline proxy (opt-in; see pipelinehandlers.go). All routes
 	// auth-gated, registered before the SPA fallback.
 	m.HandleFunc("GET /api/pipeline/access", s.auth.Require(s.handlePipelineAccessGet))
 	m.HandleFunc("POST /api/pipeline/access", s.auth.Require(s.handlePipelineAccessRedeem))
@@ -352,7 +352,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/pipeline/outbound/config", s.auth.Require(s.requirePipeline(s.handlePipelineOutboundConfigUpdate)))
 
 	// V2.2.1 commercial workbench: authenticated thin proxy to the
-	// factory-ai commercial RPC plane (no console-side commercial state).
+	// domain-factory commercial RPC plane (no console-side commercial state).
 	s.registerBusinessRoutes(m)
 
 	m.HandleFunc("GET /", s.handleStatic)

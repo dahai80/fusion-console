@@ -4,12 +4,12 @@ package server
 // the console runs the whole bring-up as one background job the Pipeline
 // page polls:
 //
-//  1. engine  — find a factory-ai binary (config / managed install / PATH);
+//  1. engine  — find a domain-factory binary (config / managed install / PATH);
 //     otherwise download the pinned release tarball for this platform,
 //     verify its sha256 and unpack it under <console dir>/engines. If GitHub
 //     is unreachable, fall back to the PyPI wheel inside a managed venv.
 //  2. daemon  — enable the integration in config.json and start the daemon
-//     detached (pid/log under <factory-ai dir>/logs, same layout as the
+//     detached (pid/log under <domain-factory dir>/logs, same layout as the
 //     upstream start.sh), then wait for the socket to answer.
 //  3. studio  — agent-studio runs the role workers. Start it when present;
 //     otherwise create a private venv (Python >= 3.11) and pip-install
@@ -51,7 +51,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// factoryAIPinnedVersion is the daemon release this console is built and
+// domainFactoryPinnedVersion is the daemon release this console is built and
 // tested against (per-worker model pin landed in v0.1.4; v0.1.5 maps
 // acceptEdits/bypassPermissions to agent-studio's approved/bypass; v0.1.6
 // gives members read-only file tools and absolute input paths; v0.1.7
@@ -63,15 +63,15 @@ import (
 // read-only, so members write where the drawer previews; v0.1.10 has the
 // member write inside agent-studio's writable workspace and copies an ok
 // run's tree into <project>/product/).
-const factoryAIPinnedVersion = "v0.1.10"
+const domainFactoryPinnedVersion = "v0.1.10"
 
-// factoryAIPermMapVersion is the first daemon release that translates the
+// domainFactoryPermMapVersion is the first daemon release that translates the
 // Claude permission names to agent-studio's names at teams.register.
-const factoryAIPermMapVersion = "v0.1.5"
+const domainFactoryPermMapVersion = "v0.1.5"
 
-// factoryAIReleaseBase is the release download root; a var so tests can
+// domainFactoryReleaseBase is the release download root; a var so tests can
 // point it at an httptest server.
-var factoryAIReleaseBase = "https://github.com/dahai80/factory-ai/releases/download"
+var domainFactoryReleaseBase = "https://github.com/dahai80/domain-factory/releases/download"
 
 type pipelineSetupStep struct {
 	ID     string `json:"id"`
@@ -130,30 +130,30 @@ func (st *pipelineSetupState) setStep(id, status, detail string) {
 
 // ---------- paths ----------
 
-// factoryAIHome is the daemon data dir: FUSION_FACTORY_AI_DIR, then the
+// domainFactoryHome is the daemon data dir: FUSION_DOMAIN_FACTORY_DIR, then the
 // legacy FUSION_BUSINESS_DIR, then the directory holding the socket
-// (the daemon's default socket lives at <dir>/factory-ai.sock).
-func factoryAIHome() string {
-	for _, k := range []string{"FUSION_FACTORY_AI_DIR", "FUSION_BUSINESS_DIR"} {
+// (the daemon's default socket lives at <dir>/domain-factory.sock).
+func domainFactoryHome() string {
+	for _, k := range []string{"FUSION_DOMAIN_FACTORY_DIR", "FUSION_BUSINESS_DIR"} {
 		if p := strings.TrimSpace(os.Getenv(k)); p != "" {
 			return expandSocketPath(p)
 		}
 	}
-	sock := expandSocketPath(DefaultFactoryAISocket())
-	if p := strings.TrimSpace(os.Getenv("FUSION_FACTORY_AI_SOCKET")); p != "" {
+	sock := expandSocketPath(DefaultDomainFactorySocket())
+	if p := strings.TrimSpace(os.Getenv("FUSION_DOMAIN_FACTORY_SOCKET")); p != "" {
 		sock = expandSocketPath(p)
 	}
 	return filepath.Dir(sock)
 }
 
-// DefaultFactoryAISocket mirrors config.DefaultFactoryAISocketPath without
+// DefaultDomainFactorySocket mirrors config.DefaultDomainFactorySocketPath without
 // importing it into every caller.
-func DefaultFactoryAISocket() string { return "~/.fusion/factory-ai/factory-ai.sock" }
+func DefaultDomainFactorySocket() string { return "~/.fusion/domain-factory/domain-factory.sock" }
 
 func (s *Server) enginesDir() string { return filepath.Join(s.cfgDir, "engines") }
 
-func (s *Server) managedFactoryAIDir() string {
-	return filepath.Join(s.enginesDir(), "factory-ai", factoryAIPinnedVersion)
+func (s *Server) managedDomainFactoryDir() string {
+	return filepath.Join(s.enginesDir(), "domain-factory", domainFactoryPinnedVersion)
 }
 
 func (s *Server) managedVenvDir() string { return filepath.Join(s.enginesDir(), "pyenv") }
@@ -170,11 +170,11 @@ func isExecutable(p string) bool {
 	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
 }
 
-// factoryAIVersionOf runs `<bin> -version`; "" when it fails.
-func factoryAIVersionOf(bin string) string {
+// domainFactoryVersionOf runs `<bin> -version`; "" when it fails.
+func domainFactoryVersionOf(bin string) string {
 	// 20s: this probes a freshly installed engine binary. Under a fully
 	// loaded host (parallel test suite) fork+exec can exceed 5s, which
-	// flaked TestDownloadFactoryAIChecksum and
+	// flaked TestDownloadDomainFactoryChecksum and
 	// TestPipelineTeamUpdatePermModesFollowEngineVersion; install latency
 	// is not a hot path.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -203,24 +203,24 @@ func versionAtLeast(have, want string) bool {
 	return true
 }
 
-// resolveFactoryAIBinary returns a usable daemon binary at or above the
+// resolveDomainFactoryBinary returns a usable daemon binary at or above the
 // pinned version: config override, managed install, managed venv, PATH.
-func (s *Server) resolveFactoryAIBinary() (string, string) {
+func (s *Server) resolveDomainFactoryBinary() (string, string) {
 	cands := []string{}
-	if s.cfg != nil && strings.TrimSpace(s.cfg.FactoryAI.Binary) != "" {
-		cands = append(cands, expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary)))
+	if s.cfg != nil && strings.TrimSpace(s.cfg.DomainFactory.Binary) != "" {
+		cands = append(cands, expandSocketPath(strings.TrimSpace(s.cfg.DomainFactory.Binary)))
 	}
-	cands = append(cands, filepath.Join(s.managedFactoryAIDir(), "bin", "factory-ai"),
-		venvBin(s.managedVenvDir(), "factory-ai"))
-	if p, err := exec.LookPath("factory-ai"); err == nil {
+	cands = append(cands, filepath.Join(s.managedDomainFactoryDir(), "bin", "domain-factory"),
+		venvBin(s.managedVenvDir(), "domain-factory"))
+	if p, err := exec.LookPath("domain-factory"); err == nil {
 		cands = append(cands, p)
 	}
 	for _, c := range cands {
 		if !isExecutable(c) {
 			continue
 		}
-		v := factoryAIVersionOf(c)
-		if v != "" && versionAtLeast(v, factoryAIPinnedVersion) {
+		v := domainFactoryVersionOf(c)
+		if v != "" && versionAtLeast(v, domainFactoryPinnedVersion) {
 			return c, v
 		}
 	}
@@ -229,16 +229,16 @@ func (s *Server) resolveFactoryAIBinary() (string, string) {
 
 // ---------- step 1: engine ----------
 
-func (s *Server) ensureFactoryAIEngine(ctx context.Context, st *pipelineSetupState) (string, error) {
-	if bin, v := s.resolveFactoryAIBinary(); bin != "" {
+func (s *Server) ensureDomainFactoryEngine(ctx context.Context, st *pipelineSetupState) (string, error) {
+	if bin, v := s.resolveDomainFactoryBinary(); bin != "" {
 		st.logf("engine found: %s (v%s)", bin, v)
 		return bin, nil
 	}
 	if runtime.GOOS == "windows" {
 		return "", humanErr("Pipeline 引擎暂不支持 Windows，请在 macOS 或 Linux 上使用", nil)
 	}
-	st.setStep("engine", "running", "下载引擎 "+factoryAIPinnedVersion)
-	bin, dlErr := s.downloadFactoryAI(ctx, st)
+	st.setStep("engine", "running", "下载引擎 "+domainFactoryPinnedVersion)
+	bin, dlErr := s.downloadDomainFactory(ctx, st)
 	if dlErr == nil {
 		return bin, nil
 	}
@@ -248,19 +248,19 @@ func (s *Server) ensureFactoryAIEngine(ctx context.Context, st *pipelineSetupSta
 	if err != nil {
 		return "", humanErr("下载引擎失败，请检查网络后重试", fmt.Errorf("github: %v; pypi: %v", dlErr, err))
 	}
-	want := strings.TrimPrefix(factoryAIPinnedVersion, "v")
-	if err := pipInstall(ctx, st, py, "fusion-factory-ai=="+want); err != nil {
+	want := strings.TrimPrefix(domainFactoryPinnedVersion, "v")
+	if err := pipInstall(ctx, st, py, "fusion-domain-factory=="+want); err != nil {
 		return "", humanErr("下载引擎失败，请检查网络后重试", fmt.Errorf("github: %v; pypi: %v", dlErr, err))
 	}
-	if bin, _ := s.resolveFactoryAIBinary(); bin != "" {
+	if bin, _ := s.resolveDomainFactoryBinary(); bin != "" {
 		return bin, nil
 	}
-	return "", humanErr("引擎安装后无法运行", errors.New("factory-ai -version failed after pip install"))
+	return "", humanErr("引擎安装后无法运行", errors.New("domain-factory -version failed after pip install"))
 }
 
-func (s *Server) downloadFactoryAI(ctx context.Context, st *pipelineSetupState) (string, error) {
-	name := fmt.Sprintf("factory-ai-%s-%s-%s", factoryAIPinnedVersion, runtime.GOOS, runtime.GOARCH)
-	base := strings.TrimRight(factoryAIReleaseBase, "/") + "/" + factoryAIPinnedVersion + "/"
+func (s *Server) downloadDomainFactory(ctx context.Context, st *pipelineSetupState) (string, error) {
+	name := fmt.Sprintf("domain-factory-%s-%s-%s", domainFactoryPinnedVersion, runtime.GOOS, runtime.GOARCH)
+	base := strings.TrimRight(domainFactoryReleaseBase, "/") + "/" + domainFactoryPinnedVersion + "/"
 	sumBody, err := httpGetRetry(ctx, base+name+".tar.gz.sha256", 1<<16)
 	if err != nil {
 		return "", err
@@ -280,7 +280,7 @@ func (s *Server) downloadFactoryAI(ctx context.Context, st *pipelineSetupState) 
 		return "", fmt.Errorf("checksum mismatch for %s.tar.gz", name)
 	}
 	st.logf("checksum ok (%d bytes)", len(blob))
-	dest := s.managedFactoryAIDir()
+	dest := s.managedDomainFactoryDir()
 	tmp := dest + ".tmp"
 	_ = os.RemoveAll(tmp)
 	if err := extractEngine(blob, name, tmp); err != nil {
@@ -291,8 +291,8 @@ func (s *Server) downloadFactoryAI(ctx context.Context, st *pipelineSetupState) 
 	if err := os.Rename(tmp, dest); err != nil {
 		return "", err
 	}
-	bin := filepath.Join(dest, "bin", "factory-ai")
-	if v := factoryAIVersionOf(bin); v == "" {
+	bin := filepath.Join(dest, "bin", "domain-factory")
+	if v := domainFactoryVersionOf(bin); v == "" {
 		return "", fmt.Errorf("downloaded binary does not run")
 	}
 	st.logf("engine installed at %s", dest)
@@ -321,8 +321,8 @@ func extractEngine(blob []byte, top, dest string) error {
 		if rel == "" || rel == top || strings.HasSuffix(rel, "/") && h.Typeflag == tar.TypeDir {
 			continue
 		}
-		if rel == "factory-ai" {
-			rel = "bin/factory-ai"
+		if rel == "domain-factory" {
+			rel = "bin/domain-factory"
 		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))
 		if !strings.HasPrefix(target, filepath.Clean(dest)+string(os.PathSeparator)) {
@@ -338,7 +338,7 @@ func extractEngine(blob []byte, top, dest string) error {
 				return err
 			}
 			mode := os.FileMode(0o644)
-			if h.FileInfo().Mode()&0o111 != 0 || rel == "bin/factory-ai" {
+			if h.FileInfo().Mode()&0o111 != 0 || rel == "bin/domain-factory" {
 				mode = 0o755
 			}
 			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
@@ -354,8 +354,8 @@ func extractEngine(blob []byte, top, dest string) error {
 			}
 		}
 	}
-	if !isExecutable(filepath.Join(dest, "bin", "factory-ai")) {
-		return fmt.Errorf("archive has no factory-ai binary")
+	if !isExecutable(filepath.Join(dest, "bin", "domain-factory")) {
+		return fmt.Errorf("archive has no domain-factory binary")
 	}
 	return nil
 }
@@ -574,35 +574,35 @@ func installHTTPClient() *http.Client {
 
 // ---------- step 2: daemon ----------
 
-func (s *Server) setFactoryAIConfig(enabled bool, bin string) error {
+func (s *Server) setDomainFactoryConfig(enabled bool, bin string) error {
 	s.pipeSetup.cfgMu.Lock()
 	defer s.pipeSetup.cfgMu.Unlock()
-	if s.cfg.FactoryAI.Enabled == enabled && (bin == "" || s.cfg.FactoryAI.Binary == bin) {
+	if s.cfg.DomainFactory.Enabled == enabled && (bin == "" || s.cfg.DomainFactory.Binary == bin) {
 		return nil
 	}
-	s.cfg.FactoryAI.Enabled = enabled
+	s.cfg.DomainFactory.Enabled = enabled
 	if bin != "" {
-		s.cfg.FactoryAI.Binary = bin
+		s.cfg.DomainFactory.Binary = bin
 	}
-	if strings.TrimSpace(s.cfg.FactoryAI.SocketPath) == "" {
-		s.cfg.FactoryAI.SocketPath = DefaultFactoryAISocket()
+	if strings.TrimSpace(s.cfg.DomainFactory.SocketPath) == "" {
+		s.cfg.DomainFactory.SocketPath = DefaultDomainFactorySocket()
 	}
 	return s.cfg.Save(s.cfgDir)
 }
 
-func factoryAIPidFile() string { return filepath.Join(factoryAIHome(), "logs", "factory-ai.pid") }
-func factoryAILogFile() string { return filepath.Join(factoryAIHome(), "logs", "factory-ai.log") }
+func domainFactoryPidFile() string { return filepath.Join(domainFactoryHome(), "logs", "domain-factory.pid") }
+func domainFactoryLogFile() string { return filepath.Join(domainFactoryHome(), "logs", "domain-factory.log") }
 
-// spawnFactoryAI starts the daemon detached and waits for its socket.
-func (s *Server) spawnFactoryAI(bin string) error {
-	if s.factoryAIDaemonRunning() {
+// spawnDomainFactory starts the daemon detached and waits for its socket.
+func (s *Server) spawnDomainFactory(bin string) error {
+	if s.domainFactoryDaemonRunning() {
 		return nil
 	}
-	home := factoryAIHome()
+	home := domainFactoryHome()
 	if err := os.MkdirAll(filepath.Join(home, "logs"), 0o755); err != nil {
 		return err
 	}
-	sock := factoryAISocketPath(s.cfg)
+	sock := domainFactorySocketPath(s.cfg)
 	// A stale socket file from a crashed daemon blocks the new listener.
 	if _, err := os.Stat(sock); err == nil {
 		if c, err := net.DialTimeout("unix", sock, 300*time.Millisecond); err == nil {
@@ -611,7 +611,7 @@ func (s *Server) spawnFactoryAI(bin string) error {
 		}
 		_ = os.Remove(sock)
 	}
-	lf, err := os.OpenFile(factoryAILogFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	lf, err := os.OpenFile(domainFactoryLogFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
@@ -620,10 +620,10 @@ func (s *Server) spawnFactoryAI(bin string) error {
 	cmd := exec.Command(bin, "-dir", home, "-socket", sock, "-studio-sock", studioSocketPath())
 	env := append(os.Environ(), "no_proxy=127.0.0.1,localhost,::1", "NO_PROXY=127.0.0.1,localhost,::1")
 	if sc := filepath.Join(filepath.Dir(filepath.Dir(bin)), "sidecar", "channel-bridge", "main.py"); fileExists(sc) {
-		env = append(env, "FUSION_FACTORY_AI_SIDECAR_SCRIPT="+sc)
+		env = append(env, "FUSION_DOMAIN_FACTORY_SIDECAR_SCRIPT="+sc)
 	}
-	if py := venvBin(s.managedVenvDir(), "python"); isExecutable(py) && os.Getenv("FUSION_FACTORY_AI_SIDECAR_PYTHON") == "" {
-		env = append(env, "FUSION_FACTORY_AI_SIDECAR_PYTHON="+py)
+	if py := venvBin(s.managedVenvDir(), "python"); isExecutable(py) && os.Getenv("FUSION_DOMAIN_FACTORY_SIDECAR_PYTHON") == "" {
+		env = append(env, "FUSION_DOMAIN_FACTORY_SIDECAR_PYTHON="+py)
 	}
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = lf, lf
@@ -631,7 +631,7 @@ func (s *Server) spawnFactoryAI(bin string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", bin, err)
 	}
-	_ = os.WriteFile(factoryAIPidFile(), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644)
+	_ = os.WriteFile(domainFactoryPidFile(), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	deadline := time.After(20 * time.Second)
@@ -640,37 +640,37 @@ func (s *Server) spawnFactoryAI(bin string) error {
 	for {
 		select {
 		case err := <-exited:
-			_ = os.Remove(factoryAIPidFile())
-			return fmt.Errorf("daemon exited during start (%v): %s", err, logTailFrom(factoryAILogFile(), start))
+			_ = os.Remove(domainFactoryPidFile())
+			return fmt.Errorf("daemon exited during start (%v): %s", err, logTailFrom(domainFactoryLogFile(), start))
 		case <-deadline:
-			return fmt.Errorf("daemon socket did not answer within 20s: %s", logTailFrom(factoryAILogFile(), start))
+			return fmt.Errorf("daemon socket did not answer within 20s: %s", logTailFrom(domainFactoryLogFile(), start))
 		case <-tick.C:
-			if s.factoryAIDaemonRunning() {
+			if s.domainFactoryDaemonRunning() {
 				return nil
 			}
 		}
 	}
 }
 
-// startFactoryAIDaemon starts the daemon by whatever means this machine has:
+// startDomainFactoryDaemon starts the daemon by whatever means this machine has:
 // a resolved binary first, the legacy checkout lifecycle script second.
-func (s *Server) startFactoryAIDaemon() error {
-	if s.factoryAIDaemonRunning() {
+func (s *Server) startDomainFactoryDaemon() error {
+	if s.domainFactoryDaemonRunning() {
 		return nil
 	}
-	if bin, _ := s.resolveFactoryAIBinary(); bin != "" {
-		return s.spawnFactoryAI(bin)
+	if bin, _ := s.resolveDomainFactoryBinary(); bin != "" {
+		return s.spawnDomainFactory(bin)
 	}
-	script := s.factoryAIStartScript()
+	script := s.domainFactoryStartScript()
 	if _, err := os.Stat(script); err != nil {
 		return errEngineMissing
 	}
-	out, err := factoryAIRunLifecycle(script, "start")
+	out, err := domainFactoryRunLifecycle(script, "start")
 	if err != nil {
 		return errors.New(lifecycleFailure("start", err, out))
 	}
 	for i := 0; i < 40; i++ {
-		if s.factoryAIDaemonRunning() {
+		if s.domainFactoryDaemonRunning() {
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -678,23 +678,23 @@ func (s *Server) startFactoryAIDaemon() error {
 	return errors.New("start script exited 0 but the daemon socket never answered")
 }
 
-var errEngineMissing = errors.New("factory-ai engine is not installed")
+var errEngineMissing = errors.New("domain-factory engine is not installed")
 
-// stopFactoryAIDaemon signals the pid recorded by either start path.
-func (s *Server) stopFactoryAIDaemon() error {
-	if !s.factoryAIDaemonRunning() {
+// stopDomainFactoryDaemon signals the pid recorded by either start path.
+func (s *Server) stopDomainFactoryDaemon() error {
+	if !s.domainFactoryDaemonRunning() {
 		return nil
 	}
-	raw, err := os.ReadFile(factoryAIPidFile())
+	raw, err := os.ReadFile(domainFactoryPidFile())
 	if err != nil {
-		script := s.factoryAIStartScript()
+		script := s.domainFactoryStartScript()
 		if _, serr := os.Stat(script); serr == nil {
-			if out, err := factoryAIRunLifecycle(script, "stop"); err != nil {
+			if out, err := domainFactoryRunLifecycle(script, "stop"); err != nil {
 				return errors.New(lifecycleFailure("stop", err, out))
 			}
 			return nil
 		}
-		return fmt.Errorf("daemon pid file not found (%s)", factoryAIPidFile())
+		return fmt.Errorf("daemon pid file not found (%s)", domainFactoryPidFile())
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if pid <= 1 {
@@ -712,8 +712,8 @@ func (s *Server) stopFactoryAIDaemon() error {
 	_ = p.Signal(syscall.SIGTERM)
 	signalProcessGroup(pid, syscall.SIGTERM)
 	for i := 0; i < 40; i++ {
-		if !s.factoryAIDaemonRunning() {
-			_ = os.Remove(factoryAIPidFile())
+		if !s.domainFactoryDaemonRunning() {
+			_ = os.Remove(domainFactoryPidFile())
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -721,10 +721,10 @@ func (s *Server) stopFactoryAIDaemon() error {
 	_ = p.Kill()
 	signalProcessGroup(pid, syscall.SIGKILL)
 	time.Sleep(300 * time.Millisecond)
-	if s.factoryAIDaemonRunning() {
+	if s.domainFactoryDaemonRunning() {
 		return errors.New("daemon still answers after kill")
 	}
-	_ = os.Remove(factoryAIPidFile())
+	_ = os.Remove(domainFactoryPidFile())
 	return nil
 }
 
@@ -903,7 +903,7 @@ func spawnStudio(py string, extraEnv []string) error {
 	cmd := exec.Command(py, "-m", "agent_runtime.daemon_server")
 	cmd.Env = append(append(os.Environ(), "no_proxy=127.0.0.1,localhost,::1", "NO_PROXY=127.0.0.1,localhost,::1"), extraEnv...)
 	// agent-studio picks its socket as $FUSION_SOCKET_DIR/fusion-studio.sock
-	// (default /tmp); keep it on the path the console and factory-ai dial.
+	// (default /tmp); keep it on the path the console and domain-factory dial.
 	if sp := studioSocketPath(); sp != "/tmp/fusion-studio.sock" && filepath.Base(sp) == "fusion-studio.sock" {
 		cmd.Env = append(cmd.Env, "FUSION_SOCKET_DIR="+filepath.Dir(sp))
 	}
@@ -991,17 +991,17 @@ func (s *Server) runPipelineSetup() {
 	st.setStep("engine", "running", "")
 	oldBin := ""
 	if s.cfg != nil {
-		oldBin = expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary))
+		oldBin = expandSocketPath(strings.TrimSpace(s.cfg.DomainFactory.Binary))
 	}
-	bin, err := s.ensureFactoryAIEngine(ctx, st)
+	bin, err := s.ensureDomainFactoryEngine(ctx, st)
 	if err != nil {
 		fail("engine", "准备引擎失败", err)
 		return
 	}
-	st.setStep("engine", "done", "v"+factoryAIVersionOf(bin))
+	st.setStep("engine", "done", "v"+domainFactoryVersionOf(bin))
 
 	st.setStep("daemon", "running", "")
-	if err := s.setFactoryAIConfig(true, bin); err != nil {
+	if err := s.setDomainFactoryConfig(true, bin); err != nil {
 		fail("daemon", "写入 console 配置失败", err)
 		return
 	}
@@ -1009,15 +1009,15 @@ func (s *Server) runPipelineSetup() {
 	st.userStopped = false
 	st.mu.Unlock()
 	st.procMu.Lock()
-	// When ensureFactoryAIEngine installed a newer binary than the running
+	// When ensureDomainFactoryEngine installed a newer binary than the running
 	// daemon was started from, restart the daemon so the upgrade takes effect.
-	if oldBin != "" && oldBin != bin && s.factoryAIDaemonRunning() {
+	if oldBin != "" && oldBin != bin && s.domainFactoryDaemonRunning() {
 		st.logf("upgrading daemon binary: %s -> %s", oldBin, bin)
-		if serr := s.stopFactoryAIDaemon(); serr != nil {
+		if serr := s.stopDomainFactoryDaemon(); serr != nil {
 			st.logf("stop old daemon before upgrade: %v", serr)
 		}
 	}
-	err = s.startFactoryAIDaemon()
+	err = s.startDomainFactoryDaemon()
 	st.procMu.Unlock()
 	if err != nil {
 		fail("daemon", "控制面启动失败", err)
@@ -1036,7 +1036,7 @@ func (s *Server) runPipelineSetup() {
 	var sync map[string]any
 	var syncErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		if syncErr = s.factoryAI.call("team.sync", nil, &sync); syncErr == nil {
+		if syncErr = s.domainFactory.call("team.sync", nil, &sync); syncErr == nil {
 			break
 		}
 		time.Sleep(time.Duration(attempt+1) * time.Second)
@@ -1075,8 +1075,8 @@ func (s *Server) pipelineSetupSnapshot() pipelineBootstrapOut {
 	st := &s.pipeSetup
 	out := pipelineBootstrapOut{
 		Access:        s.pipelineAccess(),
-		Enabled:       s.factoryAIEnabled(),
-		DaemonRunning: s.factoryAIDaemonRunning(),
+		Enabled:       s.domainFactoryEnabled(),
+		DaemonRunning: s.domainFactoryDaemonRunning(),
 		StudioRunning: studioDaemonRunning(),
 	}
 	st.mu.Lock()
@@ -1096,7 +1096,7 @@ func (s *Server) pipelineSetupSnapshot() pipelineBootstrapOut {
 			out.Steps[2].Status = "done"
 		}
 	}
-	if bin, v := s.resolveFactoryAIBinary(); bin != "" {
+	if bin, v := s.resolveDomainFactoryBinary(); bin != "" {
 		out.EngineVersion = v
 	}
 	out.Ready = out.Enabled && out.DaemonRunning && out.StudioRunning && !out.Running && out.Error == ""
@@ -1143,7 +1143,7 @@ func (s *Server) startPipelineSupervisor() {
 }
 
 func (s *Server) pipelineSelfHeal() {
-	if !s.factoryAIEnabled() || !s.pipelineAllowed() {
+	if !s.domainFactoryEnabled() || !s.pipelineAllowed() {
 		return
 	}
 	st := &s.pipeSetup
@@ -1168,19 +1168,19 @@ func (s *Server) pipelineSelfHeal() {
 			}
 		}
 	}
-	if !s.factoryAIDaemonRunning() {
-		err := s.startFactoryAIDaemon()
+	if !s.domainFactoryDaemonRunning() {
+		err := s.startDomainFactoryDaemon()
 		switch {
 		case err == nil:
 			log.Printf("server: pipeline supervisor: daemon restarted")
 		case errors.Is(err, errEngineMissing):
-			// A console update can raise factoryAIPinnedVersion while the old
+			// A console update can raise domainFactoryPinnedVersion while the old
 			// daemon keeps running; after the next reboot nothing satisfies the
 			// pin and the pipeline stays down silently. If the pipeline was set
 			// up before, rerun setup (same as the user's retry) to install it.
 			prev := ""
 			if s.cfg != nil {
-				prev = strings.TrimSpace(s.cfg.FactoryAI.Binary)
+				prev = strings.TrimSpace(s.cfg.DomainFactory.Binary)
 			}
 			st.mu.Lock()
 			due := engineReinstallDue(prev, st.autoReinstallAt, time.Now())
@@ -1196,13 +1196,13 @@ func (s *Server) pipelineSelfHeal() {
 			}
 			st.mu.Unlock()
 			if due {
-				log.Printf("server: pipeline supervisor: engine %s not installed (was %s), rerunning setup", factoryAIPinnedVersion, prev)
+				log.Printf("server: pipeline supervisor: engine %s not installed (was %s), rerunning setup", domainFactoryPinnedVersion, prev)
 			}
 		default:
 			log.Printf("server: pipeline supervisor: daemon restart failed: %v", err)
 		}
 	} else if prev, running := s.staleEngineVersion(); running != "" && s.pipelineRunsIdle() {
-		// A console update raised factoryAIPinnedVersion but the old daemon is
+		// A console update raised domainFactoryPinnedVersion but the old daemon is
 		// still answering, so nothing above fires and the new engine never
 		// takes over until a reboot. Rerun setup while no stage is running: it
 		// downloads the pinned engine first, then swaps the daemon in seconds.
@@ -1220,7 +1220,7 @@ func (s *Server) pipelineSelfHeal() {
 		}
 		st.mu.Unlock()
 		if due {
-			log.Printf("server: pipeline supervisor: running engine v%s is older than pinned %s, upgrading", running, factoryAIPinnedVersion)
+			log.Printf("server: pipeline supervisor: running engine v%s is older than pinned %s, upgrading", running, domainFactoryPinnedVersion)
 		}
 	}
 }
@@ -1231,11 +1231,11 @@ func (s *Server) staleEngineVersion() (string, string) {
 	if s.cfg == nil {
 		return "", ""
 	}
-	prev := strings.TrimSpace(s.cfg.FactoryAI.Binary)
+	prev := strings.TrimSpace(s.cfg.DomainFactory.Binary)
 	if prev == "" {
 		return "", ""
 	}
-	v := factoryAIVersionOf(expandSocketPath(prev))
+	v := domainFactoryVersionOf(expandSocketPath(prev))
 	if !engineOlderThanPin(v) {
 		return prev, ""
 	}
@@ -1245,13 +1245,13 @@ func (s *Server) staleEngineVersion() (string, string) {
 // engineOlderThanPin is true only for a known version below the pin; an
 // unreadable version is left alone rather than triggering a reinstall loop.
 func engineOlderThanPin(v string) bool {
-	return v != "" && !versionAtLeast(v, factoryAIPinnedVersion)
+	return v != "" && !versionAtLeast(v, domainFactoryPinnedVersion)
 }
 
 // pipelineRunsIdle reports whether the daemon has no stage run in flight, so
 // restarting it cannot cut a member off mid-run. Errors count as busy.
 func (s *Server) pipelineRunsIdle() bool {
-	res, err := s.factoryAI.runList("")
+	res, err := s.domainFactory.runList("")
 	return err == nil && runsIdle(res.Runs)
 }
 

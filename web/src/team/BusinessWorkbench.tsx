@@ -182,14 +182,14 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [gateBusy, setGateBusy] = useState("");
     const [dispatchResult, setDispatchResult] = useState("");
     const loadGates = useCallback(async () => {
-        // G1 approval records live in the factory-ai approval store (2026-12-28):
-        // the card reads the factory-ai proxy and decides via approval.decide
+        // G1 approval records live in the domain-factory approval store (2026-12-28):
+        // the card reads the domain-factory proxy and decides via approval.decide
         // (CAS rowid); the cowork gate pause consumes that decision.
         try {
             const res = await api.businessGatesPending();
             setGates(res.approvals || []);
         } catch (cause) {
-            console.warn("factory-ai approvals load failed", cause);
+            console.warn("domain-factory approvals load failed", cause);
             setGates([]);
         }
     }, []);
@@ -791,7 +791,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                     </div>
                     <div className="rounded-xl border border-zinc-200/70 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-950/40" data-testid="ring-dispatch">
                         <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{tl("Business ring")}</p>
-                        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{tl("Bind this lead to a factory-ai project and dispatch one per-project ring run (scout, quote, build, delivery) through cowork.")}</p>
+                        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{tl("Bind this lead to a domain-factory project and dispatch one per-project ring run (scout, quote, build, delivery) through cowork.")}</p>
                         <div className="mt-3"><Button onClick={() => void dispatchRing()} disabled={busy} data-testid="ring-dispatch-run">{busy && <Loader2 size={14} className="mr-1 animate-spin" aria-hidden />}{tl("Dispatch ring for this lead")}</Button></div>
                         {dispatchResult && <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400" data-testid="ring-dispatch-result">{dispatchResult}</p>}
                     </div>

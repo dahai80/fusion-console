@@ -14,7 +14,7 @@ import (
 func pipelineFilesFixture(t *testing.T) (*Server, string) {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("FUSION_FACTORY_AI_CONFIG_ROOT", root)
+	t.Setenv("FUSION_DOMAIN_FACTORY_CONFIG_ROOT", root)
 	write := func(rel, body string) {
 		p := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -33,7 +33,7 @@ func pipelineFilesFixture(t *testing.T) (*Server, string) {
 	if err := os.Symlink(filepath.Join(root, "outside.txt"), filepath.Join(root, "ai-1001", "link.txt")); err != nil {
 		t.Fatal(err)
 	}
-	fb := startFakeFactoryAI(t, func(method string) string {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		if method == "project.list" {
 			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
 		}

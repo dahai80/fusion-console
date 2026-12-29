@@ -9,7 +9,7 @@ import (
 )
 
 // socketClient is a newline-delimited JSON-RPC 2.0 client over the
-// factory-ai UDS socket — the same framing the console pipeline client uses.
+// domain-factory UDS socket — the same framing the console pipeline client uses.
 type socketClient struct {
 	conn   net.Conn
 	reader *bufio.Reader

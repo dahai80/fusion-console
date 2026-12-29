@@ -25,9 +25,9 @@ func TestPipelineTeamGetIncludesWorkersModelsAndCapabilities(t *testing.T) {
 	defer liveGW.Close()
 	t.Setenv("FUSION_CONSOLE_APIKEY_TEST_GW_KEY", "test-secret")
 
-	fb := startFakeFactoryAI(t, func(method string) string {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		if method == "team.get" {
-			return rpcResult(`{"team":"factory-ai","workers":[{"name":"req","cli":"claude","provider_policy":"local-only","model":""}],"stages":[{"id":"S0","role":"req","gates":[],"outputs":[]}],"limits":{"max_budget_tokens":500000,"default_budget_tokens":50000,"max_concurrency":8,"max_run_timeout_minutes":240,"default_run_timeout_minutes":30}}`)
+			return rpcResult(`{"team":"domain-factory","workers":[{"name":"req","cli":"claude","provider_policy":"local-only","model":""}],"stages":[{"id":"S0","role":"req","gates":[],"outputs":[]}],"limits":{"max_budget_tokens":500000,"default_budget_tokens":50000,"max_concurrency":8,"max_run_timeout_minutes":240,"default_run_timeout_minutes":30}}`)
 		}
 		return rpcErr(-32601, "unknown")
 	})
@@ -95,9 +95,9 @@ func TestPipelineTeamGetIncludesWorkersModelsAndCapabilities(t *testing.T) {
 }
 
 func TestPipelineTeamGetDetectsLegacyEngineWithoutModelField(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(method string) string {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		if method == "team.get" {
-			return rpcResult(`{"team":"factory-ai","workers":[{"name":"req","cli":"claude","provider_policy":"local-only"}],"stages":[],"limits":{}}`)
+			return rpcResult(`{"team":"domain-factory","workers":[{"name":"req","cli":"claude","provider_policy":"local-only"}],"stages":[],"limits":{}}`)
 		}
 		return rpcErr(-32601, "unknown")
 	})
@@ -127,13 +127,13 @@ func TestPipelineTeamGetDetectsLegacyEngineWithoutModelField(t *testing.T) {
 
 func TestPipelineTeamUpdateLegacyEngineCompatibility(t *testing.T) {
 	calls := 0
-	fb := startFakeFactoryAI(t, func(method string) string {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		if method == "team.update" {
 			calls++
 			if calls == 1 || calls == 3 {
 				return rpcErr(-32602, `invalid params: json: unknown field "model"`)
 			}
-			return rpcResult(`{"team":"factory-ai","workers":[{"name":"req","cli":"claude"}],"stages":[],"limits":{}}`)
+			return rpcResult(`{"team":"domain-factory","workers":[{"name":"req","cli":"claude"}],"stages":[],"limits":{}}`)
 		}
 		return rpcErr(-32601, "unknown")
 	})
@@ -175,19 +175,19 @@ func TestPipelineTeamUpdatePermModesFollowEngineVersion(t *testing.T) {
 		{"mapping engine", "v0.1.5", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fb := startFakeFactoryAI(t, func(method string) string {
+			fb := startFakeDomainFactory(t, func(method string) string {
 				if method == "team.update" {
-					return rpcResult(`{"team":"factory-ai","workers":[],"stages":[],"limits":{}}`)
+					return rpcResult(`{"team":"domain-factory","workers":[],"stages":[],"limits":{}}`)
 				}
 				return rpcErr(-32601, "unknown")
 			})
 			s := newPipelineTestServer(t, fb.url)
 			if tc.engine != "" {
-				bin := filepath.Join(t.TempDir(), "factory-ai")
+				bin := filepath.Join(t.TempDir(), "domain-factory")
 				if err := os.WriteFile(bin, []byte("#!/bin/sh\necho "+tc.engine+"\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				s.cfg.FactoryAI.Binary = bin
+				s.cfg.DomainFactory.Binary = bin
 			}
 
 			body := `{"workers":[{"name":"req","cli":"claude","permission_mode":"bypassPermissions"},` +

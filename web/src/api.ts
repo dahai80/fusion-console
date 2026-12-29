@@ -552,7 +552,7 @@ export const api = {
   pipelineSourceFeedback: (id: string, body: { external_ref: string; decision: "accept" | "reject"; ingest: boolean; snapshot: { subject: string; from_addr: string; excerpt: string } }) =>
     req<PipelineFeedbackRes>(`/api/pipeline/source/${encodeURIComponent(id)}/feedback`, { method: "POST", body: JSON.stringify(body) }),
 
-  // V2.2.1 commercial workbench: authenticated thin proxy to the factory-ai
+  // V2.2.1 commercial workbench: authenticated thin proxy to the domain-factory
   // commercial RPC plane. Results pass through unchanged (typed conflict /
   // manual_verify / review states, evidence refs); mutations fail visible
   // with the daemon message and never return an offline envelope.
@@ -610,7 +610,7 @@ export const api = {
     req<PipelineOutboundConfig>("/api/pipeline/outbound/config", { method: "POST", body: JSON.stringify(cfg) }),
 };
 
-// FactoryAI pipeline proxy (GET /api/pipeline/state): source "api" carries the
+// DomainFactory pipeline proxy (GET /api/pipeline/state): source "api" carries the
 // adapted PipelineConfig; "offline" (HTTP 200, no config) means the frontend
 // falls back to the embedded demo config.
 export type PipelineStateRes = {
@@ -618,7 +618,7 @@ export type PipelineStateRes = {
   config?: Record<string, unknown>;
 };
 
-// V2.2.1 commercial workbench: the factory-ai commercial RPC result passes
+// V2.2.1 commercial workbench: the domain-factory commercial RPC result passes
 // through unchanged — typed conflict / manual_verify / review states and
 // evidence references stay on the wire, never flattened into console shapes.
 export type BusinessRPCRes = Record<string, unknown>;
@@ -668,7 +668,7 @@ export type PipelineReportRes = {
 };
 
 // M3a retro proxy: one archived project's quote-vs-actual retro. Missing-data
-// sentinels mirror the factory-ai wire: quote_price "" = no approved price
+// sentinels mirror the domain-factory wire: quote_price "" = no approved price
 // recorded; actual_cost 0 = no money actual recorded; variance_pct null = not
 // computable; zero token actuals = token data missing upstream (#826). The
 // retro panel renders each as an explicit missing line, never as "0". The

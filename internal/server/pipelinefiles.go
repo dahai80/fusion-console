@@ -55,7 +55,7 @@ func pipelineFileKind(name string) string {
 }
 
 // pipelineProjectDir resolves the on-disk tree of a project code after
-// confirming the code names a real factory-ai project — the code is never
+// confirming the code names a real domain-factory project — the code is never
 // trusted as a path segment on its own (config-root also holds sources/ and
 // team config that must not be browsable).
 func (s *Server) pipelineProjectDir(code string) (string, error) {
@@ -69,7 +69,7 @@ func (s *Server) pipelineProjectDir(code string) (string, error) {
 	if proj == nil {
 		return "", errPipelineProjectUnknown
 	}
-	return filepath.Join(factoryAIConfigRoot(), proj.Code), nil
+	return filepath.Join(domainFactoryConfigRoot(), proj.Code), nil
 }
 
 var errPipelineProjectUnknown = errors.New("unknown project")
@@ -87,8 +87,8 @@ func pipelineFilesError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handlePipelineTaskFiles(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	dir, err := s.pipelineProjectDir(r.PathValue("id"))
@@ -157,8 +157,8 @@ func pipelinePreviewEntry(files []pipelineFileOut) string {
 }
 
 func (s *Server) handlePipelineTaskFile(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	dir, err := s.pipelineProjectDir(r.PathValue("id"))

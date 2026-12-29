@@ -18,7 +18,7 @@ import (
 // fact the console observes (acquisition, filtering, G1/G2 decisions,
 // operations, receipts, disputes, acceptance, payments, labor handling
 // time). One JSON object per line, Unicode-safe, fsynced after each append.
-// The journal is evidence, not authority: factory-ai owns commercial state.
+// The journal is evidence, not authority: domain-factory owns commercial state.
 
 // PilotEvent is one journal line. EventID is derived from source + the
 // stable fact keys (external_id/bid_id/message_id) so the same fact seen

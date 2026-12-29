@@ -52,40 +52,40 @@ type dashboardProjectsResponse struct {
 }
 
 func (s *Server) handleDashboardProjects(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
 	read := func() (dashboardProjectsResponse, error) {
-		cfgRaw, err := s.factoryAI.configGet()
+		cfgRaw, err := s.domainFactory.configGet()
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		readiness, err := s.factoryAI.readinessStatus()
+		readiness, err := s.domainFactory.readinessStatus()
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		leads, err := s.factoryAI.leadList()
+		leads, err := s.domainFactory.leadList()
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		projects, err := s.factoryAI.projectList()
+		projects, err := s.domainFactory.projectList()
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		events, err := s.factoryAI.auditQuery("project", "", 0, 1000)
+		events, err := s.domainFactory.auditQuery("project", "", 0, 1000)
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		approvals, err := s.factoryAI.approvalList()
+		approvals, err := s.domainFactory.approvalList()
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		runs, err := s.factoryAI.runList("")
+		runs, err := s.domainFactory.runList("")
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
-		deliveries, err := s.factoryAI.outboundList("")
+		deliveries, err := s.domainFactory.outboundList("")
 		if err != nil {
 			return dashboardProjectsResponse{}, err
 		}
@@ -138,8 +138,8 @@ func (s *Server) handleDashboardProjects(w http.ResponseWriter, r *http.Request)
 		}
 		response.Finance.ProjectCount = len(response.Projects)
 		response.Finance.Status = "partial"
-		response.Warnings = append(response.Warnings, "Open-project approved quotes and order counts are unavailable until factory-ai#19 provides the read contract")
-		costs, err := s.factoryAI.costsReport()
+		response.Warnings = append(response.Warnings, "Open-project approved quotes and order counts are unavailable until domain-factory#19 provides the read contract")
+		costs, err := s.domainFactory.costsReport()
 		if err != nil {
 			log.Printf("server: dashboard project costs unavailable: %v", err)
 			response.Warnings = append(response.Warnings, "Project model costs are unavailable")

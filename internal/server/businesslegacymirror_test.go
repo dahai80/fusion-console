@@ -9,7 +9,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// Daemon-mode auto-reject must keep the factory-ai stage.put authority leg
+// Daemon-mode auto-reject must keep the domain-factory stage.put authority leg
 // and the per-lead history audit, but stop writing the legacy mirror
 // surfaces (rejected/ tombstone, projects/ stage overwrite) so the legacy
 // data dirs stop growing (2026-12-29 physical-retirement pass).
@@ -60,7 +60,7 @@ func TestAutoRejectDaemonModeSkipsLegacyMirrorWrites(t *testing.T) {
 	}
 }
 
-// Legacy-mode (factory-ai disabled) auto-reject keeps the full local path:
+// Legacy-mode (domain-factory disabled) auto-reject keeps the full local path:
 // tombstone on disk is the only state carrier there.
 func TestAutoRejectLegacyModeKeepsTombstone(t *testing.T) {
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}

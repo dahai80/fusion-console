@@ -156,7 +156,7 @@ func TestStageReadsFromTrajectory(t *testing.T) {
 	trajectoryDir = func() string { return filepath.Join(home, "traj") }
 	t.Cleanup(func() { studioHome, trajectoryDir = prevH, prevT })
 
-	runDir := filepath.Join(home, "studio", "teams", "factory-ai", "runs", "proj-1-S1")
+	runDir := filepath.Join(home, "studio", "teams", "domain-factory", "runs", "proj-1-S1")
 	_ = os.MkdirAll(runDir, 0o755)
 	_ = os.MkdirAll(filepath.Join(home, "traj"), 0o755)
 	_ = os.WriteFile(filepath.Join(runDir, "1.jsonl"), []byte(`{"ts":1000.0,"type":"run_started","payload":{"member":"prd"}}`+"\n"+`{"ts":1001.0,"type":"run_finished","payload":{"member":"prd"}}`+"\n"), 0o644)
@@ -178,8 +178,8 @@ func TestStageReadsFromTrajectory(t *testing.T) {
 		t.Fatalf("reads = %#v", reads)
 	}
 	// A matched trajectory with no file calls is an empty list, not unknown.
-	_ = os.MkdirAll(filepath.Join(home, "studio", "teams", "factory-ai", "runs", "proj-1-S2"), 0o755)
-	_ = os.WriteFile(filepath.Join(home, "studio", "teams", "factory-ai", "runs", "proj-1-S2", "1.jsonl"), []byte(`{"ts":3000.0,"type":"run_started","payload":{"member":"req"}}`+"\n"+`{"ts":3010.0,"type":"run_finished","payload":{"member":"req"}}`+"\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(home, "studio", "teams", "domain-factory", "runs", "proj-1-S2"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, "studio", "teams", "domain-factory", "runs", "proj-1-S2", "1.jsonl"), []byte(`{"ts":3000.0,"type":"run_started","payload":{"member":"req"}}`+"\n"+`{"ts":3010.0,"type":"run_finished","payload":{"member":"req"}}`+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(home, "traj", "3000100_d.jsonl"), []byte(`{"event":"start","node_id":"sub:req"}`+"\n"), 0o644)
 	if got := stageReads("proj-1", "S2"); got == nil || len(got) != 0 {
 		t.Fatalf("matched run with no reads = %#v, want empty non-nil", got)

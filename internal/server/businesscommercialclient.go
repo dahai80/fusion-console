@@ -10,20 +10,20 @@ import (
 )
 
 // V2.2.1 commercial workbench routes: a thin authenticated proxy in front of
-// the factory-ai commercial RPC plane. The console stores no commercial state
+// the domain-factory commercial RPC plane. The console stores no commercial state
 // of its own — every route forwards to the daemon and returns its answer.
 // Reads may degrade to {"source":"offline"} on transport failure; mutations
 // always fail visible (502 with the daemon message), never an offline/demo
 // envelope (same semantics as the pipeline routes).
 
-// businessRoute maps one console route onto its factory-ai RPC method.
+// businessRoute maps one console route onto its domain-factory RPC method.
 type businessRoute struct {
 	pattern  string
 	rpc      string
 	mutation bool
 }
 
-// intentKinds maps the console's kind field onto the per-kind factory-ai
+// intentKinds maps the console's kind field onto the per-kind domain-factory
 // intent-create RPCs. Unknown kinds are rejected locally (400) and never
 // proxied.
 var intentKinds = map[string]string{
@@ -63,8 +63,8 @@ var businessRoutes = []businessRoute{
 // defaults to "default" so a console without an explicit tenant still
 // validates (fail closed on mismatch, never proxy cross-tenant).
 func businessTenant(cfg *config.Config) string {
-	if cfg != nil && cfg.FactoryAI.TenantID != "" {
-		return cfg.FactoryAI.TenantID
+	if cfg != nil && cfg.DomainFactory.TenantID != "" {
+		return cfg.DomainFactory.TenantID
 	}
 	return "default"
 }
@@ -119,8 +119,8 @@ func (s *Server) handleBusinessRoute(route businessRoute) http.HandlerFunc {
 		}
 		method := route.rpc
 		// P5 cutover (fusion-identity#137) + P7 gated deletion: the ownership
-		// routes answer ONLY from the identity plane. The legacy factory-ai
-		// proxy is gone — factory-ai unregistered the lease verbs (P5 kept
+		// routes answer ONLY from the identity plane. The legacy domain-factory
+		// proxy is gone — domain-factory unregistered the lease verbs (P5 kept
 		// declare/get only), so the fallback proxied a dead -32601 route.
 		// Unconfigured identity fails visible instead.
 		if route.rpc == "ownership.get" || route.rpc == "ownership.issue" {
@@ -145,7 +145,7 @@ func (s *Server) handleBusinessRoute(route businessRoute) http.HandlerFunc {
 			return
 		}
 		var result map[string]any
-		err := s.factoryAI.call(method, params, &result)
+		err := s.domainFactory.call(method, params, &result)
 		if err != nil {
 			if route.mutation {
 				pipelineMutationError(w, err)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Code2, Cpu, Database, Download, ExternalLink, KeyRound, Network, Workflow } from "lucide-react";
 import { api, type GatewayKey, type GatewayModelItem, type Provider } from "../api";
 import { CodePage } from "../CodePage";
-import { FactoryAISection } from "../FactoryAISection";
+import { DomainFactorySection } from "../DomainFactorySection";
 import { GatewayBackendsPanel } from "../GatewayBackends";
 import { ModelsPage } from "../ModelsPage";
 import { RagPage } from "../RagPage";
@@ -12,7 +12,7 @@ import { tl } from "../i18n";
 
 // Setup page: five inner tabs — Gateway status/keys, Models (providers),
 // Knowledge Base (fusion-rag), Coding Agent (fusion-code + CLIs) and the
-// Pipeline (factory-ai daemon install/lifecycle).
+// Pipeline (domain-factory daemon install/lifecycle).
 type SetupTab = "gateway" | "models" | "knowledge" | "code" | "pipeline";
 const TABS: { id: SetupTab; label: string; icon: typeof Network }[] = [
   { id: "gateway", label: "Gateway", icon: Network },
@@ -47,7 +47,7 @@ export default function SetupPage() {
       {tab === "models" && <ModelsPage />}
       {tab === "knowledge" && <RagPage />}
       {tab === "code" && <CodePage />}
-      {tab === "pipeline" && <FactoryAISection />}
+      {tab === "pipeline" && <DomainFactorySection />}
     </div>
   );
 }

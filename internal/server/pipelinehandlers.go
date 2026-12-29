@@ -1,4 +1,4 @@
-// FactoryAI pipeline proxy handlers: thin HTTP adapters over the factory-ai UDS
+// DomainFactory pipeline proxy handlers: thin HTTP adapters over the domain-factory UDS
 // daemon (pipelineclient.go) that reshape RPC results into the prototype
 // PipelineConfig JSON (web/src/pipeline/config.ts) so PipelinePage renders
 // unchanged. Offline rule (plan Ruling 2): a transport failure on the state
@@ -27,10 +27,10 @@ import (
 
 // GATE VOCABULARY
 
-// gateSpec maps a factory-ai gate id to the console-side approval leg: the
+// gateSpec maps a domain-factory gate id to the console-side approval leg: the
 // approval action plus the artifact name/glob backing subject_hash (Ruling 5).
-// Vocabulary from factory-ai internal/gates/eval.go; stages whose gates are not
-// listed here simply run without a console approval leg (factory-ai still
+// Vocabulary from domain-factory internal/gates/eval.go; stages whose gates are not
+// listed here simply run without a console approval leg (domain-factory still
 // evaluates them and fails the transition with its own reason).
 type gateSpec struct {
 	action  string
@@ -84,9 +84,9 @@ type pipelineSourceOut struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
-	// M4: the raw factory-ai source kind (email|platform|upload|manual) kept
+	// M4: the raw domain-factory source kind (email|platform|upload|manual) kept
 	// beside the mapped prototype kind — the analyzed-stage browse tabs label tabs with
-	// the factory-ai vocabulary (邮箱/平台/上传/录入), which the chat/upload
+	// the domain-factory vocabulary (邮箱/平台/上传/录入), which the chat/upload
 	// mapping collapses.
 	KindRaw string `json:"kind_raw,omitempty"`
 }
@@ -247,21 +247,21 @@ func parseBPConfig(raw map[string]any) *bpConfig {
 	sort.Strings(names)
 	for _, name := range names {
 		rawKind := bpStr(bpMap(sources[name]), "Kind")
-		kind := factoryAISourceKind(rawKind)
+		kind := domainFactorySourceKind(rawKind)
 		bp.Sources = append(bp.Sources, pipelineSourceOut{
 			ID: name, Kind: kind, Name: name, Status: "ok", KindRaw: rawKind,
-			Detail: "registered in factory-ai config (read-only until M2 runtime registration)",
+			Detail: "registered in domain-factory config (read-only until M2 runtime registration)",
 		})
 	}
 	return bp
 }
 
-// factoryAISourceKind maps a factory-ai source kind (email|platform|upload|
+// domainFactorySourceKind maps a domain-factory source kind (email|platform|upload|
 // manual, rpc-sheet §4) onto the prototype SourceKind union in
 // web/src/pipeline/config.ts (chat|upload|email|folder) so the adapter never
 // emits a kind outside the frontend vocabulary. Controller ruling: platform
 // -> chat, manual -> upload; unknown kinds fall back to upload.
-func factoryAISourceKind(kind string) string {
+func domainFactorySourceKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "email":
 		return "email"
@@ -395,23 +395,23 @@ func stageHasAnyGate(bp *bpConfig, stage bpStage) bool {
 	return stageHasHumanGate(bp, stage) || stageHasReviewGate(bp, stage)
 }
 
-// factoryAIConfigRoot resolves the pipeline.yaml / project tree root
-// (Ruling 5): FUSION_FACTORY_AI_CONFIG_ROOT / FUSION_BUSINESS_CONFIG_ROOT,
-// then <factory-ai data dir>/config (the daemon's own default).
-func factoryAIConfigRoot() string {
-	for _, k := range []string{"FUSION_FACTORY_AI_CONFIG_ROOT", "FUSION_BUSINESS_CONFIG_ROOT"} {
+// domainFactoryConfigRoot resolves the pipeline.yaml / project tree root
+// (Ruling 5): FUSION_DOMAIN_FACTORY_CONFIG_ROOT / FUSION_BUSINESS_CONFIG_ROOT,
+// then <domain-factory data dir>/config (the daemon's own default).
+func domainFactoryConfigRoot() string {
+	for _, k := range []string{"FUSION_DOMAIN_FACTORY_CONFIG_ROOT", "FUSION_BUSINESS_CONFIG_ROOT"} {
 		if p := strings.TrimSpace(os.Getenv(k)); p != "" {
 			return p
 		}
 	}
 	// The daemon's default config root is <data dir>/config.
-	return filepath.Join(factoryAIHome(), "config")
+	return filepath.Join(domainFactoryHome(), "config")
 }
 
-// factoryAIDataDir resolves the lead tree root (Ruling 5):
+// domainFactoryDataDir resolves the lead tree root (Ruling 5):
 // FUSION_BUSINESS_DIR, then ~/.fusion/business.
-func factoryAIDataDir() string {
-	return factoryAIHome()
+func domainFactoryDataDir() string {
+	return domainFactoryHome()
 }
 
 // resolveGateArtifact locates the artifact file backing a gate decision.
@@ -427,12 +427,12 @@ func resolveGateArtifact(spec gateSpec, code, leadID, explicit string) (string, 
 		if leadID == "" {
 			return "", fmt.Errorf("screen-accept requires the lead id (from the project.created event)")
 		}
-		dir = filepath.Join(factoryAIDataDir(), "leads", leadID)
+		dir = filepath.Join(domainFactoryDataDir(), "leads", leadID)
 	default:
 		if code == "" {
 			return "", fmt.Errorf("project code unknown")
 		}
-		dir = filepath.Join(factoryAIConfigRoot(), code, "docs")
+		dir = filepath.Join(domainFactoryConfigRoot(), code, "docs")
 	}
 	if explicit != "" {
 		if strings.ContainsAny(explicit, "/\\*") || explicit == ".." || strings.HasPrefix(explicit, ".") {
@@ -472,7 +472,7 @@ func stageReviewArtifactPath(code string, stage bpStage) (string, bool) {
 	if code == "" {
 		return "", false
 	}
-	dir := filepath.Join(factoryAIConfigRoot(), code, "docs")
+	dir := filepath.Join(domainFactoryConfigRoot(), code, "docs")
 	for _, names := range [][]string{stage.Reviews, stage.Outputs} {
 		for _, n := range names {
 			if n == "" || strings.ContainsAny(n, "/\\*") || strings.HasPrefix(n, ".") {
@@ -670,7 +670,7 @@ type approvalListResult struct {
 	Count     int           `json:"count"`
 }
 
-func (c *factoryAIClient) approvalList() (approvalListResult, error) {
+func (c *domainFactoryClient) approvalList() (approvalListResult, error) {
 	var res approvalListResult
 	err := c.call("approval.list", nil, &res)
 	return res, err
@@ -743,7 +743,7 @@ func buildPipelineConfig(bp *bpConfig, readiness readinessStatusResult, leads []
 	}
 
 	// Latest delivery per project (outbound.list rows are newest first on
-	// the wire): factory-ai outbound.transmit always resolves the project's
+	// the wire): domain-factory outbound.transmit always resolves the project's
 	// LATEST delivery row, so the transmit button wires only when that
 	// latest row is still pending (not accepted, no transmit receipt). An
 	// older pending row under a newer accepted/sent row is unreachable for
@@ -898,11 +898,11 @@ func latestRunPerStage(rows []runRow) map[string]pipelineRunOut {
 func pipelineStateFailure(w http.ResponseWriter, err error) {
 	var rpcErr *pipelineRPCError
 	if errors.As(err, &rpcErr) {
-		log.Printf("server: factory-ai state rpc failed: %v", err)
+		log.Printf("server: domain-factory state rpc failed: %v", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
 		return
 	}
-	log.Printf("server: factory-ai unreachable, serving offline pipeline state: %v", err)
+	log.Printf("server: domain-factory unreachable, serving offline pipeline state: %v", err)
 	writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 }
 
@@ -915,7 +915,7 @@ type pipelineBadInputError struct {
 func (e *pipelineBadInputError) Error() string { return e.err.Error() }
 
 // pipelineMutationError: mutations never get an offline fallback — 502 with
-// the factory-ai message (fail visible); locally rejected input is 400.
+// the domain-factory message (fail visible); locally rejected input is 400.
 func pipelineMutationError(w http.ResponseWriter, err error) {
 	var badInput *pipelineBadInputError
 	if errors.As(err, &badInput) {
@@ -930,8 +930,8 @@ func pipelineMutationError(w http.ResponseWriter, err error) {
 	serverError(w, err, http.StatusBadGateway)
 }
 
-func (s *Server) factoryAIEnabled() bool {
-	return s.factoryAI != nil && s.cfg != nil && s.cfg.FactoryAI.Enabled
+func (s *Server) domainFactoryEnabled() bool {
+	return s.domainFactory != nil && s.cfg != nil && s.cfg.DomainFactory.Enabled
 }
 
 // HANDLERS
@@ -940,46 +940,46 @@ func (s *Server) factoryAIEnabled() bool {
 // project.list + audit.query + approval.list into one PipelineConfig-shaped
 // snapshot.
 func (s *Server) handlePipelineState(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
-	cfgRaw, err := s.factoryAI.configGet()
+	cfgRaw, err := s.domainFactory.configGet()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	readiness, err := s.factoryAI.readinessStatus()
+	readiness, err := s.domainFactory.readinessStatus()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	leads, err := s.factoryAI.leadList()
+	leads, err := s.domainFactory.leadList()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	projects, err := s.factoryAI.projectList()
+	projects, err := s.domainFactory.projectList()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	eventsRes, err := s.factoryAI.auditQuery("project", "", 0, 1000)
+	eventsRes, err := s.domainFactory.auditQuery("project", "", 0, 1000)
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	approvals, err := s.factoryAI.approvalList()
+	approvals, err := s.domainFactory.approvalList()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	runsRes, err := s.factoryAI.runList("")
+	runsRes, err := s.domainFactory.runList("")
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
 	}
-	deliveries, err := s.factoryAI.outboundList("")
+	deliveries, err := s.domainFactory.outboundList("")
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
@@ -996,10 +996,10 @@ func (s *Server) handlePipelineState(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePipelineLeadSubmit proxies lead.create (idempotent on
-// source+external_ref) and returns the factory-ai result verbatim.
+// source+external_ref) and returns the domain-factory result verbatim.
 func (s *Server) handlePipelineLeadSubmit(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1017,7 +1017,7 @@ func (s *Server) handlePipelineLeadSubmit(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source is required"})
 		return
 	}
-	res, err := s.factoryAI.leadCreate(req.Source, req.ExternalRef, req.Title, req.Raw, req.Attachments)
+	res, err := s.domainFactory.leadCreate(req.Source, req.ExternalRef, req.Title, req.Raw, req.Attachments)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1030,8 +1030,8 @@ func (s *Server) handlePipelineLeadSubmit(w http.ResponseWriter, r *http.Request
 // project creation only (Ruling 7): reject/lose on a lead without a project
 // is an honest 400 pointing at project ops.
 func (s *Server) handlePipelineLeadOp(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1044,7 +1044,7 @@ func (s *Server) handlePipelineLeadOp(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	switch req.Op {
 	case "project":
-		res, err := s.factoryAI.projectCreate(id)
+		res, err := s.domainFactory.projectCreate(id)
 		if err != nil {
 			pipelineMutationError(w, err)
 			return
@@ -1052,7 +1052,7 @@ func (s *Server) handlePipelineLeadOp(w http.ResponseWriter, r *http.Request) {
 		log.Printf("server: pipeline project created lead=%s code=%s", id, res.Code)
 		writeJSON(w, http.StatusOK, res)
 	case "reject", "lose":
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("op %q is not available on a bare lead: factory-ai M0 leads stay in intake — create the project first, then transition the project (reject/lose)", req.Op)})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("op %q is not available on a bare lead: domain-factory M0 leads stay in intake — create the project first, then transition the project (reject/lose)", req.Op)})
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown op %q (supported: project)", req.Op)})
 	}
@@ -1060,7 +1060,7 @@ func (s *Server) handlePipelineLeadOp(w http.ResponseWriter, r *http.Request) {
 
 // ensureOpenStage implements Ruling 9: project.create opens no stage run, so
 // an active project with no open run is first transitioned to the first
-// declared stage (factory-ai accepts a first-stage to_state as the first
+// declared stage (domain-factory accepts a first-stage to_state as the first
 // transition on a fresh project) before any gate leg runs. ok=false means
 // the project still has no open stage (terminal status or an empty stage
 // list) and the caller fails visible; a transition error is returned as-is.
@@ -1069,7 +1069,7 @@ func (s *Server) ensureOpenStage(bp *bpConfig, proj *projectRow, code string) (s
 		return "", bpStage{}, false, nil
 	}
 	first := bp.Stages[0].ID
-	if _, err := s.factoryAI.projectTransition(proj.ID, first, "auto-start first stage via console"); err != nil {
+	if _, err := s.domainFactory.projectTransition(proj.ID, first, "auto-start first stage via console"); err != nil {
 		return "", bpStage{}, false, err
 	}
 	log.Printf("server: pipeline project auto-started code=%s -> %s", code, first)
@@ -1085,8 +1085,8 @@ func (s *Server) ensureOpenStage(bp *bpConfig, proj *projectRow, code string) (s
 // project at the first declared stage first (Ruling 9). reject = terminal
 // project.transition. review = review.submit only.
 func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1102,13 +1102,13 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := r.PathValue("id")
-	cfgRaw, err := s.factoryAI.configGet()
+	cfgRaw, err := s.domainFactory.configGet()
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
 	}
 	bp := parseBPConfig(cfgRaw)
-	projects, err := s.factoryAI.projectList()
+	projects, err := s.domainFactory.projectList()
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1121,10 +1121,10 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if proj == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found in factory-ai", code)})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found in domain-factory", code)})
 		return
 	}
-	eventsRes, err := s.factoryAI.auditQuery("project", proj.ID, 0, 1000)
+	eventsRes, err := s.domainFactory.auditQuery("project", proj.ID, 0, 1000)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1171,7 +1171,7 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			leadID := projectLeadID(eventsRes.Events)
 			path, err := resolveGateArtifact(leg.spec, proj.Code, leadID, req.Artifact)
 			// Unpatterned legs (G0 screen-accept) bind to the stage's review
-			// artifact — the file factory-ai hashes for the gate — which
+			// artifact — the file domain-factory hashes for the gate — which
 			// the daemon writes under the project docs.
 			if err != nil && req.Artifact == "" && leg.spec.pattern == "" {
 				if p, ok := stageReviewArtifactPath(proj.Code, stage); ok {
@@ -1193,7 +1193,7 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			// mismatch on the wrong output was a bare "binding mismatch"
 			// with no pointer).
 			bound = append(bound, fmt.Sprintf("%s -> %s", leg.spec.action, filepath.Base(path)))
-			approvalID, err := s.factoryAI.approvalRequest(leg.spec.action, hash, leg.spec.action, proj.ID)
+			approvalID, err := s.domainFactory.approvalRequest(leg.spec.action, hash, leg.spec.action, proj.ID)
 			if err != nil {
 				pipelineMutationError(w, err)
 				return
@@ -1206,28 +1206,28 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			if trimmed := strings.TrimSpace(req.Price); trimmed != "" && leg.id == firstActionGateID(stage) {
 				priceOverride = &trimmed
 			}
-			if _, err := s.factoryAI.approvalDecide(approvalID, "approve", priceOverride); err != nil {
+			if _, err := s.domainFactory.approvalDecide(approvalID, "approve", priceOverride); err != nil {
 				pipelineMutationError(w, err)
 				return
 			}
 		}
 		next := nextStageID(bp.Stages, openStage)
-		tr, err := s.factoryAI.projectTransition(proj.ID, next, "gate approved via console")
+		tr, err := s.domainFactory.projectTransition(proj.ID, next, "gate approved via console")
 		if err != nil && strings.Contains(err.Error(), "G5b") {
 			// "确认交付" is the operator recording that the customer took
 			// the delivery: fill in the draft + acceptance rows G5b wants
 			// instead of dead-ending on a gate the inbox can't satisfy.
 			if strings.Contains(err.Error(), "no delivery row") {
-				if _, derr := s.factoryAI.outboundSend(proj.ID, "email", "delivery-package.md"); derr != nil {
+				if _, derr := s.domainFactory.outboundSend(proj.ID, "email", "delivery-package.md"); derr != nil {
 					pipelineMutationError(w, derr)
 					return
 				}
 			}
-			if _, aerr := s.factoryAI.outboundAccept(proj.ID); aerr != nil {
+			if _, aerr := s.domainFactory.outboundAccept(proj.ID); aerr != nil {
 				pipelineMutationError(w, aerr)
 				return
 			}
-			tr, err = s.factoryAI.projectTransition(proj.ID, next, "gate approved via console")
+			tr, err = s.domainFactory.projectTransition(proj.ID, next, "gate approved via console")
 		}
 		if err != nil {
 			// The approval is already committed; the run is now blocked and
@@ -1243,12 +1243,12 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		out := map[string]any{"ok": true, "notice": notice, "stage": tr.CurrentStage}
 		writeJSON(w, http.StatusOK, out)
 	case "reject":
-		if _, err := s.factoryAI.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
+		if _, err := s.domainFactory.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
 			pipelineMutationError(w, err)
 			return
 		}
 		log.Printf("server: pipeline project rejected code=%s", code)
-		// Terminal rejection is irreversible in factory-ai M0 (no requote
+		// Terminal rejection is irreversible in domain-factory M0 (no requote
 		// transition) — the notice must say so (review-wave Important fix).
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
@@ -1303,7 +1303,7 @@ func (s *Server) submitGateReview(ctx context.Context, bp *bpConfig, stage bpSta
 	}
 	var rv *stageReview
 	if verdict == "" {
-		// factory-ai evaluates review gates fail-closed across every row for
+		// domain-factory evaluates review gates fail-closed across every row for
 		// the current artifact hash: once a hash has a fail verdict, it can
 		// never pass without producing a new version. Return the recorded
 		// failure immediately instead of burning tokens or tripping gate.failed.
@@ -1316,7 +1316,7 @@ func (s *Server) submitGateReview(ctx context.Context, bp *bpConfig, stage bpSta
 		}
 		rv, verdict = &got, got.Verdict
 	}
-	res, err := s.factoryAI.reviewSubmit(proj.ID, stage.ID, name, verdict, reviewer)
+	res, err := s.domainFactory.reviewSubmit(proj.ID, stage.ID, name, verdict, reviewer)
 	if err != nil {
 		return nil, err
 	}
@@ -1325,7 +1325,7 @@ func (s *Server) submitGateReview(ctx context.Context, bp *bpConfig, stage bpSta
 }
 
 // nextStageID returns the stage after current in declared order, or
-// "archived" when the open run is the last declared stage (factory-ai's
+// "archived" when the open run is the last declared stage (domain-factory's
 // archive transition).
 func nextStageID(stages []bpStage, current string) string {
 	for i, st := range stages {
@@ -1342,12 +1342,12 @@ func nextStageID(stages []bpStage, current string) string {
 // handlePipelineProjectAudit passes the project event trail through for the
 // task detail pane.
 func (s *Server) handlePipelineProjectAudit(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.auditQuery("project", id, 0, 0)
+	res, err := s.domainFactory.auditQuery("project", id, 0, 0)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1358,9 +1358,9 @@ func (s *Server) handlePipelineProjectAudit(w http.ResponseWriter, r *http.Reque
 // M1 DISPATCH / OUTBOUND HANDLERS
 
 // resolveProjectByCode maps a project code (ai-XXXX, the console-side task
-// id) onto its factory-ai project row; 404 when unknown.
+// id) onto its domain-factory project row; 404 when unknown.
 func (s *Server) resolveProjectByCode(code string) (*projectRow, error) {
-	projects, err := s.factoryAI.projectList()
+	projects, err := s.domainFactory.projectList()
 	if err != nil {
 		return nil, err
 	}
@@ -1379,18 +1379,18 @@ func (s *Server) resolveProjectByCode(code string) (*projectRow, error) {
 // instead of falling through to the SPA 404.
 func (s *Server) handlePipelineTaskRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusGone, map[string]string{
-		"error": "run dispatch is retired: the cowork ring drives agent-studio members directly; this console no longer dispatches factory-ai runs",
+		"error": "run dispatch is retired: the cowork ring drives agent-studio members directly; this console no longer dispatches domain-factory runs",
 		"code":  "run_dispatch_retired",
 	})
 }
 
 // handlePipelineProjectOutbound proxies outbound.send (M1): body {artifact},
-// route id is the factory-ai project id (same convention as the audit route).
-// Channel defaults to email — the only transport factory-ai M1 renders drafts
+// route id is the domain-factory project id (same convention as the audit route).
+// Channel defaults to email — the only transport domain-factory M1 renders drafts
 // for. Nothing is ever sent: the daemon writes an .eml draft (sent=false).
 func (s *Server) handlePipelineProjectOutbound(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1410,7 +1410,7 @@ func (s *Server) handlePipelineProjectOutbound(w http.ResponseWriter, r *http.Re
 		channel = "email"
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.outboundSend(id, channel, req.Artifact)
+	res, err := s.domainFactory.outboundSend(id, channel, req.Artifact)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1420,15 +1420,15 @@ func (s *Server) handlePipelineProjectOutbound(w http.ResponseWriter, r *http.Re
 }
 
 // handlePipelineProjectAccept proxies outbound.accept (M1): records customer
-// acceptance on the project's latest delivery row. Route id is the factory-ai
+// acceptance on the project's latest delivery row. Route id is the domain-factory
 // project id; the acceptance record passes through verbatim.
 func (s *Server) handlePipelineProjectAccept(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.outboundAccept(id)
+	res, err := s.domainFactory.outboundAccept(id)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1439,17 +1439,17 @@ func (s *Server) handlePipelineProjectAccept(w http.ResponseWriter, r *http.Requ
 
 // handlePipelineProjectTransmit proxies outbound.transmit (M2): performs the
 // real send for the project's latest pending delivery. Route id is the
-// factory-ai project id; body is empty. A sent=false/draft_mode=true result is
+// domain-factory project id; body is empty. A sent=false/draft_mode=true result is
 // the normal sidecar-unavailable fallback and passes through as 200 — the
 // browser notice says so; refusal (approval missing, hash drift, duplicate)
 // is a daemon RPC error surfaced as 502, fail visible.
 func (s *Server) handlePipelineProjectTransmit(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.outboundTransmit(id)
+	res, err := s.domainFactory.outboundTransmit(id)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1461,16 +1461,16 @@ func (s *Server) handlePipelineProjectTransmit(w http.ResponseWriter, r *http.Re
 // handlePipelineProjectResume proxies project.resume (M3a): clears the
 // paused overlay of the project's open stage run after a budget cap trip
 // (overlay only — projects.status untouched, no auto re-dispatch). Route id
-// is the factory-ai project id; body is empty. Refusals (unknown project, run
+// is the domain-factory project id; body is empty. Refusals (unknown project, run
 // not paused, inactive project) are daemon RPC errors surfaced as 502, fail
 // visible.
 func (s *Server) handlePipelineProjectResume(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.projectResume(id)
+	res, err := s.domainFactory.projectResume(id)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1486,11 +1486,11 @@ func (s *Server) handlePipelineProjectResume(w http.ResponseWriter, r *http.Requ
 // completed). Read endpoint: same failure shape as the state snapshot
 // (daemon RPC error -> 502, transport failure -> offline envelope 200).
 func (s *Server) handlePipelineReports(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
-	res, err := s.factoryAI.reportList()
+	res, err := s.domainFactory.reportList()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
@@ -1503,12 +1503,12 @@ func (s *Server) handlePipelineReports(w http.ResponseWriter, r *http.Request) {
 // visible): an unknown id or a drifting stored path is a daemon error
 // surfaced as 502, never silently degraded to empty content.
 func (s *Server) handlePipelineReportGet(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.reportGet(id)
+	res, err := s.domainFactory.reportGet(id)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1519,7 +1519,7 @@ func (s *Server) handlePipelineReportGet(w http.ResponseWriter, r *http.Request)
 // M3a TASK 6: PROJECT RETRO
 
 // handlePipelineProjectRetro proxies retro.get — one archived project's
-// quote-vs-actual retro. Route id is the factory-ai project id (same
+// quote-vs-actual retro. Route id is the domain-factory project id (same
 // convention as the audit/outbound routes). Read leg shaped like the reports
 // read leg, with one difference: the -32000 business code means "no retro
 // for this project" (only archived projects record one) — a clean 404-style
@@ -1527,16 +1527,16 @@ func (s *Server) handlePipelineReportGet(w http.ResponseWriter, r *http.Request)
 // Other daemon RPC errors are 502 fail visible; a transport failure is the
 // offline envelope 200 (the panel must never show API data for demo data).
 func (s *Server) handlePipelineProjectRetro(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.retroGet(id)
+	res, err := s.domainFactory.retroGet(id)
 	if err != nil {
 		var rpcErr *pipelineRPCError
 		if !errors.As(err, &rpcErr) {
-			log.Printf("server: factory-ai unreachable, serving offline pipeline retro: %v", err)
+			log.Printf("server: domain-factory unreachable, serving offline pipeline retro: %v", err)
 			writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 			return
 		}
@@ -1545,7 +1545,7 @@ func (s *Server) handlePipelineProjectRetro(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": rpcErr.Message})
 			return
 		}
-		log.Printf("server: factory-ai retro rpc failed: %v", err)
+		log.Printf("server: domain-factory retro rpc failed: %v", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": rpcErr.Message})
 		return
 	}
@@ -1564,11 +1564,11 @@ const (
 // handlePipelineSourceBrowse proxies source.browse — one configured source's
 // rows (email tab = mailbox messages, other kinds = queue rows). Route id is
 // the config source NAME (rpc-sheet §4; the same string the state snapshot
-// emits as sources[].id — factory-ai keys its Sources map by name). Read leg
+// emits as sources[].id — domain-factory keys its Sources map by name). Read leg
 // shaped like the state snapshot: daemon RPC error -> 502 with the daemon
 // message, transport failure -> offline envelope 200 (never demo data as API).
 func (s *Server) handlePipelineSourceBrowse(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
@@ -1585,7 +1585,7 @@ func (s *Server) handlePipelineSourceBrowse(w http.ResponseWriter, r *http.Reque
 		limit = pipelineBrowseLimitMax
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.sourceBrowse(id, limit)
+	res, err := s.domainFactory.sourceBrowse(id, limit)
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
@@ -1598,8 +1598,8 @@ func (s *Server) handlePipelineSourceBrowse(w http.ResponseWriter, r *http.Reque
 // bad body and daemon RPC errors all fail visible (400/502), transport failure
 // included, so the 录取 button can never look like a silent success.
 func (s *Server) handlePipelineSourceIngest(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1610,7 +1610,7 @@ func (s *Server) handlePipelineSourceIngest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.sourceIngest(id, req.UID)
+	res, err := s.domainFactory.sourceIngest(id, req.UID)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1623,8 +1623,8 @@ func (s *Server) handlePipelineSourceIngest(w http.ResponseWriter, r *http.Reque
 // markup decision (accept/reject) on a browsed message. Mutation: never
 // degrades, same fail-visible contract as ingest.
 func (s *Server) handlePipelineSourceFeedback(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1650,7 +1650,7 @@ func (s *Server) handlePipelineSourceFeedback(w http.ResponseWriter, r *http.Req
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.sourceFeedback(id, req.ExternalRef, req.Decision, sourceFeedbackSnapshot{
+	res, err := s.domainFactory.sourceFeedback(id, req.ExternalRef, req.Decision, sourceFeedbackSnapshot{
 		Subject: req.Snapshot.Subject, FromAddr: req.Snapshot.FromAddr, Excerpt: req.Snapshot.Excerpt,
 	}, req.Ingest)
 	if err != nil {
@@ -1666,12 +1666,12 @@ func (s *Server) handlePipelineSourceFeedback(w http.ResponseWriter, r *http.Req
 // transport failure -> offline envelope 200 (proposal card simply does not
 // render).
 func (s *Server) handlePipelineSourceRulesPropose(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.sourceRulesPropose(id)
+	res, err := s.domainFactory.sourceRulesPropose(id)
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
@@ -1683,8 +1683,8 @@ func (s *Server) handlePipelineSourceRulesPropose(w http.ResponseWriter, r *http
 // the operator-approved rules into the source yaml. Mutation: never
 // degrades.
 func (s *Server) handlePipelineSourceRulesApply(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -1702,7 +1702,7 @@ func (s *Server) handlePipelineSourceRulesApply(w http.ResponseWriter, r *http.R
 		return
 	}
 	id := r.PathValue("id")
-	res, err := s.factoryAI.sourceRulesApply(id, req.Rules)
+	res, err := s.domainFactory.sourceRulesApply(id, req.Rules)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -1715,11 +1715,11 @@ func (s *Server) handlePipelineSourceRulesApply(w http.ResponseWriter, r *http.R
 // leg) — the P4 editor payload. Read leg: transport failure -> offline
 // envelope 200, daemon error -> 502 via pipelineStateFailure.
 func (s *Server) handlePipelineOutboundConfigGet(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
+	if !s.domainFactoryEnabled() {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "offline"})
 		return
 	}
-	res, err := s.factoryAI.outboundConfigGet()
+	res, err := s.domainFactory.outboundConfigGet()
 	if err != nil {
 		pipelineStateFailure(w, err)
 		return
@@ -1731,8 +1731,8 @@ func (s *Server) handlePipelineOutboundConfigGet(w http.ResponseWriter, r *http.
 // mutation) — the P4 editor save. Validation lives daemon-side; anything
 // that fails surfaces as 400/502, never degraded.
 func (s *Server) handlePipelineOutboundConfigUpdate(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req outboundConfigResult
@@ -1740,7 +1740,7 @@ func (s *Server) handlePipelineOutboundConfigUpdate(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
 	}
-	res, err := s.factoryAI.outboundConfigUpdate(req)
+	res, err := s.domainFactory.outboundConfigUpdate(req)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return

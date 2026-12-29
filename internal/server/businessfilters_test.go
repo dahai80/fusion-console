@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// fake factory-ai daemon that serves filter.get/filter.set (and records the
+// fake domain-factory daemon that serves filter.get/filter.set (and records the
 // set calls) — the console filter endpoints are thin proxies to it.
 func newFilterDaemon(t *testing.T) (*httptest.Server, *any, *int) {
 	t.Helper()
@@ -100,11 +100,11 @@ func newFilterDaemonWithExport(t *testing.T, rows []map[string]any) *httptest.Se
 	return base
 }
 
-func TestTeamBusinessFiltersProxyFactoryAI(t *testing.T) {
+func TestTeamBusinessFiltersProxyDomainFactory(t *testing.T) {
 	srv, stored, sets := newFilterDaemon(t)
 	t.Cleanup(srv.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(srv.URL)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
 
 	resp := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`)
 	if resp.Code != http.StatusOK {
@@ -165,10 +165,10 @@ func TestTeamBusinessFiltersValidation(t *testing.T) {
 	}
 }
 
-// The workbench read no longer filters locally: the factory-ai export comes
+// The workbench read no longer filters locally: the domain-factory export comes
 // back already narrowed, with hidden_count stating what the operator filter
 // hid (2026-12-28 incident: the filtered view read as the full pipeline).
-func TestTeamBusinessHiddenCountFromFactoryAIExport(t *testing.T) {
+func TestTeamBusinessHiddenCountFromDomainFactoryExport(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var env struct {
 			Method string `json:"method"`
@@ -184,7 +184,7 @@ func TestTeamBusinessHiddenCountFromFactoryAIExport(t *testing.T) {
 					"title": fmt.Sprintf("Lead %d", id), "collected_at": "2026-12-28T03:00:00Z",
 					"budget":   map[string]any{"minimum": max / 2, "maximum": max},
 					"currency": map[string]any{"code": "USD"},
-					"sources":  map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": fmt.Sprintf("lead-%d", id)}}},
+					"sources":  map[string]any{"platform": []map[string]any{{"source": "domain-factory", "lead_id": fmt.Sprintf("lead-%d", id)}}},
 				}
 			}
 			result = map[string]any{
@@ -201,7 +201,7 @@ func TestTeamBusinessHiddenCountFromFactoryAIExport(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(srv.URL)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
 
 	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=500")
 	if code != http.StatusOK {
@@ -212,7 +212,7 @@ func TestTeamBusinessHiddenCountFromFactoryAIExport(t *testing.T) {
 	}
 }
 
-func TestTeamBusinessStageStateFromFactoryAIExport(t *testing.T) {
+func TestTeamBusinessStageStateFromDomainFactoryExport(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var env struct {
 			Method string `json:"method"`
@@ -230,7 +230,7 @@ func TestTeamBusinessStageStateFromFactoryAIExport(t *testing.T) {
 						"record": map[string]any{
 							"canonical_id": "freelancer:9101", "project_id": 9101,
 							"title": "Quoted lead", "collected_at": "2026-12-29T03:00:00Z",
-							"sources": map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": "lead-1"}}},
+							"sources": map[string]any{"platform": []map[string]any{{"source": "domain-factory", "lead_id": "lead-1"}}},
 						},
 						"stage":         "quote_drafted",
 						"analysis_json": `{"fit_tier":"strong","summary":"fits"}`,
@@ -242,7 +242,7 @@ func TestTeamBusinessStageStateFromFactoryAIExport(t *testing.T) {
 						"record": map[string]any{
 							"canonical_id": "freelancer:9102", "project_id": 9102,
 							"title": "Rejected lead", "collected_at": "2026-12-29T04:00:00Z",
-							"sources": map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": "lead-2"}}},
+							"sources": map[string]any{"platform": []map[string]any{{"source": "domain-factory", "lead_id": "lead-2"}}},
 						},
 						"stage":       "rejected",
 						"reject_json": `{"reason":"low budget","last_stage":"analyzed"}`,
@@ -257,7 +257,7 @@ func TestTeamBusinessStageStateFromFactoryAIExport(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	s, cookie := newTeamOperationsServer(t, "")
-	s.factoryAI = testFactoryAIClient(srv.URL)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
 
 	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=500")
 	if code != http.StatusOK {

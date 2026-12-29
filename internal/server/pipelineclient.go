@@ -1,9 +1,9 @@
-// FactoryAI client: per-call JSON-RPC 2.0 proxy calls to the factory-ai
-// daemon. P7 cutover (factory-ai#27): the RPC plane rides the gateway's
-// registered /svc/factory-ai route (loopback TCP control plane) instead of
+// DomainFactory client: per-call JSON-RPC 2.0 proxy calls to the domain-factory
+// daemon. P7 cutover (domain-factory#27): the RPC plane rides the gateway's
+// registered /svc/domain-factory route (loopback TCP control plane) instead of
 // dialing the daemon UDS directly — one JSON-RPC request per HTTP POST, the
 // numeric error codes pass through verbatim. error.code is a JSON number on
-// the factory-ai wire, so pipelineRPCError decodes it as int — unlike the
+// the domain-factory wire, so pipelineRPCError decodes it as int — unlike the
 // internal/harness sidecar whose rpcError.Code is a string taxonomy.
 package server
 
@@ -23,22 +23,22 @@ import (
 )
 
 const (
-	factoryAICallTimeout = 10 * time.Second
+	domainFactoryCallTimeout = 10 * time.Second
 )
 
-// factoryAIHTTPClient is the shared transport for control-plane calls (no
-// streaming — one request, one response, bounded by factoryAICallTimeout).
-var factoryAIHTTPClient = &http.Client{Timeout: factoryAICallTimeout}
+// domainFactoryHTTPClient is the shared transport for control-plane calls (no
+// streaming — one request, one response, bounded by domainFactoryCallTimeout).
+var domainFactoryHTTPClient = &http.Client{Timeout: domainFactoryCallTimeout}
 
-// factoryAIClient issues per-call RPCs at the factory-ai daemon. Calls are
+// domainFactoryClient issues per-call RPCs at the domain-factory daemon. Calls are
 // serialized: the daemon serves its surface serially, so concurrent proxy
 // handlers would only queue at the upstream.
-type factoryAIClient struct {
+type domainFactoryClient struct {
 	mu  sync.Mutex
 	cfg *config.Config
 }
 
-// pipelineRPCError is a factory-ai JSON-RPC error response. Code carries the
+// pipelineRPCError is a domain-factory JSON-RPC error response. Code carries the
 // numeric error.code from the wire; method is filled by call() for the
 // Error() line.
 type pipelineRPCError struct {
@@ -48,34 +48,34 @@ type pipelineRPCError struct {
 }
 
 func (e *pipelineRPCError) Error() string {
-	return fmt.Sprintf("factory-ai rpc %s: code %d: %s", e.method, e.Code, e.Message)
+	return fmt.Sprintf("domain-factory rpc %s: code %d: %s", e.method, e.Code, e.Message)
 }
 
-// factoryAISocketPath resolves the daemon socket: FUSION_FACTORY_AI_SOCKET env
+// domainFactorySocketPath resolves the daemon socket: FUSION_DOMAIN_FACTORY_SOCKET env
 // first, then the config value, then the daemon's default layout. P7: only
 // the daemon lifecycle layer (health/start-stop) still dials the socket —
-// RPC traffic rides the gateway route via factoryAIURL.
-func factoryAISocketPath(cfg *config.Config) string {
-	if p := strings.TrimSpace(os.Getenv("FUSION_FACTORY_AI_SOCKET")); p != "" {
+// RPC traffic rides the gateway route via domainFactoryURL.
+func domainFactorySocketPath(cfg *config.Config) string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_DOMAIN_FACTORY_SOCKET")); p != "" {
 		return expandSocketPath(p)
 	}
-	if cfg != nil && strings.TrimSpace(cfg.FactoryAI.SocketPath) != "" {
-		return expandSocketPath(cfg.FactoryAI.SocketPath)
+	if cfg != nil && strings.TrimSpace(cfg.DomainFactory.SocketPath) != "" {
+		return expandSocketPath(cfg.DomainFactory.SocketPath)
 	}
-	return expandSocketPath(config.DefaultFactoryAISocketPath)
+	return expandSocketPath(config.DefaultDomainFactorySocketPath)
 }
 
-// factoryAIURL resolves the gateway control-plane endpoint for RPC calls:
-// FUSION_FACTORY_AI_URL env, then the config value, then the registered
+// domainFactoryURL resolves the gateway control-plane endpoint for RPC calls:
+// FUSION_DOMAIN_FACTORY_URL env, then the config value, then the registered
 // gateway service route.
-func factoryAIURL(cfg *config.Config) string {
-	if p := strings.TrimSpace(os.Getenv("FUSION_FACTORY_AI_URL")); p != "" {
+func domainFactoryURL(cfg *config.Config) string {
+	if p := strings.TrimSpace(os.Getenv("FUSION_DOMAIN_FACTORY_URL")); p != "" {
 		return p
 	}
-	if cfg != nil && strings.TrimSpace(cfg.FactoryAI.URL) != "" {
-		return cfg.FactoryAI.URL
+	if cfg != nil && strings.TrimSpace(cfg.DomainFactory.URL) != "" {
+		return cfg.DomainFactory.URL
 	}
-	return config.DefaultFactoryAIGatewayURL
+	return config.DefaultDomainFactoryGatewayURL
 }
 
 // expandSocketPath resolves a leading ~ against the user's home directory.
@@ -89,18 +89,18 @@ func expandSocketPath(p string) string {
 }
 
 // call performs one JSON-RPC 2.0 round trip over the gateway's registered
-// factory-ai route (P7 cutover): one request per HTTP POST body, one
+// domain-factory route (P7 cutover): one request per HTTP POST body, one
 // response per reply, numeric error codes passed through verbatim. No _auth
-// injection: factory-ai has no auth; the stored gateway key is presented so
+// injection: domain-factory has no auth; the stored gateway key is presented so
 // auth-enabled gateways accept the call. result may be nil when the caller
 // ignores the payload; RPC-level failures return *pipelineRPCError.
-func (c *factoryAIClient) call(method string, params any, result any) error {
-	if c.cfg == nil || !c.cfg.FactoryAI.Enabled {
-		return fmt.Errorf("factory-ai integration is not enabled (add a \"factory-ai\" section to config.json)")
+func (c *domainFactoryClient) call(method string, params any, result any) error {
+	if c.cfg == nil || !c.cfg.DomainFactory.Enabled {
+		return fmt.Errorf("domain-factory integration is not enabled (add a \"domain-factory\" section to config.json)")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	endpoint := factoryAIURL(c.cfg)
+	endpoint := domainFactoryURL(c.cfg)
 	if params == nil {
 		params = map[string]any{}
 	}
@@ -118,7 +118,7 @@ func (c *factoryAIClient) call(method string, params any, result any) error {
 	if key, kerr := config.GetAPIKey("gateway-key"); kerr == nil && key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := factoryAIHTTPClient.Do(req)
+	resp, err := domainFactoryHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("post %s to %s: %w", method, endpoint, err)
 	}
@@ -130,7 +130,7 @@ func (c *factoryAIClient) call(method string, params any, result any) error {
 	if resp.StatusCode != http.StatusOK {
 		// The daemon answers JSON-RPC errors with HTTP 200 and the gateway
 		// proxy passes them verbatim; any other status is transport-level.
-		return fmt.Errorf("factory-ai rpc %s via %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(payload)))
+		return fmt.Errorf("domain-factory rpc %s via %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(payload)))
 	}
 	var envelope struct {
 		ID     any             `json:"id"`
@@ -154,7 +154,7 @@ func (c *factoryAIClient) call(method string, params any, result any) error {
 	return nil
 }
 
-// leadRow mirrors factory-ai lead.list / lead.get rows (nullable columns
+// leadRow mirrors domain-factory lead.list / lead.get rows (nullable columns
 // surface as empty strings).
 type leadRow struct {
 	ID          string `json:"id"`
@@ -167,7 +167,7 @@ type leadRow struct {
 	UpdatedAt   string `json:"updated_at"`
 }
 
-// projectRow mirrors factory-ai project.list / project.get rows.
+// projectRow mirrors domain-factory project.list / project.get rows.
 type projectRow struct {
 	ID         string `json:"id"`
 	LeadID     string `json:"lead_id"`
@@ -301,7 +301,7 @@ type auditQueryResult struct {
 	NextAfterSeq int64        `json:"next_after_seq"`
 }
 
-// M1 outbound wire shapes. runRow mirrors factory-ai run.list rows
+// M1 outbound wire shapes. runRow mirrors domain-factory run.list rows
 // (newest first on the wire); outbound.accept returns a free-form acceptance
 // record, so it passes through as a generic map. Run dispatch is retired
 // (2026-12-29): the cowork ring drives agent-studio members directly.
@@ -351,7 +351,7 @@ type outboundTransmitResult struct {
 	DraftMode  bool   `json:"draft_mode"`
 }
 
-// outboundListRow mirrors one factory-ai outbound.list delivery row (newest
+// outboundListRow mirrors one domain-factory outbound.list delivery row (newest
 // first on the wire). approved is the G5a binding against the CURRENT
 // on-disk delivery-package.md hash — the same binding transmit re-checks.
 type outboundListRow struct {
@@ -370,7 +370,7 @@ type outboundListResult struct {
 }
 
 // M2 task 10: weekly commercial report wire shapes. reportListRow mirrors
-// one factory-ai report.list row (sent_at empty until the self-send actually
+// one domain-factory report.list row (sent_at empty until the self-send actually
 // completed); reportGet returns the stored markdown back.
 type reportListRow struct {
 	ID          string `json:"id"`
@@ -391,7 +391,7 @@ type reportGetResult struct {
 }
 
 // M3a task 6: retro.get wire shapes. retroSpend mirrors the per-project
-// token actual (costs table sums); retroRow mirrors the factory-ai retro.get
+// token actual (costs table sums); retroRow mirrors the domain-factory retro.get
 // retro object. Missing-data sentinels: QuotePrice "" = no approved price
 // recorded, ActualCost 0 = no money actual recorded, VariancePct nil = not
 // computable, zero token actuals = token data missing upstream (#826) —
@@ -416,13 +416,13 @@ type retroGetResult struct {
 	Retro *retroRow `json:"retro"`
 }
 
-func (c *factoryAIClient) runList(projectID string) (runListResult, error) {
+func (c *domainFactoryClient) runList(projectID string) (runListResult, error) {
 	var res runListResult
 	err := c.call("run.list", runListParams{ProjectID: projectID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) outboundSend(projectID, channel, payloadRef string) (outboundSendResult, error) {
+func (c *domainFactoryClient) outboundSend(projectID, channel, payloadRef string) (outboundSendResult, error) {
 	var res outboundSendResult
 	err := c.call("outbound.send", outboundSendParams{
 		ProjectID: projectID, Channel: channel, PayloadRef: payloadRef,
@@ -430,37 +430,37 @@ func (c *factoryAIClient) outboundSend(projectID, channel, payloadRef string) (o
 	return res, err
 }
 
-func (c *factoryAIClient) outboundAccept(projectID string) (map[string]any, error) {
+func (c *domainFactoryClient) outboundAccept(projectID string) (map[string]any, error) {
 	res := map[string]any{}
 	err := c.call("outbound.accept", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) outboundTransmit(projectID string) (outboundTransmitResult, error) {
+func (c *domainFactoryClient) outboundTransmit(projectID string) (outboundTransmitResult, error) {
 	var res outboundTransmitResult
 	err := c.call("outbound.transmit", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) outboundList(projectID string) (outboundListResult, error) {
+func (c *domainFactoryClient) outboundList(projectID string) (outboundListResult, error) {
 	var res outboundListResult
 	err := c.call("outbound.list", map[string]any{"project_id": projectID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) reportList() (reportListResult, error) {
+func (c *domainFactoryClient) reportList() (reportListResult, error) {
 	var res reportListResult
 	err := c.call("report.list", nil, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) reportGet(id string) (reportGetResult, error) {
+func (c *domainFactoryClient) reportGet(id string) (reportGetResult, error) {
 	var res reportGetResult
 	err := c.call("report.get", map[string]any{"id": id}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) retroGet(projectID string) (retroGetResult, error) {
+func (c *domainFactoryClient) retroGet(projectID string) (retroGetResult, error) {
 	var res retroGetResult
 	err := c.call("retro.get", map[string]any{"project_id": projectID}, &res)
 	return res, err
@@ -473,7 +473,7 @@ type projectCostSummary struct {
 	Recorded  bool
 }
 
-func (c *factoryAIClient) costsReport() (map[string]projectCostSummary, error) {
+func (c *domainFactoryClient) costsReport() (map[string]projectCostSummary, error) {
 	var raw struct {
 		Rows json.RawMessage `json:"rows"`
 	}
@@ -536,13 +536,13 @@ type sourceIngestResult struct {
 	Created bool   `json:"created"`
 }
 
-func (c *factoryAIClient) sourceBrowse(source string, limit int) (sourceBrowseResult, error) {
+func (c *domainFactoryClient) sourceBrowse(source string, limit int) (sourceBrowseResult, error) {
 	var res sourceBrowseResult
 	err := c.call("source.browse", sourceBrowseParams{Source: source, Limit: limit}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) sourceIngest(source string, uid int64) (sourceIngestResult, error) {
+func (c *domainFactoryClient) sourceIngest(source string, uid int64) (sourceIngestResult, error) {
 	var res sourceIngestResult
 	err := c.call("source.ingest", sourceIngestParams{Source: source, UID: uid}, &res)
 	return res, err
@@ -570,7 +570,7 @@ type sourceFeedbackResult struct {
 	Created    bool   `json:"created"`
 }
 
-func (c *factoryAIClient) sourceFeedback(source, externalRef, decision string, snap sourceFeedbackSnapshot, ingest bool) (sourceFeedbackResult, error) {
+func (c *domainFactoryClient) sourceFeedback(source, externalRef, decision string, snap sourceFeedbackSnapshot, ingest bool) (sourceFeedbackResult, error) {
 	var res sourceFeedbackResult
 	err := c.call("source.feedback", sourceFeedbackParams{
 		Source: source, ExternalRef: externalRef, Decision: decision,
@@ -587,7 +587,7 @@ type sourceRulesProposeResult struct {
 	BasedOn json.RawMessage `json:"based_on"`
 }
 
-func (c *factoryAIClient) sourceRulesPropose(source string) (sourceRulesProposeResult, error) {
+func (c *domainFactoryClient) sourceRulesPropose(source string) (sourceRulesProposeResult, error) {
 	var res sourceRulesProposeResult
 	err := c.call("source.rules.propose", map[string]any{"source": source}, &res)
 	return res, err
@@ -606,7 +606,7 @@ type sourceRulesApplyResult struct {
 	Applied int `json:"applied"`
 }
 
-func (c *factoryAIClient) sourceRulesApply(source string, rules []struct {
+func (c *domainFactoryClient) sourceRulesApply(source string, rules []struct {
 	Field   string `json:"field"`
 	Matches string `json:"matches"`
 }) (sourceRulesApplyResult, error) {
@@ -637,7 +637,7 @@ type outboundReportWire struct {
 	Interval   string `json:"interval"`
 }
 
-func (c *factoryAIClient) outboundConfigGet() (outboundConfigResult, error) {
+func (c *domainFactoryClient) outboundConfigGet() (outboundConfigResult, error) {
 	var res outboundConfigResult
 	err := c.call("outbound.config.get", nil, &res)
 	return res, err
@@ -645,15 +645,15 @@ func (c *factoryAIClient) outboundConfigGet() (outboundConfigResult, error) {
 
 // outboundConfigUpdate posts the edited fields (validated server-side by
 // the daemon; a daemon validation error is a 502 fail-visible).
-func (c *factoryAIClient) outboundConfigUpdate(p outboundConfigResult) (outboundConfigResult, error) {
+func (c *domainFactoryClient) outboundConfigUpdate(p outboundConfigResult) (outboundConfigResult, error) {
 	var res outboundConfigResult
 	err := c.call("outbound.config.update", p, &res)
 	return res, err
 }
 
 // configGet returns the daemon's whole config (PascalCase keys — the
-// factory-ai config struct has no json tags on the wire).
-func (c *factoryAIClient) configGet() (map[string]any, error) {
+// domain-factory config struct has no json tags on the wire).
+func (c *domainFactoryClient) configGet() (map[string]any, error) {
 	res := map[string]any{}
 	if err := c.call("config.get", nil, &res); err != nil {
 		return nil, err
@@ -661,19 +661,19 @@ func (c *factoryAIClient) configGet() (map[string]any, error) {
 	return res, nil
 }
 
-func (c *factoryAIClient) readinessStatus() (readinessStatusResult, error) {
+func (c *domainFactoryClient) readinessStatus() (readinessStatusResult, error) {
 	var res readinessStatusResult
 	err := c.call("readiness.status", nil, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) leadList() ([]leadRow, error) {
+func (c *domainFactoryClient) leadList() ([]leadRow, error) {
 	var res []leadRow
 	err := c.call("lead.list", nil, &res)
 	return res, err
 }
 
-// leadRawResult mirrors the factory-ai lead.raw result: the verbatim
+// leadRawResult mirrors the domain-factory lead.raw result: the verbatim
 // intake payload of one lead with its hash and tree-relative path.
 type leadRawResult struct {
 	ID        string `json:"id"`
@@ -682,13 +682,13 @@ type leadRawResult struct {
 	Raw       string `json:"raw"`
 }
 
-func (c *factoryAIClient) leadRaw(id string) (leadRawResult, error) {
+func (c *domainFactoryClient) leadRaw(id string) (leadRawResult, error) {
 	var res leadRawResult
 	err := c.call("lead.raw", map[string]any{"id": id}, &res)
 	return res, err
 }
 
-// leadExportRow mirrors the factory-ai lead.export row: one lead with its
+// leadExportRow mirrors the domain-factory lead.export row: one lead with its
 // already-mapped evidence record (nil record = no exportable mapping).
 type leadExportRow struct {
 	ID          string         `json:"id"`
@@ -708,7 +708,7 @@ type leadExportRow struct {
 	RejectJSON   string `json:"reject_json,omitempty"`
 }
 
-// leadExportResult mirrors the factory-ai lead.export result: the mapped
+// leadExportResult mirrors the domain-factory lead.export result: the mapped
 // rows already narrowed by the daemon-side operator budget filter, plus the
 // count of rows the filter hid (surfaced as hidden_by_filter, 2026-12-28
 // incident: a filtered view must never read as the full pipeline).
@@ -717,19 +717,19 @@ type leadExportResult struct {
 	HiddenCount int             `json:"hidden_count"`
 }
 
-func (c *factoryAIClient) leadExport() (leadExportResult, error) {
+func (c *domainFactoryClient) leadExport() (leadExportResult, error) {
 	var res leadExportResult
 	err := c.call("lead.export", nil, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) projectList() ([]projectRow, error) {
+func (c *domainFactoryClient) projectList() ([]projectRow, error) {
 	var res []projectRow
 	err := c.call("project.list", nil, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) leadCreate(source, externalRef, title, raw string, attachments map[string]string) (leadCreateResult, error) {
+func (c *domainFactoryClient) leadCreate(source, externalRef, title, raw string, attachments map[string]string) (leadCreateResult, error) {
 	var res leadCreateResult
 	err := c.call("lead.create", leadCreateParams{
 		Source: source, ExternalRef: externalRef, Title: title, Raw: raw, Attachments: attachments,
@@ -737,13 +737,13 @@ func (c *factoryAIClient) leadCreate(source, externalRef, title, raw string, att
 	return res, err
 }
 
-func (c *factoryAIClient) projectCreate(leadID string) (projectCreateResult, error) {
+func (c *domainFactoryClient) projectCreate(leadID string) (projectCreateResult, error) {
 	var res projectCreateResult
 	err := c.call("project.create", map[string]any{"lead_id": leadID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) projectTransition(projectID, toState, reason string) (projectTransitionResult, error) {
+func (c *domainFactoryClient) projectTransition(projectID, toState, reason string) (projectTransitionResult, error) {
 	var res projectTransitionResult
 	err := c.call("project.transition", projectTransitionParams{
 		ProjectID: projectID, ToState: toState, Reason: reason,
@@ -751,13 +751,13 @@ func (c *factoryAIClient) projectTransition(projectID, toState, reason string) (
 	return res, err
 }
 
-func (c *factoryAIClient) projectResume(projectID string) (projectResumeResult, error) {
+func (c *domainFactoryClient) projectResume(projectID string) (projectResumeResult, error) {
 	var res projectResumeResult
 	err := c.call("project.resume", projectResumeParams{ProjectID: projectID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) approvalRequest(subjectType, subjectHash, action, projectID string) (int64, error) {
+func (c *domainFactoryClient) approvalRequest(subjectType, subjectHash, action, projectID string) (int64, error) {
 	var res approvalRequestResult
 	err := c.call("approval.request", approvalRequestParams{
 		SubjectType: subjectType, SubjectHash: subjectHash, Action: action, ProjectID: projectID,
@@ -765,36 +765,36 @@ func (c *factoryAIClient) approvalRequest(subjectType, subjectHash, action, proj
 	return res.ID, err
 }
 
-func (c *factoryAIClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
+func (c *domainFactoryClient) approvalDecide(id int64, decision string, priceOverride *string) (approvalDecideResult, error) {
 	var res approvalDecideResult
 	err := c.call("approval.decide", approvalDecideParams{ID: id, Decision: decision, PriceOverride: priceOverride}, &res)
 	return res, err
 }
 
 // filterGet / filterSet proxy the operator budget filter that lives in the
-// factory-ai lead store (2026-12-28 boundary ruling: the rule belongs with
+// domain-factory lead store (2026-12-28 boundary ruling: the rule belongs with
 // the ledger; the console is a thin GUI proxy).
 type filterGetResult struct {
 	MinBudgetMax *float64 `json:"min_budget_max"`
 }
 
-func (c *factoryAIClient) filterGet() (filterGetResult, error) {
+func (c *domainFactoryClient) filterGet() (filterGetResult, error) {
 	var res filterGetResult
 	err := c.call("filter.get", nil, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) filterSet(minBudgetMax *float64) (filterGetResult, error) {
+func (c *domainFactoryClient) filterSet(minBudgetMax *float64) (filterGetResult, error) {
 	params := map[string]any{"min_budget_max": minBudgetMax}
 	var res filterGetResult
 	err := c.call("filter.set", params, &res)
 	return res, err
 }
 
-// stagePut upserts one lead's pipeline stage state in the factory-ai store
+// stagePut upserts one lead's pipeline stage state in the domain-factory store
 // (2026-12-29 boundary ruling: stage state is a business fact and lives
 // with the ledger; the console no longer keeps stage files as truth).
-func (c *factoryAIClient) stagePut(canonicalID, stage string, analysis, quote, reject json.RawMessage) error {
+func (c *domainFactoryClient) stagePut(canonicalID, stage string, analysis, quote, reject json.RawMessage) error {
 	params := map[string]any{"canonical_id": canonicalID, "stage": stage}
 	if len(analysis) > 0 {
 		params["analysis"] = analysis
@@ -808,7 +808,7 @@ func (c *factoryAIClient) stagePut(canonicalID, stage string, analysis, quote, r
 	return c.call("stage.put", params, nil)
 }
 
-// stageGetResult mirrors the factory-ai stage.get result (leadStageState).
+// stageGetResult mirrors the domain-factory stage.get result (leadStageState).
 type stageGetResult struct {
 	CanonicalID  string `json:"canonical_id"`
 	Stage        string `json:"stage"`
@@ -817,13 +817,13 @@ type stageGetResult struct {
 	RejectJSON   string `json:"reject_json"`
 }
 
-func (c *factoryAIClient) stageGet(canonicalID string) (stageGetResult, error) {
+func (c *domainFactoryClient) stageGet(canonicalID string) (stageGetResult, error) {
 	var res stageGetResult
 	err := c.call("stage.get", map[string]any{"canonical_id": canonicalID}, &res)
 	return res, err
 }
 
-func (c *factoryAIClient) reviewSubmit(projectID, stage, artifact, verdict, reviewer string) (reviewSubmitResult, error) {
+func (c *domainFactoryClient) reviewSubmit(projectID, stage, artifact, verdict, reviewer string) (reviewSubmitResult, error) {
 	var res reviewSubmitResult
 	err := c.call("review.submit", reviewSubmitParams{
 		ProjectID: projectID, Stage: stage, Artifact: artifact, Verdict: verdict, Reviewer: reviewer,
@@ -831,7 +831,7 @@ func (c *factoryAIClient) reviewSubmit(projectID, stage, artifact, verdict, revi
 	return res, err
 }
 
-func (c *factoryAIClient) auditQuery(entity, entityID string, afterSeq int64, limit int) (auditQueryResult, error) {
+func (c *domainFactoryClient) auditQuery(entity, entityID string, afterSeq int64, limit int) (auditQueryResult, error) {
 	var res auditQueryResult
 	err := c.call("audit.query", auditQueryParams{
 		Entity: entity, EntityID: entityID, AfterSeq: afterSeq, Limit: limit,

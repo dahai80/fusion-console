@@ -472,7 +472,7 @@ func businessArtifactBasename(canonicalID string) (string, bool) {
 }
 
 // businessArtifactIdentity normalizes a canonical id so legacy snapshot
-// records and factory-ai export rows compare equal across the vocabulary
+// records and domain-factory export rows compare equal across the vocabulary
 // drift (freelancer:40861660 vs freelancer_40861660).
 func businessArtifactIdentity(canonicalID string) string {
 	if base, ok := businessArtifactBasename(canonicalID); ok {
@@ -673,7 +673,7 @@ func readBusinessQuote(root, canonicalID string) *businessQuote {
 type businessLeadRecordSource func() (records []map[string]any, state string, warnings []string, hidden int)
 
 // legacyEvidenceRecordSource scans the legacy unified_leads.jsonl
-// snapshot. It is the offline fallback when the factory-ai daemon cannot
+// snapshot. It is the offline fallback when the domain-factory daemon cannot
 // answer lead.export.
 func legacyEvidenceRecordSource(root string) businessLeadRecordSource {
 	return func() ([]map[string]any, string, []string, int) {
@@ -729,18 +729,18 @@ func legacyEvidenceRecordSource(root string) businessLeadRecordSource {
 	}
 }
 
-// businessLeadRecords prefers the factory-ai daemon's lead.export (the
+// businessLeadRecords prefers the domain-factory daemon's lead.export (the
 // single lead store, one RPC per read) and degrades to the last synced
 // evidence snapshot when the daemon is unreachable, so an outage shows
 // stale real data instead of an empty workbench. The export comes back
 // already narrowed by the daemon-side operator budget filter; the fourth
 // return carries the rows the filter hid (hidden_by_filter).
 func (s *Server) businessLeadRecords() businessLeadRecordSource {
-	if s.factoryAI == nil || !s.factoryAI.cfg.FactoryAI.Enabled {
+	if s.domainFactory == nil || !s.domainFactory.cfg.DomainFactory.Enabled {
 		return legacyEvidenceRecordSource(s.cfg.Server.DataDir)
 	}
 	return func() ([]map[string]any, string, []string, int) {
-		export, err := s.factoryAI.leadExport()
+		export, err := s.domainFactory.leadExport()
 		if err == nil {
 			records := make([]map[string]any, 0, len(export.Rows))
 			for _, row := range export.Rows {
@@ -764,10 +764,10 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 				}
 				records = append(records, row.Record)
 			}
-			log.Printf("server: business projection read %d lead(s) from factory-ai (%d hidden by the operator filter)", len(records), export.HiddenCount)
+			log.Printf("server: business projection read %d lead(s) from domain-factory (%d hidden by the operator filter)", len(records), export.HiddenCount)
 			return records, "daemon", nil, export.HiddenCount
 		}
-		log.Printf("server: business projection unavailable, factory-ai export failed: %v", err)
+		log.Printf("server: business projection unavailable, domain-factory export failed: %v", err)
 		return []map[string]any{}, "offline", []string{"Factory-ai is unreachable; the workbench shows no leads instead of stale snapshot data"}, 0
 	}
 }
@@ -836,7 +836,7 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 	}
 	for idx := range response.Leads {
 		// Stage state rides the export row (_stage_state, ea5fc7d cutover):
-		// the factory-ai lead_stage_state table is the only pipeline-state
+		// the domain-factory lead_stage_state table is the only pipeline-state
 		// authority; console stage files are retired.
 		if state := stageStateOf(leadRecords, response.Leads[idx].CanonicalID); state != nil {
 			if analysis, ok := state["analysis"].(json.RawMessage); ok {
@@ -1491,12 +1491,12 @@ type businessReworkResponse struct {
 }
 
 func (s *Server) businessLeadStageFor(canonicalID string) (string, error) {
-	// 2026-12-29 cutover: the factory-ai lead_stage_state table is the
+	// 2026-12-29 cutover: the domain-factory lead_stage_state table is the
 	// stage authority. Any stage.get failure (transport or unknown lead)
 	// falls back to the legacy stage files so integration-disabled
 	// installs and not-yet-migrated leads keep working.
-	if s.factoryAI != nil && s.factoryAI.cfg.FactoryAI.Enabled {
-		if state, err := s.factoryAI.stageGet(canonicalID); err == nil && state.Stage != "" {
+	if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
+		if state, err := s.domainFactory.stageGet(canonicalID); err == nil && state.Stage != "" {
 			return state.Stage, nil
 		} else if err != nil {
 			log.Printf("server: business stage.get unavailable canonical=%s err=%v (legacy stage-file fallback)", canonicalID, err)
@@ -1683,10 +1683,10 @@ func (s *Server) handleTeamBusinessRework(w http.ResponseWriter, r *http.Request
 
 // handleTeamBusinessLeadDispatch is the Business page per-lead ring trigger.
 // GUI only (operator architecture 2026-12-28): the console binds the lead to
-// a factory-ai project (idempotent — project.create has no dedupe, so an
+// a domain-factory project (idempotent — project.create has no dedupe, so an
 // existing project for the lead is reused) and forwards one factory_ring
 // dispatch to cowork carrying project_id/lead_id/studio_team. All business
-// logic stays in factory-ai/cowork; the console stores nothing.
+// logic stays in domain-factory/cowork; the console stores nothing.
 func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.Request) {
 	if !s.requireCowork(w) {
 		return
@@ -1706,9 +1706,9 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "canonical_id required"})
 		return
 	}
-	rows, err := s.factoryAI.leadExport()
+	rows, err := s.domainFactory.leadExport()
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai lead export failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory lead export failed: " + err.Error()})
 		return
 	}
 	var lead *leadExportRow
@@ -1719,12 +1719,12 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 		}
 	}
 	if lead == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "lead not found in factory-ai export: " + canonicalID, "code": "lead_not_found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "lead not found in domain-factory export: " + canonicalID, "code": "lead_not_found"})
 		return
 	}
-	projects, err := s.factoryAI.projectList()
+	projects, err := s.domainFactory.projectList()
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai project list failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory project list failed: " + err.Error()})
 		return
 	}
 	projectID := ""
@@ -1735,13 +1735,13 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 		}
 	}
 	if projectID == "" {
-		created, err := s.factoryAI.projectCreate(lead.ID)
+		created, err := s.domainFactory.projectCreate(lead.ID)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai project create failed: " + err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory project create failed: " + err.Error()})
 			return
 		}
 		projectID = created.ID
-		log.Printf("server: business lead bound to new factory-ai project canonical=%s lead=%s project=%s", canonicalID, lead.ID, projectID)
+		log.Printf("server: business lead bound to new domain-factory project canonical=%s lead=%s project=%s", canonicalID, lead.ID, projectID)
 	}
 	res, err := s.cowork.dispatch(workflowID, map[string]any{
 		"project_ref": canonicalID,
@@ -1761,14 +1761,14 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]string{"job_id": res.JobID, "project_id": projectID, "run_state": res.RunState})
 }
 
-// handleTeamBusinessGatesPending proxies the factory-ai approval store for
-// the Business page G1 card (2026-12-28: the G1 record lives in factory-ai,
+// handleTeamBusinessGatesPending proxies the domain-factory approval store for
+// the Business page G1 card (2026-12-28: the G1 record lives in domain-factory,
 // the cowork gate pause consumes its decision). Filter is server-side thin:
 // only pending quote-approve rows are surfaced; the console stores nothing.
 func (s *Server) handleTeamBusinessGatesPending(w http.ResponseWriter, r *http.Request) {
-	res, err := s.factoryAI.approvalList()
+	res, err := s.domainFactory.approvalList()
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai approval list failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory approval list failed: " + err.Error()})
 		return
 	}
 	pending := []approvalRow{}
@@ -1781,8 +1781,8 @@ func (s *Server) handleTeamBusinessGatesPending(w http.ResponseWriter, r *http.R
 }
 
 // handleTeamBusinessGateDecide forwards the human G1 decision into the
-// factory-ai approval store (approval.decide, CAS rowid via harness gates
-// when wired). Decision vocabulary is factory-ai's: approve | reject.
+// domain-factory approval store (approval.decide, CAS rowid via harness gates
+// when wired). Decision vocabulary is domain-factory's: approve | reject.
 func (s *Server) handleTeamBusinessGateDecide(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Decision string `json:"decision"`
@@ -1800,8 +1800,8 @@ func (s *Server) handleTeamBusinessGateDecide(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "gate id must be a positive approval rowid"})
 		return
 	}
-	if _, err := s.factoryAI.approvalDecide(id, req.Decision, nil); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "factory-ai approval decide failed: " + err.Error()})
+	if _, err := s.domainFactory.approvalDecide(id, req.Decision, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory approval decide failed: " + err.Error()})
 		return
 	}
 	log.Printf("server: business gate decided id=%d decision=%s", id, req.Decision)

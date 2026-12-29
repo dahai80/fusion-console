@@ -33,7 +33,7 @@ Self-hosted, local-first agent operations console in Go: browser and phone acces
 - [Everyday use](#everyday-use)
 - [Remote access from your phone](#remote-access-from-your-phone)
 - [Orchestration in depth](#orchestration-in-depth)
-- [Pipeline page (factory-ai integration)](#pipeline-page-factory-ai-integration)
+- [Pipeline page (domain-factory integration)](#pipeline-page-domain-factory-integration)
 - [Freelancer lead Scout](#freelancer-lead-scout)
 - [Configuration reference](#configuration-reference)
 - [Adding models to fusion-gateway by hand](#adding-models-to-fusion-gateway-by-hand)
@@ -154,19 +154,19 @@ switches pages, `n` starts a new chat.
   commit). Symlinked skills are never replaced; a same-name local skill is
   replaced only after you confirm.
 - **Dashboard** — the existing Overview keeps dispatch, worker and token-usage
-  views. **Projects** adds read-only cards for open factory-ai projects only:
+  views. **Projects** adds read-only cards for open domain-factory projects only:
   stage progress and recorded model costs. Closed, archived,
   rejected and unknown-status projects are excluded. Approved active-project quotes
-  and order counts remain unavailable until factory-ai exposes the read contract
-  tracked by factory-ai#19; the dashboard never substitutes archive retrospectives.
+  and order counts remain unavailable until domain-factory exposes the read contract
+  tracked by domain-factory#19; the dashboard never substitutes archive retrospectives.
   Received revenue and other
   costs have no authoritative source yet, so they, profit and margin show as
   unknown rather than zero. **Teams** adds read-only task progress, cumulative
   member token spend and recent runtime activity; **Failures** keeps the MAST
   failure log.
-- **Pipeline** — delivery-pipeline board backed by the local factory-ai daemon,
+- **Pipeline** — delivery-pipeline board backed by the local domain-factory daemon,
   always visible in the top bar;
-  see [Pipeline page (factory-ai integration)](#pipeline-page-factory-ai-integration).
+  see [Pipeline page (domain-factory integration)](#pipeline-page-domain-factory-integration).
   On the gate approval list: `j`/`k` move the selection, `Enter` opens,
   `a` approves, `r` rejects.
 - **Setup** — one surface for configuration: **Gateway** (status, keys, cloud
@@ -298,12 +298,12 @@ unattributed). When the correlation store is off or unreachable the bill
 says so and the console-side numbers stand alone; usage that cannot be
 correlated is never estimated.
 
-## Pipeline page (factory-ai integration)
+## Pipeline page (domain-factory integration)
 
-The **Pipeline** tab is a thin console proxy to the local factory-ai control
+The **Pipeline** tab is a thin console proxy to the local domain-factory control
 plane (the business delivery pipeline daemon, M0 baseline + M1 delivery
 loop; the daemon lives at
-[github.com/dahai80/factory-ai](https://github.com/dahai80/factory-ai) and
+[github.com/dahai80/domain-factory](https://github.com/dahai80/domain-factory) and
 is public). The console stores
 no pipeline
 state: every request is forwarded as JSON-RPC 2.0 over the daemon's Unix
@@ -316,18 +316,18 @@ PyPI and Homebrew and offers whichever is available), then 启动. Manual
 equivalents:
 
 ```bash
-pip install fusion-factory-ai        # wheels bundle the Go binary + sidecar (0.1.3+)
-brew install dahai80/fusion-mlx/factory-ai
-# or build from a workspace checkout: cd factory-ai && go build ./cmd/factory-ai
+pip install fusion-domain-factory        # wheels bundle the Go binary + sidecar (0.1.3+)
+brew install dahai80/fusion-mlx/domain-factory
+# or build from a workspace checkout: cd domain-factory && go build ./cmd/domain-factory
 ```
 
-First start seeds default config templates into `~/.fusion/factory-ai/config`
-(data dir override: `FUSION_FACTORY_AI_DIR`). The full wire contract (36
+First start seeds default config templates into `~/.fusion/domain-factory/config`
+(data dir override: `FUSION_DOMAIN_FACTORY_DIR`). The full wire contract (36
 JSON-RPC methods, framing and error semantics) is documented in the
-factory-ai repository's README — the console side (`pipelineclient.go`,
+domain-factory repository's README — the console side (`pipelineclient.go`,
 `pipelinehandlers.go`) is reviewable against it without any private repo.
 
-| Console route | factory-ai RPC | Purpose |
+| Console route | domain-factory RPC | Purpose |
 |---|---|---|
 | `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | Aggregated snapshot for the board |
 | `POST /api/pipeline/lead` | `lead.create` | Lead intake, including text attachments |
@@ -345,7 +345,7 @@ latest run status line (status + tokens spent). On S5, 出库草稿 renders an
 email draft from `delivery-package.md` (draft-only — nothing is ever sent,
 no SMTP in M1) and 确认验收 records customer acceptance. The state snapshot
 now includes `runs: {<stage>: {status, tokens_spent, error, summary}}`
-(newest run per stage). This requires a factory-ai daemon at M1 level
+(newest run per stage). This requires a domain-factory daemon at M1 level
 (`2eb37ca` or later, i.e. release v0.1.2+): `run.list` and the enriched
 `outbound.list` rows are part of the
 mandatory state aggregation, so an older daemon fails the state route (502)
@@ -353,12 +353,12 @@ instead of degrading.
 
 **Access and setup.** Pipeline is invite-only. Open the invite link
 (`/?pipeline_invite=<code>`) or paste the code on the locked page; the console
-verifies the Ed25519 signature offline and stores it as `factory_ai.invite`.
+verifies the Ed25519 signature offline and stores it as `domain_factory.invite`.
 Owners mint codes with `go run ./cmd/pipeline-invite -role admin|member -days <n>`
 (signing seed from `FUSION_PIPELINE_INVITE_KEY`). An admin code also opens the
 Settings → 邀请 tab, where that console mints, copies and removes member codes;
 a member code unlocks Pipeline only. After unlocking, a
-three-step wizard installs the pinned factory-ai engine (checksum-verified
+three-step wizard installs the pinned domain-factory engine (checksum-verified
 release download, pip fallback), starts the control plane and agent-studio
 (using the first enabled local gateway provider as the model), registers the
 role team, lets you edit roles (executor, model family, privacy, tier, budget,
@@ -366,9 +366,9 @@ concurrency, timeout, permissions, tools, context) and finishes with the
 intake channels. A background supervisor restarts the daemon / agent-studio
 if they die. No manual `config.json` edit is needed.
 
-The socket path resolves in this order: `FUSION_FACTORY_AI_SOCKET` environment
+The socket path resolves in this order: `FUSION_DOMAIN_FACTORY_SOCKET` environment
 variable, then `socket_path` from the config, then the default
-`~/.fusion/factory-ai/factory-ai.sock`.
+`~/.fusion/domain-factory/domain-factory.sock`.
 
 **Degraded mode.** When the daemon is unreachable, `GET /api/pipeline/state`
 returns `{"source":"offline"}` and the page falls back to the built-in demo
@@ -378,8 +378,8 @@ readiness/probe alerts in the header are hidden, and the per-item 重新检测
 (re-check) button is disabled until the daemon answers.
 
 **Daemon lifecycle.** The 启动 / 停止 buttons spawn / stop the managed
-factory-ai binary, falling back to `factory_ai.start_script` (default:
-`DefaultFactoryAIStartScriptPath` in `internal/server/pipelinedaemon.go`)
+domain-factory binary, falling back to `domain_factory.start_script` (default:
+`DefaultDomainFactoryStartScriptPath` in `internal/server/pipelinedaemon.go`)
 with `start` / `stop` for checkout installs. A missing engine and script returns 412 naming the path and the
 config key; a failing script returns 502 with its last output line in the
 error text.
@@ -789,7 +789,7 @@ python3 scripts/pilot_import.py --journal <events.jsonl> \
 
 ### Commercial workbench API (V2.2.1)
 
-`/api/business/*` is an authenticated thin proxy to the factory-ai commercial
+`/api/business/*` is an authenticated thin proxy to the domain-factory commercial
 RPC plane (policy view via `policy.authorize`, intent create/transition,
 operation reserve/preflight/dispatch/manual-handoff/reconcile, compliance
 scan/approve/recheck, ownership, ledger, reports). The console stores no
@@ -798,7 +798,7 @@ commercial state of its own: daemon results pass through unchanged (typed
 the wire). Reads degrade to `{"source":"offline"}` on transport failure and
 never invent facts; mutations always fail visible with the daemon message
 (502), never an offline or demo envelope. Every request must carry the
-console's configured `tenant_id` (`factory_ai.tenant_id`, default `default`) —
+console's configured `tenant_id` (`domain_factory.tenant_id`, default `default`) —
 mismatches are rejected locally with 403 and never proxied; platform
 `upwork` is rejected locally with 400. Legacy business routes keep working
 unchanged until per-resource cutover.
@@ -904,9 +904,9 @@ orchestration — never key material), `console.db` (SQLite), `log/`.
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | API key for a keychain id (uppercase; e.g. `..._GATEWAY_KEY`) — for headless hosts without a keychain |
 | `FUSION_HARNESS_SOCKET` | shared fusion-harness service UDS socket (default `$FUSION_HOME/run/harness.sock`) |
 | `FUSION_STUDIO_SOCKET` | agent-studio daemon socket (default `/tmp/fusion-studio.sock`) |
-| `FUSION_FACTORY_AI_SOCKET` | factory-ai daemon UDS socket (default `~/.fusion/factory-ai/factory-ai.sock`) |
-| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai config tree root (default `<factory-ai data dir>/config`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
-| `FUSION_BUSINESS_DIR` | factory-ai data dir (default `~/.fusion/business`) — must match the daemon's `--dir` flag (owns the leads tree and the socket) |
+| `FUSION_DOMAIN_FACTORY_SOCKET` | domain-factory daemon UDS socket (default `~/.fusion/domain-factory/domain-factory.sock`) |
+| `FUSION_BUSINESS_CONFIG_ROOT` | domain-factory config tree root (default `<domain-factory data dir>/config`) — must match the daemon's `--config-root` flag, or gate artifact resolution reads the wrong tree and fails visible |
+| `FUSION_BUSINESS_DIR` | domain-factory data dir (default `~/.fusion/business`) — must match the daemon's `--dir` flag (owns the leads tree and the socket) |
 | `FUSION_CODE_DOWNLOAD_URL` | Alternate download source for the fusion-code installer |
 
 **Ports** (all bound to `127.0.0.1`)

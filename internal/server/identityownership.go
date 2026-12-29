@@ -14,7 +14,7 @@ import (
 
 // Identity ownership cutover (settlement P5, dahai80/fusion-identity#137):
 // the commercial workbench ownership routes consult the fusion-identity
-// ownership plane instead of the factory-ai daemon once config.identity is
+// ownership plane instead of the domain-factory daemon once config.identity is
 // set. A missing resource is a STRUCTURED ownership_missing state at HTTP
 // 200 — never a transport error (red-team audit 2026-12-25 defect #1).
 // The service token resolves from FUSION_IDENTITY_SERVICE_TOKEN only; it
@@ -71,7 +71,7 @@ func (s *Server) identityOwnershipCall(method, path string, body any) (int, map[
 // commercial reads, the mutation leg fails visible 502.
 func (s *Server) handleIdentityOwnership(w http.ResponseWriter, issue bool, params map[string]any) {
 	if s.cfg == nil || s.cfg.Identity.BaseURL == "" {
-		// P7: the legacy factory-ai ownership proxy is deleted (the daemon
+		// P7: the legacy domain-factory ownership proxy is deleted (the daemon
 		// unregistered the lease verbs); an unconfigured identity plane is a
 		// fail-visible misconfiguration, never a silent fallback.
 		log.Printf("server: business ownership route refused: identity authority not configured")

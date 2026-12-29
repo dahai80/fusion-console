@@ -18,7 +18,7 @@
 - [日常使用](#日常使用)
 - [用手机远程访问](#用手机远程访问)
 - [编排详解](#编排详解)
-- [Pipeline 页（factory-ai 集成）](#pipeline-页factory-ai-集成)
+- [Pipeline 页（domain-factory 集成）](#pipeline-页domain-factory-集成)
 - [Freelancer 线索 Scout](#freelancer-线索-scout)
 - [配置参考](#配置参考)
 - [手动给 fusion-gateway 加模型](#手动给-fusion-gateway-加模型)
@@ -107,8 +107,8 @@ make web && make build           # 前端构建到 internal/server/webdist，二
 - **任务栏**：运行中和排队的派工及其阶段；手机上可以收成一个状态气泡。
 - **周报**：任意日期范围内每个 Worker 的派工数、结果、Token、花费和任务标题，可只选指定的 Worker。同一数据也开放为 `GET /api/report/weekly?start=YYYY-MM-DD&end=YYYY-MM-DD&worker=<名称>`。日期按 console 所在机器的时区算自然日；从任务栏移除的派工仍计入周报；Token 和花费取记在每个 Worker 名下的用量，因此也包含前台派工。
 - **Agents**：检测到的命令行、Worker 列表和团队实时看板（Workers / Teams 两个内页）整合在一个页面，页头显示今日聚合花费。**Skills → Market** 浏览 [fusion-skills](https://github.com/dahai80/fusion-skills) 目录，技能一键装进 `~/.claude/skills/`（有固定安装包的按 sha256 校验，仓库内技能按固定提交拉取）；软链接的技能不会被替换，本地同名技能确认后才覆盖。
-- **Dashboard**：Overview 保留原有派工、Worker 和 Token 用量视图；**Projects** 增加只读的 factory-ai 开放项目卡片，展示阶段进度和已记录模型成本，已关闭、归档、驳回及未知状态项目不展示。进行中项目的已批准报价和订单数量等待 factory-ai#19 提供读取接口，绝不使用仅适用于归档项目的复盘数据代替。已收收入和其他成本尚无权威来源，因此收入、其他成本、利润和利润率显示未知，绝不把缺失值当零；**Teams** 增加只读任务进度、成员累计 Token 消耗和近期运行活动；**Failures** 保留 MAST 失败日志。
-- **Pipeline**：由本地 factory-ai 守护进程支撑的交付流水线看板，顶栏常驻显示，见 [Pipeline 页（factory-ai 集成）](#pipeline-页factory-ai-集成)。闸门审批列表支持键盘操作：`j`/`k` 移动选择，`Enter` 打开，`a` 通过，`r` 驳回。
+- **Dashboard**：Overview 保留原有派工、Worker 和 Token 用量视图；**Projects** 增加只读的 domain-factory 开放项目卡片，展示阶段进度和已记录模型成本，已关闭、归档、驳回及未知状态项目不展示。进行中项目的已批准报价和订单数量等待 domain-factory#19 提供读取接口，绝不使用仅适用于归档项目的复盘数据代替。已收收入和其他成本尚无权威来源，因此收入、其他成本、利润和利润率显示未知，绝不把缺失值当零；**Teams** 增加只读任务进度、成员累计 Token 消耗和近期运行活动；**Failures** 保留 MAST 失败日志。
+- **Pipeline**：由本地 domain-factory 守护进程支撑的交付流水线看板，顶栏常驻显示，见 [Pipeline 页（domain-factory 集成）](#pipeline-页domain-factory-集成)。闸门审批列表支持键盘操作：`j`/`k` 移动选择，`Enter` 打开，`a` 通过，`r` 驳回。
 - **Setup**：配置集中在一个页面：**Gateway**（网关状态、key、云端后端）、**Models**（模型来源，也可添加不经网关的 OpenAI / Anthropic 兼容地址）、**Knowledge Base**（一键安装 fusion-rag，之后对话里多出 `kb_search` / `kb_ask` 工具）、**Code**（fusion-code 命令行设置）。
 - **更新（macOS）**：主题切换旁的更新按钮安装新版本，见 [deploy/README.md](deploy/README.md#macos-user-installation-with-updates)。
 
@@ -154,21 +154,21 @@ Worker 和仓库绑定：派给不属于它的仓库会被拒绝。每个 Worker
 
 **工作项归因（RFC-012 stage 1b）。** 同一对话+Worker+任务的重试共享一个工作项 id（`WI-<n>`，一件一账；resolved 只计一次）。后台任务及其自动续跑轮次在走强制的 gateway/anthropic 通道时，console 会给每一条模型请求打上 `X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id` 头（区分 `brain` / `worker` 角色；claude 读 `ANTHROPIC_CUSTOM_HEADERS`，fusion-code 读 `FUSION_CUSTOM_HEADERS`）。任务账单里的父任务总量按网关**唯一请求**求和——从不叠加 console 侧的聚合值——并按角色拆分、按尝试列出。网关侧要求：`correlation.enabled: true`，且把 console 使用的 key 列入 `correlation.trusted_task_keys`（不可信 key 的任务头会被忽略，对应用量保持未归因）。关联存储关闭或不可达时，账单会注明，console 侧数字单独成立；无法关联的用量不做估值补齐。
 
-## Pipeline 页（factory-ai 集成）
+## Pipeline 页（domain-factory 集成）
 
-**Pipeline** 标签页是本地 factory-ai 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环，守护进程现位于公开仓库 [github.com/dahai80/factory-ai](https://github.com/dahai80/factory-ai)）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
+**Pipeline** 标签页是本地 domain-factory 控制面（业务交付流水线守护进程，M0 基座 + M1 交付闭环，守护进程现位于公开仓库 [github.com/dahai80/domain-factory](https://github.com/dahai80/domain-factory)）的薄代理。console 不保存任何流水线状态：每个请求都以 JSON-RPC 2.0 经守护进程的 Unix domain socket 转发，并适配成页面需要的 `PipelineConfig` 形状，看板上呈现的就是真实的线索、闸门和项目。
 
 **安装守护进程。** 解锁后三步向导会自动安装固定版本引擎（见下方「开通」）。手动等价命令：
 
 ```bash
-pip install fusion-factory-ai        # wheel 内置 Go 二进制 + sidecar（0.1.3+）
-brew install dahai80/fusion-mlx/factory-ai
-# 或从工作区 checkout 构建：cd factory-ai && go build ./cmd/factory-ai
+pip install fusion-domain-factory        # wheel 内置 Go 二进制 + sidecar（0.1.3+）
+brew install dahai80/fusion-mlx/domain-factory
+# 或从工作区 checkout 构建：cd domain-factory && go build ./cmd/domain-factory
 ```
 
-首次启动会在 `~/.fusion/factory-ai/config` 播种默认配置模板（数据目录可用 `FUSION_FACTORY_AI_DIR` 覆盖）。完整线协议（36 个 JSON-RPC 方法、帧格式与错误语义）记录在 factory-ai 仓库的 README 中——console 侧（`pipelineclient.go`、`pipelinehandlers.go`）可直接对着它评审，不依赖任何私有仓库。
+首次启动会在 `~/.fusion/domain-factory/config` 播种默认配置模板（数据目录可用 `FUSION_DOMAIN_FACTORY_DIR` 覆盖）。完整线协议（36 个 JSON-RPC 方法、帧格式与错误语义）记录在 domain-factory 仓库的 README 中——console 侧（`pipelineclient.go`、`pipelinehandlers.go`）可直接对着它评审，不依赖任何私有仓库。
 
-| Console 路由 | factory-ai RPC | 用途 |
+| Console 路由 | domain-factory RPC | 用途 |
 |---|---|---|
 | `GET /api/pipeline/state` | `config.get` + `readiness.status` + `lead.list` + `project.list` + `audit.query` + `run.list` | 看板聚合快照 |
 | `POST /api/pipeline/lead` | `lead.create` | 线索登记（含文本附件） |
@@ -185,22 +185,22 @@ brew install dahai80/fusion-mlx/factory-ai
 「出库草稿」依据 `delivery-package.md` 渲染邮件草稿（仅草稿 —— 不发送
 任何内容，M1 不接 SMTP），「确认验收」记录客户验收。状态快照现在包含
 `runs: {<stage>: {status, tokens_spent, error, summary}}`（每阶段最新一次
-运行）。这要求 factory-ai 守护进程达到 M2 定稿水平（factory-ai 仓库
+运行）。这要求 domain-factory 守护进程达到 M2 定稿水平（domain-factory 仓库
 `2eb37ca` 及之后，即 v0.1.2+）：`run.list` 与 `outbound.list` 的富化行
 已是状态聚合的必选 RPC，旧守护进程会让
 state 路由直接失败（502），而不是降级。
 
-**开通。** Pipeline 邀请制开放：打开邀请链接（`/?pipeline_invite=<邀请码>`）或在锁定页粘贴邀请码，console 离线校验 Ed25519 签名后存为 `factory_ai.invite`。发邀请：`go run ./cmd/pipeline-invite -role admin|member -days <天数>`（签名种子取自 `FUSION_PIPELINE_INVITE_KEY`）。超级邀请码（admin）开通后，设置里多一个「邀请」页，可生成、复制、删除普通邀请码；普通邀请码（member）只开通 Pipeline。解锁后三步向导自动安装固定版本的 factory-ai 引擎（发布包校验 sha256，失败回退 pip）、启动控制面和 agent-studio（模型取第一个启用的本机网关）、注册角色团队，并可编辑角色（执行器、模型族、隐私、档位、预算、并发、超时、权限、工具、上下文）；后台守护定时自愈。无需手改 `config.json`，下面的配置段仅供手动部署参考。
+**开通。** Pipeline 邀请制开放：打开邀请链接（`/?pipeline_invite=<邀请码>`）或在锁定页粘贴邀请码，console 离线校验 Ed25519 签名后存为 `domain_factory.invite`。发邀请：`go run ./cmd/pipeline-invite -role admin|member -days <天数>`（签名种子取自 `FUSION_PIPELINE_INVITE_KEY`）。超级邀请码（admin）开通后，设置里多一个「邀请」页，可生成、复制、删除普通邀请码；普通邀请码（member）只开通 Pipeline。解锁后三步向导自动安装固定版本的 domain-factory 引擎（发布包校验 sha256，失败回退 pip）、启动控制面和 agent-studio（模型取第一个启用的本机网关）、注册角色团队，并可编辑角色（执行器、模型族、隐私、档位、预算、并发、超时、权限、工具、上下文）；后台守护定时自愈。无需手改 `config.json`，下面的配置段仅供手动部署参考。
 
 ```json
-"factory_ai": { "enabled": true, "socket_path": "~/.fusion/factory-ai/factory-ai.sock" }
+"domain_factory": { "enabled": true, "socket_path": "~/.fusion/domain-factory/domain-factory.sock" }
 ```
 
-socket 路径按以下顺序解析：环境变量 `FUSION_FACTORY_AI_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/factory-ai/factory-ai.sock`。
+socket 路径按以下顺序解析：环境变量 `FUSION_DOMAIN_FACTORY_SOCKET` → 配置里的 `socket_path` → 默认 `~/.fusion/domain-factory/domain-factory.sock`。
 
 **降级模式。** 守护进程不可达时，`GET /api/pipeline/state` 返回 `{"source":"offline"}`，页面回退到内置演示数据并显示「离线」徽标——界面不会坏。页面顶部的「示例数据」横幅说明需求源、探针结果和任务都是演示；页头的就绪 / 探针告警隐藏，各准备项的「重新检测」按钮在守护进程连上前不可用。
 
-**守护进程启停。** 「启动」/「停止 daemon」按钮以 `start` / `stop` 调用 `factory_ai.start_script`（默认值见 `internal/server/pipelinedaemon.go` 的 `DefaultFactoryAIStartScriptPath`）。脚本不存在返回 412，错误里写明路径和配置项；脚本失败返回 502，错误里带脚本输出的最后一行。
+**守护进程启停。** 「启动」/「停止 daemon」按钮以 `start` / `stop` 调用 `domain_factory.start_script`（默认值见 `internal/server/pipelinedaemon.go` 的 `DefaultDomainFactoryStartScriptPath`）。脚本不存在返回 412，错误里写明路径和配置项；脚本失败返回 502，错误里带脚本输出的最后一行。
 
 **边界（M1）。** 来源面板只读，M2 才开放运行时注册；外发仅草稿 —— 守护
 进程只渲染 `.eml` 文件 + delivery 行，不发送任何内容（真实发送在 M2 通道
@@ -504,7 +504,7 @@ python3 scripts/pilot_import.py --journal <events.jsonl> \
 
 ### 商业工作台 API（V2.2.1）
 
-`/api/business/*` 是面向 factory-ai 商业 RPC 平面的认证薄代理（policy 视图走 `policy.authorize`，intent 创建/状态迁移，operation 预留/预检/派发/人工交接/对账，compliance 扫描/审批/复查，ownership、ledger、报表）。Console 自身不保存任何商业状态：daemon 结果原样透传（`conflict` / `manual_verify` / review 等类型化状态和 evidence 引用保持在协议层）。读操作在传输失败时降级为 `{"source":"offline"}`，从不编造事实；写操作始终失败可见（502 携带 daemon 消息），从不返回离线或演示数据。每个请求必须携带本 Console 配置的 `tenant_id`（`factory_ai.tenant_id`，默认 `default`）——不匹配的租户本地 403 拒绝、绝不上游转发；平台 `upwork` 本地 400 拒绝。既有 legacy 商业路由保持不变，直到按资源切换。
+`/api/business/*` 是面向 domain-factory 商业 RPC 平面的认证薄代理（policy 视图走 `policy.authorize`，intent 创建/状态迁移，operation 预留/预检/派发/人工交接/对账，compliance 扫描/审批/复查，ownership、ledger、报表）。Console 自身不保存任何商业状态：daemon 结果原样透传（`conflict` / `manual_verify` / review 等类型化状态和 evidence 引用保持在协议层）。读操作在传输失败时降级为 `{"source":"offline"}`，从不编造事实；写操作始终失败可见（502 携带 daemon 消息），从不返回离线或演示数据。每个请求必须携带本 Console 配置的 `tenant_id`（`domain_factory.tenant_id`，默认 `default`）——不匹配的租户本地 403 拒绝、绝不上游转发；平台 `upwork` 本地 400 拒绝。既有 legacy 商业路由保持不变，直到按资源切换。
 
 ### 生产验证工作台（V2.2.1）
 
@@ -558,9 +558,9 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 | `FUSION_CONSOLE_APIKEY_<KEY_ID>` | 某个钥匙串 id 对应的 key（大写，非字母数字换成 `_`，如 `..._GATEWAY_KEY`），给没有钥匙串的无界面主机用 |
 | `FUSION_HARNESS_SOCKET` | 共享 fusion-harness 服务 UDS socket（默认 `$FUSION_HOME/run/harness.sock`） |
 | `FUSION_STUDIO_SOCKET` | agent-studio 守护进程 socket（默认 `/tmp/fusion-studio.sock`） |
-| `FUSION_FACTORY_AI_SOCKET` | factory-ai 守护进程 UDS socket（默认 `~/.fusion/factory-ai/factory-ai.sock`） |
-| `FUSION_BUSINESS_CONFIG_ROOT` | factory-ai 配置树根目录（默认 `<factory-ai 数据目录>/config`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
-| `FUSION_BUSINESS_DIR` | factory-ai 数据目录（默认 `~/.fusion/factory-ai`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
+| `FUSION_DOMAIN_FACTORY_SOCKET` | domain-factory 守护进程 UDS socket（默认 `~/.fusion/domain-factory/domain-factory.sock`） |
+| `FUSION_BUSINESS_CONFIG_ROOT` | domain-factory 配置树根目录（默认 `<domain-factory 数据目录>/config`）——必须与守护进程 `--config-root` 一致，否则闸门产物解析会读错目录并直接报错 |
+| `FUSION_BUSINESS_DIR` | domain-factory 数据目录（默认 `~/.fusion/domain-factory`）——必须与守护进程 `--dir` 一致（leads 树与 socket 所在目录） |
 | `FUSION_CODE_DOWNLOAD_URL` | fusion-code 安装器的备用下载地址 |
 
 **端口**（全部只绑定 `127.0.0.1`）

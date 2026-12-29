@@ -274,7 +274,7 @@ type GuardConfig struct {
 // IdentityConfig is the optional fusion-identity authority integration
 // (settlement P5, P7). The commercial workbench ownership routes answer only
 // from the identity ownership plane (declare/get); an empty base_url is a
-// fail-visible 503 on the ownership routes (the legacy factory-ai proxy was
+// fail-visible 503 on the ownership routes (the legacy domain-factory proxy was
 // deleted in P7 — the daemon unregistered the lease verbs). The service
 // token never lives in
 // the config file — it resolves from FUSION_IDENTITY_SERVICE_TOKEN.
@@ -373,36 +373,36 @@ func DefaultAgentStudio() AgentStudioConfig {
 	return AgentStudioConfig{Enabled: false, SocketPath: "/tmp/fusion-studio.sock", APIKeyID: "agent-studio", Team: "default"}
 }
 
-// DefaultFactoryAISocketPath is the fallback factory-ai daemon UDS socket path
+// DefaultDomainFactorySocketPath is the fallback domain-factory daemon UDS socket path
 // (the daemon's default --dir layout). A leading ~ resolves against the
 // user's home directory at the point of use.
-const DefaultFactoryAISocketPath = "~/.fusion/factory-ai/factory-ai.sock"
+const DefaultDomainFactorySocketPath = "~/.fusion/domain-factory/domain-factory.sock"
 
-// DefaultFactoryAIGatewayURL is the fallback RPC endpoint for the
-// factory-ai control plane (settlement P7): the gateway's registered
-// /svc/factory-ai route fronting the daemon's loopback TCP listener
-// (factory-ai#27).
-const DefaultFactoryAIGatewayURL = "http://127.0.0.1:11432/svc/factory-ai/rpc"
+// DefaultDomainFactoryGatewayURL is the fallback RPC endpoint for the
+// domain-factory control plane (settlement P7): the gateway's registered
+// /svc/domain-factory route fronting the daemon's loopback TCP listener
+// (domain-factory#27).
+const DefaultDomainFactoryGatewayURL = "http://127.0.0.1:11432/svc/domain-factory/rpc"
 
-// FactoryAIConfig is the optional factory-ai pipeline-daemon integration. The
-// console proxies pipeline RPCs to the local factory-ai daemon over its UDS
+// DomainFactoryConfig is the optional domain-factory pipeline-daemon integration. The
+// console proxies pipeline RPCs to the local domain-factory daemon over its UDS
 // JSON-RPC socket (newline-delimited, no auth). Opt-in: a config file
-// without a "factory_ai" section keeps it disabled; writing the section opts
+// without a "domain_factory" section keeps it disabled; writing the section opts
 // in unless it sets "enabled": false explicitly.
-type FactoryAIConfig struct {
+type DomainFactoryConfig struct {
 	Enabled    bool   `json:"enabled"`
-	SocketPath string `json:"socket_path"` // default ~/.fusion/factory-ai/factory-ai.sock (daemon lifecycle only since the P7 cutover — RPC rides URL)
-	// URL is the gateway-registered factory-ai control-plane endpoint the
-	// RPC plane calls (settlement P7, factory-ai#27): the daemon serves the
+	SocketPath string `json:"socket_path"` // default ~/.fusion/domain-factory/domain-factory.sock (daemon lifecycle only since the P7 cutover — RPC rides URL)
+	// URL is the gateway-registered domain-factory control-plane endpoint the
+	// RPC plane calls (settlement P7, domain-factory#27): the daemon serves the
 	// same JSON-RPC surface over a loopback TCP HTTP listener, proxied by
-	// the gateway's /svc/factory-ai route. Empty resolves to the registered
+	// the gateway's /svc/domain-factory route. Empty resolves to the registered
 	// gateway route default.
 	URL string `json:"url,omitempty"`
 	// StartScript is the daemon lifecycle script (start|stop|status) the
 	// console runs for the browser-side start/stop controls. Empty resolves
-	// to the default factory-ai checkout location.
+	// to the default domain-factory checkout location.
 	StartScript string `json:"start_script"`
-	// Binary is the factory-ai daemon the console starts itself (set by the
+	// Binary is the domain-factory daemon the console starts itself (set by the
 	// Pipeline one-click setup). Empty = resolve managed install / PATH.
 	Binary string `json:"binary,omitempty"`
 	// Invite is the redeemed Pipeline invite (signed token, verified on
@@ -438,7 +438,7 @@ type CoworkConfig struct {
 	// fail visible, never a silent fallback.
 	BusinessWorkflowID string `json:"business_workflow_id"`
 	// StudioTeam is the agent-studio team the factory_ring work stages drive
-	// directly (cowork calls agent-studio, no factory-ai run.dispatch glue).
+	// directly (cowork calls agent-studio, no domain-factory run.dispatch glue).
 	// Explicit only — an empty team makes per-lead dispatch fail visible
 	// instead of guessing which team executes the ring.
 	StudioTeam string `json:"studio_team"`
@@ -490,10 +490,10 @@ type IssuedInvite struct {
 	Expires int64  `json:"expires,omitempty"`
 }
 
-// DefaultFactoryAI returns the disabled default for configs without a
-// factory-ai section.
-func DefaultFactoryAI() FactoryAIConfig {
-	return FactoryAIConfig{Enabled: false, SocketPath: DefaultFactoryAISocketPath}
+// DefaultDomainFactory returns the disabled default for configs without a
+// domain-factory section.
+func DefaultDomainFactory() DomainFactoryConfig {
+	return DomainFactoryConfig{Enabled: false, SocketPath: DefaultDomainFactorySocketPath}
 }
 
 // Config is the on-disk config document.
@@ -531,7 +531,7 @@ type Config struct {
 	AgentStudio   AgentStudioConfig  `json:"agentstudio"`
 	Guard         GuardConfig        `json:"guard"`
 	Identity      IdentityConfig     `json:"identity"`
-	FactoryAI     FactoryAIConfig    `json:"factory_ai"`
+	DomainFactory     DomainFactoryConfig    `json:"domain_factory"`
 	MLX           MLXConfig          `json:"mlx"`
 }
 
@@ -655,23 +655,23 @@ func Load(dir string) (*Config, error) {
 	if strings.TrimSpace(cfg.AgentStudio.APIKeyID) == "" {
 		cfg.AgentStudio.APIKeyID = "agent-studio"
 	}
-	// FactoryAI pipeline daemon: absent section = disabled (opt-in). A present
+	// DomainFactory pipeline daemon: absent section = disabled (opt-in). A present
 	// section opts in by default — "enabled": false in the section disables
 	// it without deleting it.
-	if !bytes.Contains(data, []byte("\"factory_ai\"")) {
-		cfg.FactoryAI = DefaultFactoryAI()
+	if !bytes.Contains(data, []byte("\"domain_factory\"")) {
+		cfg.DomainFactory = DefaultDomainFactory()
 	} else {
 		var raw struct {
-			FactoryAI struct {
+			DomainFactory struct {
 				Enabled *bool `json:"enabled"`
-			} `json:"factory_ai"`
+			} `json:"domain_factory"`
 		}
-		if err := json.Unmarshal(data, &raw); err == nil && (raw.FactoryAI.Enabled == nil || *raw.FactoryAI.Enabled) {
-			cfg.FactoryAI.Enabled = true
+		if err := json.Unmarshal(data, &raw); err == nil && (raw.DomainFactory.Enabled == nil || *raw.DomainFactory.Enabled) {
+			cfg.DomainFactory.Enabled = true
 		}
 	}
-	if strings.TrimSpace(cfg.FactoryAI.SocketPath) == "" {
-		cfg.FactoryAI.SocketPath = DefaultFactoryAISocketPath
+	if strings.TrimSpace(cfg.DomainFactory.SocketPath) == "" {
+		cfg.DomainFactory.SocketPath = DefaultDomainFactorySocketPath
 	}
 	// fusion-mlx (optional, Apple Silicon): absent section = defaults; the
 	// card only shows on macOS/arm64 and stays disabled until opted in.

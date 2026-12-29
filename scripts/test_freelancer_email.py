@@ -824,7 +824,7 @@ EmailStore(root).save([lead])
             "canonical_id": "freelancer:40886300", "project_id": 40886300,
             "title": "Platform lead", "description": "Build a dashboard",
             "budget": {"minimum": 250, "maximum": 900},
-            "sources": {"platform": [{"source": "factory-ai", "lead_id": "lead-p2",
+            "sources": {"platform": [{"source": "domain-factory", "lead_id": "lead-p2",
                                        "raw_sha256": "c" * 64,
                                        "collected_at": "2026-12-28T02:00:00Z"}]},
         }

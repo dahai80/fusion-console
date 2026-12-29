@@ -17,18 +17,18 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// fakeFactoryAI is a scripted factory-ai control plane: an httptest server
+// fakeDomainFactory is a scripted domain-factory control plane: an httptest server
 // answering each POST body with respond(method)'s JSON-RPC response,
 // recording every raw request body for wire-format assertions.
-type fakeFactoryAI struct {
+type fakeDomainFactory struct {
 	url  string
 	mu   sync.Mutex
 	reqs []string
 }
 
-func startFakeFactoryAI(t *testing.T, respond func(method string) string) *fakeFactoryAI {
+func startFakeDomainFactory(t *testing.T, respond func(method string) string) *fakeDomainFactory {
 	t.Helper()
-	fb := &fakeFactoryAI{}
+	fb := &fakeDomainFactory{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -50,24 +50,24 @@ func startFakeFactoryAI(t *testing.T, respond func(method string) string) *fakeF
 	return fb
 }
 
-func (fb *fakeFactoryAI) requests() []string {
+func (fb *fakeDomainFactory) requests() []string {
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
 	return append([]string(nil), fb.reqs...)
 }
 
-func testFactoryAIClient(endpoint string) *factoryAIClient {
-	return &factoryAIClient{cfg: &config.Config{FactoryAI: config.FactoryAIConfig{Enabled: true, URL: endpoint}}}
+func testDomainFactoryClient(endpoint string) *domainFactoryClient {
+	return &domainFactoryClient{cfg: &config.Config{DomainFactory: config.DomainFactoryConfig{Enabled: true, URL: endpoint}}}
 }
 
-func TestFactoryAIClientConfigGetSuccess(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(method string) string {
+func TestDomainFactoryClientConfigGetSuccess(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		if method != "config.get" {
 			return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: %s"}}`, method)
 		}
 		return `{"jsonrpc":"2.0","id":1,"result":{"Pipeline":{"Stages":[{"ID":"S0"}]}}}`
 	})
-	c := testFactoryAIClient(fb.url)
+	c := testDomainFactoryClient(fb.url)
 	res, err := c.configGet()
 	if err != nil {
 		t.Fatalf("configGet: %v", err)
@@ -96,15 +96,15 @@ func TestFactoryAIClientConfigGetSuccess(t *testing.T) {
 	}
 	params, _ := req["params"].(map[string]any)
 	if _, hasAuth := params["_auth"]; hasAuth {
-		t.Fatalf("factory-ai client must not inject _auth: %s", reqs[0])
+		t.Fatalf("domain-factory client must not inject _auth: %s", reqs[0])
 	}
 }
 
-func TestFactoryAIClientNumericError(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(string) string {
+func TestDomainFactoryClientNumericError(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"lead: source must not be empty"}}`
 	})
-	c := testFactoryAIClient(fb.url)
+	c := testDomainFactoryClient(fb.url)
 	_, err := c.leadCreate("", "", "", "", nil)
 	if err == nil {
 		t.Fatal("expected error")
@@ -119,15 +119,15 @@ func TestFactoryAIClientNumericError(t *testing.T) {
 	if rpcErr.Message != "lead: source must not be empty" {
 		t.Errorf("Message = %q", rpcErr.Message)
 	}
-	want := "factory-ai rpc lead.create: code -32000: lead: source must not be empty"
+	want := "domain-factory rpc lead.create: code -32000: lead: source must not be empty"
 	if rpcErr.Error() != want {
 		t.Errorf("Error() = %q, want %q", rpcErr.Error(), want)
 	}
 }
 
-func TestFactoryAIClientDialFailure(t *testing.T) {
-	endpoint := "http://127.0.0.1:1/svc/factory-ai/rpc" // nothing listens there
-	c := testFactoryAIClient(endpoint)
+func TestDomainFactoryClientDialFailure(t *testing.T) {
+	endpoint := "http://127.0.0.1:1/svc/domain-factory/rpc" // nothing listens there
+	c := testDomainFactoryClient(endpoint)
 	_, err := c.leadList()
 	if err == nil {
 		t.Fatal("expected transport error")
@@ -141,11 +141,11 @@ func TestFactoryAIClientDialFailure(t *testing.T) {
 	}
 }
 
-func TestFactoryAIClientParamsExact(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(string) string {
+func TestDomainFactoryClientParamsExact(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":"lead-abc","created":true,"status":"intake"}}`
 	})
-	c := testFactoryAIClient(fb.url)
+	c := testDomainFactoryClient(fb.url)
 	res, err := c.leadCreate("email-x", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("leadCreate: %v", err)
@@ -159,7 +159,7 @@ func TestFactoryAIClientParamsExact(t *testing.T) {
 	if err := json.Unmarshal([]byte(fb.requests()[0]), &req); err != nil {
 		t.Fatalf("decode request: %v", err)
 	}
-	// factory-ai decodes params with DisallowUnknownFields: empty optional
+	// domain-factory decodes params with DisallowUnknownFields: empty optional
 	// fields and injected extras must never reach the wire.
 	want := map[string]any{"source": "email-x"}
 	if !reflect.DeepEqual(req.Params, want) {
@@ -167,11 +167,11 @@ func TestFactoryAIClientParamsExact(t *testing.T) {
 	}
 }
 
-func TestFactoryAIClientLeadListArray(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(string) string {
+func TestDomainFactoryClientLeadListArray(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(string) string {
 		return `{"jsonrpc":"2.0","id":1,"result":[{"id":"lead-abc","source":"email","external_ref":"","title":"","status":"intake","raw_hash":"","created_at":"2026-11-28T00:00:00Z","updated_at":"2026-11-28T00:00:00Z"}]}`
 	})
-	c := testFactoryAIClient(fb.url)
+	c := testDomainFactoryClient(fb.url)
 	rows, err := c.leadList()
 	if err != nil {
 		t.Fatalf("leadList: %v", err)
@@ -181,14 +181,14 @@ func TestFactoryAIClientLeadListArray(t *testing.T) {
 	}
 }
 
-func TestFactoryAIClientApprovalRequest(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(method string) string {
+func TestDomainFactoryClientApprovalRequest(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		if method != "approval.request" {
 			t.Errorf("method = %q, want approval.request", method)
 		}
 		return `{"jsonrpc":"2.0","id":1,"result":{"id":42}}`
 	})
-	c := testFactoryAIClient(fb.url)
+	c := testDomainFactoryClient(fb.url)
 	id, err := c.approvalRequest("quote", "sha256:abc", "quote-approve", "proj-1")
 	if err != nil {
 		t.Fatalf("approvalRequest: %v", err)
@@ -208,8 +208,8 @@ func TestFactoryAIClientApprovalRequest(t *testing.T) {
 	}
 }
 
-func TestFactoryAIClientTransitionAndAudit(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(method string) string {
+func TestDomainFactoryClientTransitionAndAudit(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(method string) string {
 		switch method {
 		case "project.transition":
 			return `{"jsonrpc":"2.0","id":1,"result":{"project_id":"proj-1","to_state":"S1","current_stage":"S1","status":"active"}}`
@@ -219,7 +219,7 @@ func TestFactoryAIClientTransitionAndAudit(t *testing.T) {
 			return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: %s"}}`, method)
 		}
 	})
-	c := testFactoryAIClient(fb.url)
+	c := testDomainFactoryClient(fb.url)
 	tr, err := c.projectTransition("proj-1", "S1", "gate passed")
 	if err != nil {
 		t.Fatalf("projectTransition: %v", err)
@@ -239,65 +239,65 @@ func TestFactoryAIClientTransitionAndAudit(t *testing.T) {
 	}
 }
 
-func TestFactoryAIClientDisabled(t *testing.T) {
-	c := &factoryAIClient{cfg: &config.Config{}}
+func TestDomainFactoryClientDisabled(t *testing.T) {
+	c := &domainFactoryClient{cfg: &config.Config{}}
 	if _, err := c.leadList(); err == nil || !strings.Contains(err.Error(), "not enabled") {
 		t.Fatalf("expected disabled error, got %v", err)
 	}
 }
 
-func TestFactoryAISocketPath(t *testing.T) {
+func TestDomainFactorySocketPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("FUSION_FACTORY_AI_URL", "")
+	t.Setenv("FUSION_DOMAIN_FACTORY_URL", "")
 	cfg := &config.Config{}
-	want := filepath.Join(home, ".fusion", "factory-ai", "factory-ai.sock")
-	if got := factoryAISocketPath(cfg); got != want {
+	want := filepath.Join(home, ".fusion", "domain-factory", "domain-factory.sock")
+	if got := domainFactorySocketPath(cfg); got != want {
 		t.Errorf("default = %q, want %q", got, want)
 	}
-	cfg.FactoryAI.SocketPath = "/tmp/custom.sock"
-	if got := factoryAISocketPath(cfg); got != "/tmp/custom.sock" {
+	cfg.DomainFactory.SocketPath = "/tmp/custom.sock"
+	if got := domainFactorySocketPath(cfg); got != "/tmp/custom.sock" {
 		t.Errorf("cfg value = %q, want /tmp/custom.sock", got)
 	}
-	t.Setenv("FUSION_FACTORY_AI_SOCKET", "/tmp/env.sock")
-	if got := factoryAISocketPath(cfg); got != "/tmp/env.sock" {
+	t.Setenv("FUSION_DOMAIN_FACTORY_SOCKET", "/tmp/env.sock")
+	if got := domainFactorySocketPath(cfg); got != "/tmp/env.sock" {
 		t.Errorf("env override = %q, want /tmp/env.sock", got)
 	}
 }
 
-func TestFactoryAIConfigLoad(t *testing.T) {
-	defaultSocket := config.DefaultFactoryAISocketPath
+func TestDomainFactoryConfigLoad(t *testing.T) {
+	defaultSocket := config.DefaultDomainFactorySocketPath
 
 	t.Run("absent section disabled", func(t *testing.T) {
 		cfg := loadTestConfig(t, `{"server":{"port":11480}}`)
-		if cfg.FactoryAI.Enabled {
+		if cfg.DomainFactory.Enabled {
 			t.Error("absent section must stay disabled (opt-in)")
 		}
-		if cfg.FactoryAI.SocketPath != defaultSocket {
-			t.Errorf("SocketPath = %q, want default %q", cfg.FactoryAI.SocketPath, defaultSocket)
+		if cfg.DomainFactory.SocketPath != defaultSocket {
+			t.Errorf("SocketPath = %q, want default %q", cfg.DomainFactory.SocketPath, defaultSocket)
 		}
 	})
 	t.Run("present section opts in", func(t *testing.T) {
-		cfg := loadTestConfig(t, `{"factory_ai":{}}`)
-		if !cfg.FactoryAI.Enabled {
+		cfg := loadTestConfig(t, `{"domain_factory":{}}`)
+		if !cfg.DomainFactory.Enabled {
 			t.Error("present section should default to enabled")
 		}
-		if cfg.FactoryAI.SocketPath != defaultSocket {
-			t.Errorf("SocketPath = %q, want default %q", cfg.FactoryAI.SocketPath, defaultSocket)
+		if cfg.DomainFactory.SocketPath != defaultSocket {
+			t.Errorf("SocketPath = %q, want default %q", cfg.DomainFactory.SocketPath, defaultSocket)
 		}
 	})
 	t.Run("explicit enabled false", func(t *testing.T) {
-		cfg := loadTestConfig(t, `{"factory_ai":{"enabled":false}}`)
-		if cfg.FactoryAI.Enabled {
+		cfg := loadTestConfig(t, `{"domain_factory":{"enabled":false}}`)
+		if cfg.DomainFactory.Enabled {
 			t.Error("explicit enabled=false must stay disabled")
 		}
 	})
 	t.Run("socket override", func(t *testing.T) {
-		cfg := loadTestConfig(t, `{"factory_ai":{"socket_path":"/tmp/bp.sock"}}`)
-		if cfg.FactoryAI.SocketPath != "/tmp/bp.sock" {
-			t.Errorf("SocketPath = %q, want /tmp/bp.sock", cfg.FactoryAI.SocketPath)
+		cfg := loadTestConfig(t, `{"domain_factory":{"socket_path":"/tmp/bp.sock"}}`)
+		if cfg.DomainFactory.SocketPath != "/tmp/bp.sock" {
+			t.Errorf("SocketPath = %q, want /tmp/bp.sock", cfg.DomainFactory.SocketPath)
 		}
-		if !cfg.FactoryAI.Enabled {
+		if !cfg.DomainFactory.Enabled {
 			t.Error("present section should default to enabled")
 		}
 	})
@@ -316,12 +316,12 @@ func loadTestConfig(t *testing.T, body string) *config.Config {
 	return cfg
 }
 
-func TestFactoryAICostsReportAggregatesProjectsAndRejectsMalformedRows(t *testing.T) {
+func TestDomainFactoryCostsReportAggregatesProjectsAndRejectsMalformedRows(t *testing.T) {
 	t.Run("aggregate", func(t *testing.T) {
-		f := startFakeFactoryAI(t, func(method string) string {
+		f := startFakeDomainFactory(t, func(method string) string {
 			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"project_id":"p-open","tokens_in":100,"tokens_out":30,"est_cost":1.25},{"project_id":"p-open","tokens_in":50,"tokens_out":20,"est_cost":0.75},{"project_id":"p-closed","tokens_in":5,"tokens_out":2,"est_cost":0.1}]}}`
 		})
-		got, err := testFactoryAIClient(f.url).costsReport()
+		got, err := testDomainFactoryClient(f.url).costsReport()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,19 +336,19 @@ func TestFactoryAICostsReportAggregatesProjectsAndRejectsMalformedRows(t *testin
 		}
 	})
 	t.Run("missing project id fails visibly", func(t *testing.T) {
-		f := startFakeFactoryAI(t, func(method string) string {
+		f := startFakeDomainFactory(t, func(method string) string {
 			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"project_id":"","tokens_in":1,"tokens_out":1,"est_cost":0}]}}`
 		})
-		if _, err := testFactoryAIClient(f.url).costsReport(); err == nil {
+		if _, err := testDomainFactoryClient(f.url).costsReport(); err == nil {
 			t.Fatal("expected malformed cost row error")
 		}
 	})
 	t.Run("missing or malformed rows fails visibly", func(t *testing.T) {
 		for _, result := range []string{`{}`, `{"rows":{}}`} {
-			f := startFakeFactoryAI(t, func(method string) string {
+			f := startFakeDomainFactory(t, func(method string) string {
 				return `{"jsonrpc":"2.0","id":1,"result":` + result + `}`
 			})
-			if _, err := testFactoryAIClient(f.url).costsReport(); err == nil {
+			if _, err := testDomainFactoryClient(f.url).costsReport(); err == nil {
 				t.Fatalf("expected malformed costs response error for %s", result)
 			}
 		}

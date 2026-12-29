@@ -2,7 +2,7 @@ package server
 
 // Pipeline review leg + stage trace.
 //
-// factory-ai's review gates take a verdict from an independent reviewer
+// domain-factory's review gates take a verdict from an independent reviewer
 // (review.submit enforces a different model family than the producer) but
 // do not run the reviewer themselves — the caller does. The console used to
 // file every review as a hardcoded "pass" under the picked reviewer's name,
@@ -138,7 +138,7 @@ const stageReviewPrompt = `你是外包交付流水线的独立评审员。判�
 // against the stage inputs. An unreachable model or an unparseable reply is
 // an error — never a pass.
 func (s *Server) runStageReview(ctx context.Context, bp *bpConfig, stage bpStage, proj *projectRow, reviewer, artifact string) (stageReview, error) {
-	docs := filepath.Join(factoryAIConfigRoot(), proj.Code, "docs")
+	docs := filepath.Join(domainFactoryConfigRoot(), proj.Code, "docs")
 	path, ok := docFilePath(docs, artifact)
 	if !ok {
 		if p, found := stageReviewArtifactPath(proj.Code, stage); found {
@@ -211,7 +211,7 @@ func failedReviewForCurrentArtifact(code string, stage bpStage, artifact string)
 	if !ok || prev.Verdict != "fail" || prev.Hash == "" {
 		return stageReview{}, false
 	}
-	docs := filepath.Join(factoryAIConfigRoot(), code, "docs")
+	docs := filepath.Join(domainFactoryConfigRoot(), code, "docs")
 	path, ok := docFilePath(docs, artifact)
 	if !ok {
 		path, ok = stageReviewArtifactPath(code, stage)
@@ -355,7 +355,7 @@ const maxStageReads = 40
 // nil = no trajectory found (unknown); an empty non-nil slice = the member
 // ran and opened no file.
 func stageReads(projectID, stage string) []stageRead {
-	runDir := filepath.Join(studioHome(), "teams", "factory-ai", "runs", projectID+"-"+stage)
+	runDir := filepath.Join(studioHome(), "teams", "domain-factory", "runs", projectID+"-"+stage)
 	member, start, end, ok := latestRunWindow(runDir)
 	if !ok {
 		return nil
@@ -494,7 +494,7 @@ func (s *Server) handlePipelineTrace(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad project code"})
 		return
 	}
-	projects, err := s.factoryAI.projectList()
+	projects, err := s.domainFactory.projectList()
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -510,14 +510,14 @@ func (s *Server) handlePipelineTrace(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found", code)})
 		return
 	}
-	cfgRaw, err := s.factoryAI.configGet()
+	cfgRaw, err := s.domainFactory.configGet()
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
 	}
 	bp := parseBPConfig(cfgRaw)
 	reviews := loadStageReviews(code)
-	docs := filepath.Join(factoryAIConfigRoot(), code, "docs")
+	docs := filepath.Join(domainFactoryConfigRoot(), code, "docs")
 	out := map[string]stageTrace{}
 	for _, st := range bp.Stages {
 		tr := stageTrace{Inputs: nonNil(st.Inputs), Outputs: nonNil(st.Outputs), Reads: stageReads(proj.ID, st.ID)}

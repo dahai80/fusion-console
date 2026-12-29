@@ -858,7 +858,7 @@ func TestBidQueueRefreshAutoRejectsLowBudgetLeads(t *testing.T) {
 		analyzedLeadLine(40877802, 500))
 	daemon := newFilterDaemonWithExport(t, rows)
 	t.Cleanup(daemon.Close)
-	s.factoryAI = testFactoryAIClient(daemon.URL)
+	s.domainFactory = testDomainFactoryClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
 		t.Fatalf("filters save status=%d", w.Code)
 	}
@@ -907,11 +907,11 @@ func TestBidQueueRefreshRejectsLowBudgetScoutedWithoutAnalysis(t *testing.T) {
 			"title": "Small", "collected_at": "2026-12-28T03:00:00Z",
 			"budget":   map[string]any{"minimum": 50, "maximum": 200},
 			"currency": map[string]any{"code": "USD"},
-			"sources":  map[string]any{"platform": []map[string]any{{"source": "factory-ai", "lead_id": "lead-03"}}},
+			"sources":  map[string]any{"platform": []map[string]any{{"source": "domain-factory", "lead_id": "lead-03"}}},
 		},
 	}})
 	t.Cleanup(daemon.Close)
-	s.factoryAI = testFactoryAIClient(daemon.URL)
+	s.domainFactory = testDomainFactoryClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
 		t.Fatalf("filters save status=%d", w.Code)
 	}
@@ -938,7 +938,7 @@ func TestBusinessBudgetRejectPassRetiresLowBudgetLeads(t *testing.T) {
 		analyzedLeadLine(40877812, 500))
 	daemon := newFilterDaemonWithExport(t, rows)
 	t.Cleanup(daemon.Close)
-	s.factoryAI = testFactoryAIClient(daemon.URL)
+	s.domainFactory = testDomainFactoryClient(daemon.URL)
 	if w := postBusinessJSON(t, s, cookie, "/api/team/business/filters", `{"team":"freelancer-business","min_budget_max":300}`); w.Code != http.StatusOK {
 		t.Fatalf("filters save status=%d", w.Code)
 	}

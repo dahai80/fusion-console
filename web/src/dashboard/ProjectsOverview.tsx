@@ -14,7 +14,7 @@ export default function ProjectsOverview({ data, error, onRefresh, onOpenProject
     const finance = data?.finance;
     const money = (value?: number | null) => moneyMetric(value, finance?.currency);
     const metrics = [
-        { label: "Open orders", value: finance?.quoted_project_count ? financeMetric(finance.order_count) : "—", detail: tl("Awaiting an approved-quote read from factory-ai") },
+        { label: "Open orders", value: finance?.quoted_project_count ? financeMetric(finance.order_count) : "—", detail: tl("Awaiting an approved-quote read from domain-factory") },
         { label: "Quoted order amount", value: money(finance?.order_amount), detail: `${finance?.quoted_project_count || 0}/${finance?.project_count || 0} ${tl("quoted")}` },
         { label: "Received revenue", value: money(finance?.revenue), detail: tl("No payment ledger is available") },
         { label: "Recorded model costs", value: money(finance?.model_cost), detail: `${finance?.cost_project_count || 0}/${finance?.project_count || 0} ${tl("with cost rows")}` },
@@ -22,9 +22,9 @@ export default function ProjectsOverview({ data, error, onRefresh, onOpenProject
         { label: "Profit / margin", value: finance?.profit == null && finance?.profit_margin == null ? "—" : `${money(finance.profit)} / ${financeMetric(finance.profit_margin)}%`, detail: tl("Not computable without revenue and other costs") },
     ];
     return <div className="mx-auto max-w-7xl space-y-5 p-4 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">{tl("Open project progress")}</h2><p className="mt-1 text-xs text-zinc-500">{tl("Commercial state from factory-ai. Accepted or sent deliveries are not payments.")}</p></div><Button variant="ghost" onClick={onRefresh}><RefreshCw size={14} />{tl("Refresh")}</Button></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">{tl("Open project progress")}</h2><p className="mt-1 text-xs text-zinc-500">{tl("Commercial state from domain-factory. Accepted or sent deliveries are not payments.")}</p></div><Button variant="ghost" onClick={onRefresh}><RefreshCw size={14} />{tl("Refresh")}</Button></div>
         {error && <Card className="p-4 text-sm text-red-500">{error}</Card>}
-        {state === "offline" && !error && <Card className="p-6 text-sm text-zinc-500"><Badge tone="warn">{tl("Offline")}</Badge><p className="mt-2">{tl("factory-ai is unavailable. No project or financial data is being substituted.")}</p></Card>}
+        {state === "offline" && !error && <Card className="p-6 text-sm text-zinc-500"><Badge tone="warn">{tl("Offline")}</Badge><p className="mt-2">{tl("domain-factory is unavailable. No project or financial data is being substituted.")}</p></Card>}
         {state === "empty" && <Card className="p-6 text-center text-sm text-zinc-500">{tl("No open projects.")}</Card>}
         {(data?.warnings || []).map((warning, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{warning}</p>)}
         {finance && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{metrics.map((metric) => <Card key={metric.label} className="p-4"><p className="text-xs text-zinc-500">{tl(metric.label)}</p><p className="mt-2 text-xl font-semibold tabular-nums">{metric.value}</p><p className="mt-2 text-xs text-zinc-400">{metric.detail}</p></Card>)}</div>}

@@ -130,8 +130,8 @@ func TestPipelineRoutesLockedWithoutInvite(t *testing.T) {
 		t.Fatalf("redeem: %d %s", rec.Code, rec.Body.String())
 	}
 	loaded, err := config.Load(s.cfgDir)
-	if err != nil || !strings.HasPrefix(loaded.FactoryAI.Invite, pipelineinvite.PrefixV1) {
-		t.Fatalf("invite not persisted: %v %q", err, loaded.FactoryAI.Invite)
+	if err != nil || !strings.HasPrefix(loaded.DomainFactory.Invite, pipelineinvite.PrefixV1) {
+		t.Fatalf("invite not persisted: %v %q", err, loaded.DomainFactory.Invite)
 	}
 	rec = httptest.NewRecorder()
 	h(rec, httptest.NewRequest("GET", "/api/pipeline/state", nil))
@@ -140,7 +140,7 @@ func TestPipelineRoutesLockedWithoutInvite(t *testing.T) {
 	}
 
 	// An expired stored invite locks again with a human reason.
-	s.cfg.FactoryAI.Invite = mint("alice", time.Now().Add(-time.Hour).Unix())
+	s.cfg.DomainFactory.Invite = mint("alice", time.Now().Add(-time.Hour).Unix())
 	if acc := s.pipelineAccess(); acc.Allowed || !strings.Contains(acc.Reason, "过期") {
 		t.Fatalf("expired stored invite: %+v", acc)
 	}
@@ -168,7 +168,7 @@ func makeEngineTarGz(t *testing.T, files map[string]string) []byte {
 	tw := tar.NewWriter(gz)
 	for name, body := range files {
 		mode := int64(0o644)
-		if strings.HasSuffix(name, "/factory-ai") {
+		if strings.HasSuffix(name, "/domain-factory") {
 			mode = 0o755
 		}
 		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(body)), Typeflag: tar.TypeReg})
@@ -180,9 +180,9 @@ func makeEngineTarGz(t *testing.T, files map[string]string) []byte {
 }
 
 func TestExtractEngineLayoutAndTraversal(t *testing.T) {
-	top := "factory-ai-v0.1.2-darwin-arm64"
+	top := "domain-factory-v0.1.2-darwin-arm64"
 	blob := makeEngineTarGz(t, map[string]string{
-		top + "/factory-ai":                         "#!/bin/sh\necho 0.1.2\n",
+		top + "/domain-factory":                         "#!/bin/sh\necho 0.1.2\n",
 		top + "/sidecar/channel-bridge/main.py":     "print('x')\n",
 		top + "/sidecar/channel-bridge/keychain.py": "",
 	})
@@ -190,25 +190,25 @@ func TestExtractEngineLayoutAndTraversal(t *testing.T) {
 	if err := extractEngine(blob, top, dest); err != nil {
 		t.Fatal(err)
 	}
-	if !isExecutable(filepath.Join(dest, "bin", "factory-ai")) {
+	if !isExecutable(filepath.Join(dest, "bin", "domain-factory")) {
 		t.Fatal("binary not placed under bin/")
 	}
 	if _, err := os.Stat(filepath.Join(dest, "sidecar", "channel-bridge", "main.py")); err != nil {
 		t.Fatal("sidecar not extracted")
 	}
-	evil := makeEngineTarGz(t, map[string]string{top + "/factory-ai": "x", top + "/../../escape": "x"})
+	evil := makeEngineTarGz(t, map[string]string{top + "/domain-factory": "x", top + "/../../escape": "x"})
 	if err := extractEngine(evil, top, filepath.Join(t.TempDir(), "eng2")); err == nil {
 		t.Fatal("path traversal accepted")
 	}
 }
 
-func TestDownloadFactoryAIChecksum(t *testing.T) {
+func TestDownloadDomainFactoryChecksum(t *testing.T) {
 	if os.Getenv("GOOS") == "windows" {
 		t.Skip()
 	}
-	name := fmt.Sprintf("factory-ai-%s-%s-%s", factoryAIPinnedVersion, runtime.GOOS, runtime.GOARCH)
-	wantVer := strings.TrimPrefix(factoryAIPinnedVersion, "v")
-	blob := makeEngineTarGz(t, map[string]string{name + "/factory-ai": "#!/bin/sh\necho " + wantVer + "\n"})
+	name := fmt.Sprintf("domain-factory-%s-%s-%s", domainFactoryPinnedVersion, runtime.GOOS, runtime.GOARCH)
+	wantVer := strings.TrimPrefix(domainFactoryPinnedVersion, "v")
+	blob := makeEngineTarGz(t, map[string]string{name + "/domain-factory": "#!/bin/sh\necho " + wantVer + "\n"})
 	sum := sha256.Sum256(blob)
 	goodSum := hex.EncodeToString(sum[:])
 	var served string
@@ -223,22 +223,22 @@ func TestDownloadFactoryAIChecksum(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	old := factoryAIReleaseBase
-	factoryAIReleaseBase = srv.URL
-	defer func() { factoryAIReleaseBase = old }()
+	old := domainFactoryReleaseBase
+	domainFactoryReleaseBase = srv.URL
+	defer func() { domainFactoryReleaseBase = old }()
 
 	s := &Server{cfg: &config.Config{}, cfgDir: t.TempDir()}
 	st := &pipelineSetupState{}
 	served = strings.Repeat("0", 64)
-	if _, err := s.downloadFactoryAI(t.Context(), st); err == nil || !strings.Contains(err.Error(), "checksum") {
+	if _, err := s.downloadDomainFactory(t.Context(), st); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("bad checksum accepted: %v", err)
 	}
 	served = goodSum
-	bin, err := s.downloadFactoryAI(t.Context(), st)
+	bin, err := s.downloadDomainFactory(t.Context(), st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, v := s.resolveFactoryAIBinary(); got != bin || v != wantVer {
+	if got, v := s.resolveDomainFactoryBinary(); got != bin || v != wantVer {
 		t.Fatalf("resolve after install = %q %q, want %q %q", got, v, bin, wantVer)
 	}
 }
@@ -300,7 +300,7 @@ func TestParseScutilProxy(t *testing.T) {
 
 func TestStageReviewArtifactPath(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("FUSION_FACTORY_AI_CONFIG_ROOT", root)
+	t.Setenv("FUSION_DOMAIN_FACTORY_CONFIG_ROOT", root)
 	docs := filepath.Join(root, "ai-0001", "docs")
 	if err := os.MkdirAll(docs, 0o755); err != nil {
 		t.Fatal(err)
@@ -470,10 +470,10 @@ func TestInviteAdminBoundary(t *testing.T) {
 		t.Fatalf("list: %d %+v", rec.Code, list)
 	}
 	loaded, _ := config.Load(s.cfgDir)
-	if len(loaded.FactoryAI.Issued) != 1 {
-		t.Fatalf("issued not persisted: %+v", loaded.FactoryAI.Issued)
+	if len(loaded.DomainFactory.Issued) != 1 {
+		t.Fatalf("issued not persisted: %+v", loaded.DomainFactory.Issued)
 	}
-	if rec := do("DELETE", "/api/pipeline/invites/"+item.ID, ""); rec.Code != 200 || len(s.cfg.FactoryAI.Issued) != 0 {
+	if rec := do("DELETE", "/api/pipeline/invites/"+item.ID, ""); rec.Code != 200 || len(s.cfg.DomainFactory.Issued) != 0 {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do("DELETE", "/api/pipeline/invites/"+item.ID, ""); rec.Code != 404 {
@@ -481,7 +481,7 @@ func TestInviteAdminBoundary(t *testing.T) {
 	}
 	// A member code does not replace the admin code by accident...
 	redeem(item.Code)
-	if acc := s.pipelineAccess(); acc.Role != "admin" || s.cfg.FactoryAI.Invite != admin {
+	if acc := s.pipelineAccess(); acc.Role != "admin" || s.cfg.DomainFactory.Invite != admin {
 		t.Fatalf("member code downgraded admin console: %+v", acc)
 	}
 	// ...only when forced.

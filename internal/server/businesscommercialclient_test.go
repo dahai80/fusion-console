@@ -12,12 +12,12 @@ import (
 )
 
 // newBusinessTestServer wires a full authenticated Server against a fake
-// factory-ai UDS daemon with the commercial tenant pinned to "tenant-a".
-func newBusinessTestServer(t *testing.T, respond func(method string) string) (*Server, *http.Cookie, *fakeFactoryAI) {
+// domain-factory UDS daemon with the commercial tenant pinned to "tenant-a".
+func newBusinessTestServer(t *testing.T, respond func(method string) string) (*Server, *http.Cookie, *fakeDomainFactory) {
 	t.Helper()
-	fb := startFakeFactoryAI(t, respond)
+	fb := startFakeDomainFactory(t, respond)
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
-	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, URL: fb.url, SocketPath: fb.url, TenantID: "tenant-a"}
+	cfg.DomainFactory = config.DomainFactoryConfig{Enabled: true, URL: fb.url, SocketPath: fb.url, TenantID: "tenant-a"}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s), fb
 }
@@ -27,7 +27,7 @@ func newBusinessTestServer(t *testing.T, respond func(method string) string) (*S
 func newBusinessTestServerOffline(t *testing.T) (*Server, *http.Cookie) {
 	t.Helper()
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
-	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, URL: "http://127.0.0.1:1/svc/factory-ai/rpc", SocketPath: "/nonexistent/fc-biz-none.sock", TenantID: "tenant-a"}
+	cfg.DomainFactory = config.DomainFactoryConfig{Enabled: true, URL: "http://127.0.0.1:1/svc/domain-factory/rpc", SocketPath: "/nonexistent/fc-biz-none.sock", TenantID: "tenant-a"}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s)
 }
@@ -214,9 +214,9 @@ func TestBusinessComplianceRoutes(t *testing.T) {
 }
 
 func TestBusinessOwnershipRequiresIdentity(t *testing.T) {
-	// P7 gated deletion: the legacy factory-ai ownership proxy is gone (the
+	// P7 gated deletion: the legacy domain-factory ownership proxy is gone (the
 	// daemon unregistered the lease verbs). Without config.identity the
-	// ownership routes fail visible 503 on both legs and factory-ai is
+	// ownership routes fail visible 503 on both legs and domain-factory is
 	// never called.
 	s, cookie, fb := newBusinessTestServer(t, okRespond)
 	w := doBusiness(t, s, cookie, http.MethodGet, "/api/business/ownership?tenant_id=tenant-a&resource=imap", "")
@@ -229,7 +229,7 @@ func TestBusinessOwnershipRequiresIdentity(t *testing.T) {
 		t.Fatalf("issue status=%d body=%s", w.Code, w.Body.String())
 	}
 	if reqs := fakeRequestMethods(t, fb); len(reqs) != 0 {
-		t.Fatalf("factory-ai must not receive ownership calls: %v", reqs)
+		t.Fatalf("domain-factory must not receive ownership calls: %v", reqs)
 	}
 }
 
@@ -372,12 +372,12 @@ func startFakeIdentity(t *testing.T, respond func(path, body string) (int, strin
 	return id, &paths
 }
 
-func newIdentityBusinessServer(t *testing.T, respond func(path, body string) (int, string)) (*Server, *http.Cookie, *fakeFactoryAI, *httptest.Server, *[]string) {
+func newIdentityBusinessServer(t *testing.T, respond func(path, body string) (int, string)) (*Server, *http.Cookie, *fakeDomainFactory, *httptest.Server, *[]string) {
 	t.Helper()
-	fb := startFakeFactoryAI(t, okRespond)
+	fb := startFakeDomainFactory(t, okRespond)
 	id, paths := startFakeIdentity(t, respond)
 	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}}
-	cfg.FactoryAI = config.FactoryAIConfig{Enabled: true, URL: fb.url, SocketPath: fb.url, TenantID: "tenant-a"}
+	cfg.DomainFactory = config.DomainFactoryConfig{Enabled: true, URL: fb.url, SocketPath: fb.url, TenantID: "tenant-a"}
 	cfg.Identity = config.IdentityConfig{BaseURL: id.URL}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s), fb, id, paths
@@ -400,7 +400,7 @@ func TestBusinessOwnershipGetCutsOverToIdentity(t *testing.T) {
 		}
 	}
 	if reqs := fakeRequestMethods(t, fb); len(reqs) != 0 {
-		t.Fatalf("factory-ai must not receive ownership calls once identity is configured: %v", reqs)
+		t.Fatalf("domain-factory must not receive ownership calls once identity is configured: %v", reqs)
 	}
 }
 
@@ -429,7 +429,7 @@ func TestBusinessOwnershipIssueCutsOverToIdentityDeclare(t *testing.T) {
 		t.Fatalf("issue status=%d body=%s", w.Code, w.Body.String())
 	}
 	if reqs := fakeRequestMethods(t, fb); len(reqs) != 0 {
-		t.Fatalf("factory-ai must not receive ownership.issue: %v", reqs)
+		t.Fatalf("domain-factory must not receive ownership.issue: %v", reqs)
 	}
 	if len(*paths) != 1 || !strings.HasPrefix((*paths)[0], "/v1/ownership/declare") {
 		t.Fatalf("identity calls=%v", *paths)

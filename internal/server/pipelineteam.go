@@ -2,7 +2,7 @@ package server
 
 // Pipeline team editor + one-step intake.
 //
-// Team: a thin proxy over factory-ai team.get / team.update (v0.1.1+). The
+// Team: a thin proxy over domain-factory team.get / team.update (v0.1.1+). The
 // console adds what only it knows: which executor CLIs are installed on this
 // machine and whether the local model endpoint answers — so the page can
 // pre-fill a team that will actually run here instead of one that fails on
@@ -29,7 +29,7 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// pipelineStageNames are the display names of the factory-ai seeded stages
+// pipelineStageNames are the display names of the domain-factory seeded stages
 // (ledger vocabulary since the 2026-12-29 Option B cut).
 var pipelineStageNames = map[string]string{
 	"analyzed": "需求筛选", "quote_drafted": "评估报价", "building": "开发",
@@ -189,7 +189,7 @@ func (s *Server) pipelineAvailableModels(ctx context.Context) []pipelineAvailabl
 	return out
 }
 
-// teamWorkersSupportModel reports whether the running factory-ai daemon knows
+// teamWorkersSupportModel reports whether the running domain-factory daemon knows
 // the worker.model field (v0.1.4+, which always emits the "model" key).
 func teamWorkersSupportModel(team map[string]any) bool {
 	raw, ok := team["workers"].([]any)
@@ -236,7 +236,7 @@ func (s *Server) pipelineExecutors() []pipelineExecutor {
 	return out
 }
 
-// localModelEndpointUp probes the loopback endpoint factory-ai checks before
+// localModelEndpointUp probes the loopback endpoint domain-factory checks before
 // every local-only run (default http://127.0.0.1:11432/v1/models).
 func localModelEndpointUp() bool {
 	c := &http.Client{Timeout: 1500 * time.Millisecond}
@@ -245,12 +245,12 @@ func localModelEndpointUp() bool {
 		return false
 	}
 	_ = resp.Body.Close()
-	return true // factory-ai's probe accepts any HTTP answer (auth is the runner's concern)
+	return true // domain-factory's probe accepts any HTTP answer (auth is the runner's concern)
 }
 
 func (s *Server) handlePipelineTeamGet(w http.ResponseWriter, r *http.Request) {
 	var team map[string]any
-	if err := s.factoryAI.call("team.get", nil, &team); err != nil {
+	if err := s.domainFactory.call("team.get", nil, &team); err != nil {
 		var re *pipelineRPCError
 		if errors.As(err, &re) && re.Code == -32601 {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "Pipeline 引擎版本过旧，不支持团队编辑：请在系统状态里点“修复”升级", "code": "engine_outdated"})
@@ -271,9 +271,9 @@ func (s *Server) handlePipelineTeamGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handlePipelineTeamUpdate forwards the edited roles verbatim (factory-ai
+// handlePipelineTeamUpdate forwards the edited roles verbatim (domain-factory
 // validates and rejects unknown fields; its message is surfaced as-is). If an
-// older factory-ai daemon rejects the "model" field, empty pins are stripped
+// older domain-factory daemon rejects the "model" field, empty pins are stripped
 // and retried transparently while non-empty pins return a clear upgrade prompt.
 func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -288,7 +288,7 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要一个角色"})
 		return
 	}
-	if !s.factoryAIMapsPermModes() {
+	if !s.domainFactoryMapsPermModes() {
 		normalizePipelinePermissionModes(req.Workers)
 	}
 	params := map[string]any{"workers": req.Workers}
@@ -296,7 +296,7 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 		params["stage_roles"] = req.StageRoles
 	}
 	var out map[string]any
-	if err := s.factoryAI.call("team.update", params, &out); err != nil {
+	if err := s.domainFactory.call("team.update", params, &out); err != nil {
 		var re *pipelineRPCError
 		if errors.As(err, &re) && re.Code == -32602 && strings.Contains(re.Message, `unknown field "model"`) {
 			hasModel := false
@@ -321,7 +321,7 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 				return
 			}
 			params["workers"] = stripped
-			if err = s.factoryAI.call("team.update", params, &out); err == nil {
+			if err = s.domainFactory.call("team.update", params, &out); err == nil {
 				log.Printf("server: pipeline team updated (%d roles, stripped empty model for older engine)", len(req.Workers))
 				writeJSON(w, http.StatusOK, map[string]any{"team": out})
 				return
@@ -339,24 +339,24 @@ func (s *Server) handlePipelineTeamUpdate(w http.ResponseWriter, r *http.Request
 }
 
 // pipelineUnsupportedPermModes are Claude-CLI permission names that engines
-// before factoryAIPermMapVersion forward to agent-studio unmapped, where
+// before domainFactoryPermMapVersion forward to agent-studio unmapped, where
 // teams.register rejects them ("unknown permission mode") and every run
 // breaks. Those engines also reject agent-studio's own names, so on an old
 // engine the modes are dropped and the role falls back to the default mode.
 var pipelineUnsupportedPermModes = map[string]bool{"bypassPermissions": true, "acceptEdits": true}
 
-// factoryAIMapsPermModes reports whether the configured engine binary (the
+// domainFactoryMapsPermModes reports whether the configured engine binary (the
 // one the daemon is started from) maps those modes itself; unknown = no.
-func (s *Server) factoryAIMapsPermModes() bool {
+func (s *Server) domainFactoryMapsPermModes() bool {
 	if s.cfg == nil {
 		return false
 	}
-	bin := expandSocketPath(strings.TrimSpace(s.cfg.FactoryAI.Binary))
+	bin := expandSocketPath(strings.TrimSpace(s.cfg.DomainFactory.Binary))
 	if bin == "" || !isExecutable(bin) {
 		return false
 	}
-	v := factoryAIVersionOf(bin)
-	return v != "" && versionAtLeast(v, factoryAIPermMapVersion)
+	v := domainFactoryVersionOf(bin)
+	return v != "" && versionAtLeast(v, domainFactoryPermMapVersion)
 }
 
 func normalizePipelinePermissionModes(workers []map[string]any) {
@@ -413,8 +413,8 @@ type pipelineIntakeOut struct {
 }
 
 func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
+	if !s.domainFactoryEnabled() {
+		pipelineMutationError(w, errors.New("domain-factory integration is not enabled"))
 		return
 	}
 	var req struct {
@@ -443,7 +443,7 @@ func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(text), " ")))
 	ref := "console:" + hex.EncodeToString(sum[:8])
-	lead, err := s.factoryAI.leadCreate(source, ref, title, text, nil)
+	lead, err := s.domainFactory.leadCreate(source, ref, title, text, nil)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
@@ -451,7 +451,7 @@ func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
 	out := pipelineIntakeOut{LeadID: lead.ID, Title: title, Duplicate: !lead.Created}
 	// A lead that already has a project is a duplicate submission: point at
 	// the existing project instead of failing project.create.
-	if projects, err := s.factoryAI.projectList(); err == nil {
+	if projects, err := s.domainFactory.projectList(); err == nil {
 		for _, p := range projects {
 			if p.LeadID == lead.ID {
 				out.ProjectID, out.Code, out.Duplicate = p.ID, p.Code, true
@@ -460,19 +460,19 @@ func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	proj, err := s.factoryAI.projectCreate(lead.ID)
+	proj, err := s.domainFactory.projectCreate(lead.ID)
 	if err != nil {
 		pipelineMutationError(w, err)
 		return
 	}
 	out.ProjectID, out.Code = proj.ID, proj.Code
 	first := "analyzed"
-	if raw, err := s.factoryAI.configGet(); err == nil {
+	if raw, err := s.domainFactory.configGet(); err == nil {
 		if bp := parseBPConfig(raw); bp != nil && len(bp.Stages) > 0 {
 			first = bp.Stages[0].ID
 		}
 	}
-	if _, err := s.factoryAI.projectTransition(proj.ID, first, "intake: start first stage"); err != nil {
+	if _, err := s.domainFactory.projectTransition(proj.ID, first, "intake: start first stage"); err != nil {
 		out.Dispatch = "立项成功，但启动第一阶段失败：" + err.Error()
 		writeJSON(w, http.StatusOK, out)
 		return

@@ -15,9 +15,9 @@ func TestEngineReinstallDue(t *testing.T) {
 		want bool
 	}{
 		{"never set up", "", time.Time{}, false},
-		{"set up, first attempt", "/x/v0.1.4/bin/factory-ai", time.Time{}, true},
-		{"throttled", "/x/v0.1.4/bin/factory-ai", now.Add(-10 * time.Minute), false},
-		{"throttle elapsed", "/x/v0.1.4/bin/factory-ai", now.Add(-engineAutoReinstallEvery), true},
+		{"set up, first attempt", "/x/v0.1.4/bin/domain-factory", time.Time{}, true},
+		{"throttled", "/x/v0.1.4/bin/domain-factory", now.Add(-10 * time.Minute), false},
+		{"throttle elapsed", "/x/v0.1.4/bin/domain-factory", now.Add(-engineAutoReinstallEvery), true},
 	}
 	for _, c := range cases {
 		if got := engineReinstallDue(c.prev, c.last, now); got != c.want {
@@ -31,7 +31,7 @@ func TestEngineOlderThanPin(t *testing.T) {
 		"":      false,
 		"0.1.4": true,
 		"0.1.9": true,
-		strings.TrimPrefix(factoryAIPinnedVersion, "v"): false,
+		strings.TrimPrefix(domainFactoryPinnedVersion, "v"): false,
 		"9.9.9": false,
 	}
 	for v, want := range cases {

@@ -17,7 +17,7 @@ export const docMeta: Record<DocState, { icon: typeof Loader2; cls: string; labe
     reject: { icon: XCircle, cls: "text-red-500", get label() { return tl("打回"); } },
 };
 
-// Display-only stage labels: factory-ai M0 sends name = stage ID; the demo
+// Display-only stage labels: domain-factory M0 sends name = stage ID; the demo
 // config carries real names, so a non-ID name always wins over the map.
 const stageNameLabels: Record<string, string> = {
     get analyzed() { return tl("需求筛选"); },

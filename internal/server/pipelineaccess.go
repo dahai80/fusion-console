@@ -3,7 +3,7 @@ package server
 // Pipeline access: the Pipeline page is invite-only. Invites are
 // Ed25519-signed codes verified offline against the embedded public keys
 // (internal/pipelineinvite) — no network, no account server. The redeemed
-// code is stored in config.json (factory_ai.invite) and re-verified on every
+// code is stored in config.json (domain_factory.invite) and re-verified on every
 // check, so an expired code locks the page again without extra state.
 //
 // Two tiers: an admin code (root-signed) unlocks Pipeline and lets this
@@ -90,7 +90,7 @@ func (s *Server) pipelineClaims() (pipelineinvite.Claims, error) {
 	tok := ""
 	if s.cfg != nil {
 		s.pipeSetup.cfgMu.Lock()
-		tok = strings.TrimSpace(s.cfg.FactoryAI.Invite)
+		tok = strings.TrimSpace(s.cfg.DomainFactory.Invite)
 		s.pipeSetup.cfgMu.Unlock()
 	}
 	if tok == "" {
@@ -168,7 +168,7 @@ func (s *Server) handlePipelineAccessRedeem(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.pipeSetup.cfgMu.Lock()
-	s.cfg.FactoryAI.Invite = tok
+	s.cfg.DomainFactory.Invite = tok
 	err = s.cfg.Save(s.cfgDir)
 	s.pipeSetup.cfgMu.Unlock()
 	if err != nil {
@@ -186,7 +186,7 @@ type pipelineInvitesOut struct {
 
 func (s *Server) handlePipelineInvitesList(w http.ResponseWriter, r *http.Request) {
 	s.pipeSetup.cfgMu.Lock()
-	out := pipelineInvitesOut{Self: strings.TrimSpace(s.cfg.FactoryAI.Invite), Items: append([]config.IssuedInvite{}, s.cfg.FactoryAI.Issued...)}
+	out := pipelineInvitesOut{Self: strings.TrimSpace(s.cfg.DomainFactory.Invite), Items: append([]config.IssuedInvite{}, s.cfg.DomainFactory.Issued...)}
 	s.pipeSetup.cfgMu.Unlock()
 	writeJSON(w, http.StatusOK, out)
 }
@@ -228,7 +228,7 @@ func (s *Server) handlePipelineInviteCreate(w http.ResponseWriter, r *http.Reque
 	mc, _ := verifyPipelineInvite(code, now)
 	item := config.IssuedInvite{ID: mc.ID, Name: name, Code: code, Created: now.Unix(), Expires: exp}
 	s.pipeSetup.cfgMu.Lock()
-	s.cfg.FactoryAI.Issued = append([]config.IssuedInvite{item}, s.cfg.FactoryAI.Issued...)
+	s.cfg.DomainFactory.Issued = append([]config.IssuedInvite{item}, s.cfg.DomainFactory.Issued...)
 	err = s.cfg.Save(s.cfgDir)
 	s.pipeSetup.cfgMu.Unlock()
 	if err != nil {
@@ -244,9 +244,9 @@ func (s *Server) handlePipelineInviteCreate(w http.ResponseWriter, r *http.Reque
 func (s *Server) handlePipelineInviteDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.pipeSetup.cfgMu.Lock()
-	kept := s.cfg.FactoryAI.Issued[:0:0]
+	kept := s.cfg.DomainFactory.Issued[:0:0]
 	found := false
-	for _, it := range s.cfg.FactoryAI.Issued {
+	for _, it := range s.cfg.DomainFactory.Issued {
 		if it.ID == id {
 			found = true
 			continue
@@ -255,7 +255,7 @@ func (s *Server) handlePipelineInviteDelete(w http.ResponseWriter, r *http.Reque
 	}
 	var err error
 	if found {
-		s.cfg.FactoryAI.Issued = kept
+		s.cfg.DomainFactory.Issued = kept
 		err = s.cfg.Save(s.cfgDir)
 	}
 	s.pipeSetup.cfgMu.Unlock()

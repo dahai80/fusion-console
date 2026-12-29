@@ -12,9 +12,9 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-func dashboardProjectServer(t *testing.T, f *fakeFactoryAI) (*Server, *http.Cookie) {
+func dashboardProjectServer(t *testing.T, f *fakeDomainFactory) (*Server, *http.Cookie) {
 	t.Helper()
-	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, FactoryAI: config.FactoryAIConfig{Enabled: true, URL: f.url}}
+	cfg := &config.Config{Server: config.ServerConfig{DataDir: t.TempDir()}, DomainFactory: config.DomainFactoryConfig{Enabled: true, URL: f.url}}
 	s := New(cfg, t.TempDir(), nil)
 	return s, loginCookie(t, s)
 }
@@ -51,7 +51,7 @@ func dashboardFixture(method string) string {
 }
 
 func TestDashboardProjectsOpenOnlyAndHonestFinance(t *testing.T) {
-	f := startFakeFactoryAI(t, dashboardFixture)
+	f := startFakeDomainFactory(t, dashboardFixture)
 	s, cookie := dashboardProjectServer(t, f)
 	req := httptest.NewRequest(http.MethodGet, "/api/dashboard/projects", nil)
 	req.AddCookie(cookie)
@@ -87,7 +87,7 @@ func TestDashboardProjectsOpenOnlyAndHonestFinance(t *testing.T) {
 func TestDashboardProjectsDoNotReadArchiveOnlyRetrosForOpenProjects(t *testing.T) {
 	var mu sync.Mutex
 	retroCalls := 0
-	f := startFakeFactoryAI(t, func(method string) string {
+	f := startFakeDomainFactory(t, func(method string) string {
 		if method == "retro.get" {
 			mu.Lock()
 			retroCalls++
@@ -105,13 +105,13 @@ func TestDashboardProjectsDoNotReadArchiveOnlyRetrosForOpenProjects(t *testing.T
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if retroCalls != 0 || out.Finance.OrderCount != 0 || out.Finance.OrderAmount != nil || out.Finance.Status != "partial" || !strings.Contains(strings.Join(out.Warnings, " "), "factory-ai#19") {
+	if retroCalls != 0 || out.Finance.OrderCount != 0 || out.Finance.OrderAmount != nil || out.Finance.Status != "partial" || !strings.Contains(strings.Join(out.Warnings, " "), "domain-factory#19") {
 		t.Fatalf("open quote limitation must be explicit: calls=%d body=%s", retroCalls, w.Body.String())
 	}
 }
 
 func TestDashboardProjectsCostFailureRemainsVisible(t *testing.T) {
-	f := startFakeFactoryAI(t, func(method string) string {
+	f := startFakeDomainFactory(t, func(method string) string {
 		if method == "costs.report" {
 			return `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"cost ledger failed"}}`
 		}
@@ -131,7 +131,7 @@ func TestDashboardProjectsCostFailureRemainsVisible(t *testing.T) {
 
 func TestDashboardProjectsUnknownStageAndInvalidQuoteStayUnknown(t *testing.T) {
 	t.Run("unknown stage does not complete every stage", func(t *testing.T) {
-		f := startFakeFactoryAI(t, func(method string) string {
+		f := startFakeDomainFactory(t, func(method string) string {
 			if method == "audit.query" {
 				return `{"jsonrpc":"2.0","id":1,"result":{"events":[]}}`
 			}
@@ -159,7 +159,7 @@ func TestDashboardProjectsUnknownStageAndInvalidQuoteStayUnknown(t *testing.T) {
 }
 
 func TestDashboardProjectsUnreachableDaemonUsesOfflineEnvelope(t *testing.T) {
-	f := startFakeFactoryAI(t, func(method string) string {
+	f := startFakeDomainFactory(t, func(method string) string {
 		if method == "config.get" {
 			return `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"config failed"}}`
 		}
