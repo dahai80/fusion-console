@@ -1096,9 +1096,6 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		// M3a quote price capture at G1: optional operator-entered price
 		// from the quote approval card; blank means decide without price.
 		Price string `json:"price"`
-		// AutoRun dispatches the next stage's role right after an approve
-		// moved the project (the workbench's "AI keeps going" behaviour).
-		AutoRun bool `json:"auto_run"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -1244,15 +1241,6 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 			notice += fmt.Sprintf(" (approval bound to: %s)", strings.Join(bound, ", "))
 		}
 		out := map[string]any{"ok": true, "notice": notice, "stage": tr.CurrentStage}
-		if req.AutoRun {
-			if _, ok := bp.stageByID(tr.CurrentStage); ok {
-				if _, err := s.factoryAI.runDispatch(proj.ID, tr.CurrentStage); err != nil {
-					out["dispatch"] = err.Error()
-				} else {
-					out["dispatch"] = "dispatched"
-				}
-			}
-		}
 		writeJSON(w, http.StatusOK, out)
 	case "reject":
 		if _, err := s.factoryAI.projectTransition(proj.ID, "reject", "rejected via console gate"); err != nil {
@@ -1384,43 +1372,16 @@ func (s *Server) resolveProjectByCode(code string) (*projectRow, error) {
 	return nil, nil
 }
 
-// handlePipelineTaskRun proxies run.dispatch (M1): body {stage}, the route id
-// is the project code resolved to the factory-ai project id. The role is
-// derived server-side by factory-ai — never sent by the console. Async on the
-// daemon: the result is a running run row, completion shows up in run.list.
+// handlePipelineTaskRun answers the legacy run-dispatch route with a typed
+// 410: the console no longer dispatches agent runs — the cowork factory_ring
+// triggers stage execution against agent-studio directly (2026-12-29
+// retirement). The route stays registered so stale clients fail visible
+// instead of falling through to the SPA 404.
 func (s *Server) handlePipelineTaskRun(w http.ResponseWriter, r *http.Request) {
-	if !s.factoryAIEnabled() {
-		pipelineMutationError(w, errors.New("factory-ai integration is not enabled"))
-		return
-	}
-	var req struct {
-		Stage string `json:"stage"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
-		return
-	}
-	if strings.TrimSpace(req.Stage) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "stage is required"})
-		return
-	}
-	code := r.PathValue("id")
-	proj, err := s.resolveProjectByCode(code)
-	if err != nil {
-		pipelineMutationError(w, err)
-		return
-	}
-	if proj == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("project %q not found in factory-ai", code)})
-		return
-	}
-	res, err := s.factoryAI.runDispatch(proj.ID, req.Stage)
-	if err != nil {
-		pipelineMutationError(w, err)
-		return
-	}
-	log.Printf("server: pipeline run dispatched project=%s stage=%s run=%s", code, req.Stage, res.RunID)
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusGone, map[string]string{
+		"error": "run dispatch is retired: the cowork ring drives agent-studio members directly; this console no longer dispatches factory-ai runs",
+		"code":  "run_dispatch_retired",
+	})
 }
 
 // handlePipelineProjectOutbound proxies outbound.send (M1): body {artifact},

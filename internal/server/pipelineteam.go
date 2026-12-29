@@ -407,7 +407,7 @@ type pipelineIntakeOut struct {
 	Duplicate bool   `json:"duplicate"`
 	Stage     string `json:"stage,omitempty"`
 	StageName string `json:"stage_name,omitempty"`
-	Dispatch  string `json:"dispatch,omitempty"` // dispatched | skipped | error text
+	Dispatch  string `json:"dispatch,omitempty"` // set only when the first-stage transition fails (error text)
 }
 
 func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
@@ -476,11 +476,9 @@ func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Stage, out.StageName = first, pipelineStageName(first)
-	if _, err := s.factoryAI.runDispatch(proj.ID, first); err != nil {
-		out.Dispatch = "AI 派工失败：" + err.Error()
-	} else {
-		out.Dispatch = "dispatched"
-	}
-	log.Printf("server: pipeline intake lead=%s project=%s code=%s dispatch=%s", lead.ID, proj.ID, proj.Code, out.Dispatch)
+	// Run dispatch retired (2026-12-29): the cowork factory_ring triggers
+	// stage execution against agent-studio; the console intake only opens
+	// the ledger project and starts its first stage.
+	log.Printf("server: pipeline intake lead=%s project=%s code=%s stage=%s", lead.ID, proj.ID, proj.Code, first)
 	writeJSON(w, http.StatusOK, out)
 }

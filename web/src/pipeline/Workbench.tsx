@@ -105,8 +105,8 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
             .then((res) => {
                 setText("");
                 if (res.duplicate) toast(tl("和「{0}」是同一需求，已合并", res.title), "info");
-                else if (res.dispatch && res.dispatch !== "dispatched") toast(tl("「{0}」已立项，但 {1}", res.title, res.dispatch), "err");
-                else toast(tl("「{0}」已立项，AI 开始{1}", res.title, res.stage_name ?? tl("处理")));
+                else if (res.dispatch) toast(tl("「{0}」已立项，但 {1}", res.title, res.dispatch), "err");
+                else toast(tl("「{0}」已立项，进入{1}", res.title, res.stage_name ?? tl("处理")));
                 if (res.code) setSelectedId(null);
                 refresh();
             })
@@ -120,8 +120,7 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
             .then((parts) => setText((cur) => [cur.trim(), ...parts].filter(Boolean).join("\n\n")));
     };
 
-    const run = (task: PipelineTask, v: TaskView, action: "approve" | "reject" | "dispatch" | "resume", confirmed = false) => {
-        if (action === "dispatch") { actions.dispatchRun(task, task.stageId, stageMap.get(task.stageId)?.name); return; }
+    const run = (task: PipelineTask, v: TaskView, action: "approve" | "reject" | "resume", confirmed = false) => {
         if (action === "resume") { actions.resumeTask(task); return; }
         if (action === "approve" && task.stageId === "S5" && !confirmed) {
             actions.setConfirmReq({ title: tl("确认交付并归档？"), body: tl("记录客户已收到「{0}」，项目随后归档。", task.title), confirmLabel: tl("确认交付"), onConfirm: () => { actions.setConfirmReq(null); run(task, v, action, true); } });
@@ -129,13 +128,12 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
         }
         setActing(task.id);
         const price = action === "approve" && v.price ? (prices[task.id] ?? "").trim() : "";
-        api.pipelineGate(task.id, { action, auto_run: action === "approve", ...(price ? { price } : {}) })
+        api.pipelineGate(task.id, { action, ...(price ? { price } : {}) })
             .then((res) => {
-                const r = res as typeof res & { stage?: string; dispatch?: string };
+                const r = res as typeof res & { stage?: string };
                 if (action === "reject") toast(tl("「{0}」已终止", task.title), "info");
                 else if (r.stage && stageMap.get(r.stage)) {
-                    const failed = r.dispatch && r.dispatch !== "dispatched";
-                    toast(failed ? tl("已进入{0}，但派工失败：{1}", stageMap.get(r.stage)!.name, r.dispatch) : tl("已进入{0}，AI 接着做", stageMap.get(r.stage)!.name), failed ? "err" : "ok");
+                    toast(tl("已进入{0}", stageMap.get(r.stage)!.name));
                 } else toast(task.stageId === "S5" ? tl("「{0}」已交付归档", task.title) : tl("「{0}」已通过", task.title));
                 setPrices((p) => { const n = { ...p }; delete n[task.id]; return n; });
                 refresh();
@@ -314,7 +312,7 @@ function InboxRow({ task, view, stageName, focused, fresh, busy, price, setPrice
 }) {
     const tone = kindTone[view.kind];
     const Icon = view.kind === "stuck" ? AlertTriangle : view.price ? Coins : view.kind === "idle" ? Play : Flag;
-    const primaryText = view.primary === "dispatch" ? (view.kind === "idle" ? tl("让 AI 开始") : tl("重试")) : view.primary === "resume" ? tl("恢复") : view.approveText ?? tl("通过");
+    const primaryText = view.primary === "resume" ? tl("恢复") : view.approveText ?? tl("通过");
     return (
         <li className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-3 py-2 transition-colors duration-700 ${
             fresh ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30" : focused ? "border-indigo-200 bg-indigo-50/40 dark:border-indigo-900 dark:bg-indigo-950/20" : "border-zinc-200/70 dark:border-zinc-800"}`}>
@@ -331,9 +329,11 @@ function InboxRow({ task, view, stageName, focused, fresh, busy, price, setPrice
                         className="w-28 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-zinc-700 dark:bg-zinc-900" />
                 )}
                 {view.kind === "wait" && <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={onReject} disabled={busy}>{view.rejectText ?? tl("终止")}</Button>}
-                <Button className="px-2.5 py-1 text-xs" onClick={onApprove} disabled={busy}>
-                    {busy ? <Loader2 size={13} className="animate-spin" /> : view.primary === "dispatch" && view.kind === "stuck" ? <RotateCw size={13} /> : null}{primaryText}
-                </Button>
+                {view.primary && (
+                    <Button className="px-2.5 py-1 text-xs" onClick={onApprove} disabled={busy}>
+                        {busy ? <Loader2 size={13} className="animate-spin" /> : null}{primaryText}
+                    </Button>
+                )}
             </div>
         </li>
     );

@@ -6,47 +6,16 @@ import type { PipelineTask } from "./config";
 import { tl } from "../i18n";
 const failMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-// usePipelineActions: the run-mode mutations of the pipeline page — gate
-// notices, dispatch (run.dispatch), outbound draft / transmit / accept and
-// project resume — plus the shared notice / busy / confirm surfaces they
-// render through (Task 8 extraction; the gate act() stays in PipelinePage
-// because it reads the quote-price input).
+// usePipelineActions: the run-mode mutations of the pipeline page — outbound
+// draft / transmit / accept and project resume — plus the shared notice /
+// busy / confirm surfaces they render through (Task 8 extraction; the gate
+// act() stays in PipelinePage because it reads the quote-price input). Run
+// dispatch is retired (2026-12-29): the cowork ring drives agent-studio
+// members directly.
 export function usePipelineActions(refresh: () => void) {
     const [notice, setNotice] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
-
-    // M1: dispatch one agent run on the task's current or an earlier stage for
-    // rework (run.dispatch is async — completion shows up on refresh).
-    const dispatchRun = (task: PipelineTask, stageId?: string, stageName?: string) => {
-        const target = stageId ?? task.stageId;
-        const isRework = target !== task.stageId;
-        const isRedo = isRework || Boolean(task.runs?.[target]);
-        const label = stageName ? tl("「{0}」阶段", stageName) : tl("这一阶段");
-        setConfirmReq({
-            title: isRedo ? tl("重新让 AI 做{0}？", label) : tl("让 AI 开始{0}？", label),
-            body: isRework
-                ? tl("「{0}」的{1}会派给对应角色返工重做，按 token 计费；完成后再重跑当前阶段即可。", task.title, label)
-                : tl("「{0}」会派给这一阶段的角色，按 token 计费。", task.title),
-            confirmLabel: isRedo ? tl("重做") : tl("开始"),
-            onConfirm: () => dispatchRunConfirmed(task, target, stageName),
-        });
-    };
-
-    const dispatchRunConfirmed = (task: PipelineTask, stageId: string, stageName?: string) => {
-        setBusy(`run:${task.id}:${stageId}`);
-        setNotice(null);
-        api.pipelineRun(task.id, stageId)
-            .then((res) => {
-                const s = stageName ? `（${stageName}）` : "";
-                setNotice(tl("「{0}」{1}已派给 AI（{2}）", task.title, s, res.status === "running" ? tl("进行中") : res.status));
-                refresh();
-            })
-            .catch((err: unknown) => {
-                setNotice(tl("「{0}」派工失败：{1}", task.title, failMsg(err)));
-            })
-            .finally(() => setBusy(null));
-    };
 
     // M1: outbound draft (outbound.send — the daemon only writes an .eml
     // draft, nothing is sent) and customer acceptance (outbound.accept).
@@ -110,7 +79,7 @@ export function usePipelineActions(refresh: () => void) {
         setNotice(null);
         api.pipelineProjectResume(task.project_id ?? task.id)
             .then((res) => {
-                setNotice(tl("「{0}」已恢复，可以重新让 AI 开始", task.title));
+                setNotice(tl("「{0}」已恢复", task.title));
                 refresh();
             })
             .catch((err: unknown) => {
@@ -133,5 +102,5 @@ export function usePipelineActions(refresh: () => void) {
             .finally(() => setBusy(null));
     };
 
-    return { notice, setNotice, busy, setBusy, confirmReq, setConfirmReq, dispatchRun, outboundDraft, transmitDelivery, acceptDelivery, resumeTask };
+    return { notice, setNotice, busy, setBusy, confirmReq, setConfirmReq, outboundDraft, transmitDelivery, acceptDelivery, resumeTask };
 }

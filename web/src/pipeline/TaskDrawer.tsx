@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, FileText, Loader2, MailCheck, PackageCheck, Play, RotateCw, Send, X } from "lucide-react";
+import { Check, FileText, Loader2, MailCheck, PackageCheck, Send, X } from "lucide-react";
 import { api, type PipelineFile, type PipelineRetro, type PipelineTraceRes } from "../api";
 import { Button } from "../components/ui";
 import type { PipelineStage, PipelineTask } from "./config";
@@ -17,7 +17,7 @@ type Props = {
     acting: boolean;
     price: string;
     setPrice: (p: string) => void;
-    onAct: (a: "approve" | "reject" | "dispatch" | "resume") => void;
+    onAct: (a: "approve" | "reject" | "resume") => void;
     onClose: () => void;
 };
 
@@ -103,11 +103,10 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         {view.primary && view.primary !== "open" && (
                             <div className="mt-3 flex flex-wrap gap-2">
                                 {(view.kind === "wait" || view.kind === "stuck") && <Button variant="outline" className="py-1.5" onClick={() => onAct("reject")} disabled={busy}>{view.rejectText ?? tl("终止")}</Button>}
-                                {failedReview && view.kind === "wait" && <Button variant="outline" className="py-1.5" onClick={() => onAct("dispatch")} disabled={busy}><RotateCw size={14} />{tl("重新让 AI 做")}</Button>}
                                 {view.kind === "stuck" && task.state === "gated" && <Button variant="outline" className="py-1.5" onClick={() => onAct("approve")} disabled={busy}><Check size={14} />{tl("重新评审")}</Button>}
-                                <Button className="flex-1 py-1.5" onClick={() => onAct(view.primary as "approve" | "dispatch" | "resume")} disabled={busy}>
-                                    {busy ? <Loader2 size={14} className="animate-spin" /> : view.primary === "dispatch" ? (view.kind === "stuck" ? <RotateCw size={14} /> : <Play size={14} />) : <Check size={14} />}
-                                    {view.primary === "dispatch" ? (view.kind === "idle" ? tl("让 AI 开始") : tl("重新让 AI 做")) : view.primary === "resume" ? tl("恢复") : view.approveText}
+                                <Button className="flex-1 py-1.5" onClick={() => onAct(view.primary as "approve" | "resume")} disabled={busy}>
+                                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                                    {view.primary === "resume" ? tl("恢复") : view.approveText}
                                 </Button>
                             </div>
                         )}
@@ -128,8 +127,6 @@ export default function TaskDrawer({ task, view, stages, actions, acting, price,
                         trace={trace}
                         files={files.res}
                         onOpen={setViewing}
-                        onRedo={view.kind !== "done" && view.kind !== "rejected" && !task.paused ? (s) => actions.dispatchRun(task, s.id, s.name) : undefined}
-                        redoDisabled={busy}
                     />
 
                     {retro && (

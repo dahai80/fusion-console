@@ -301,20 +301,10 @@ type auditQueryResult struct {
 	NextAfterSeq int64        `json:"next_after_seq"`
 }
 
-// M1 dispatch/outbound wire shapes. runRow mirrors factory-ai run.list rows
+// M1 outbound wire shapes. runRow mirrors factory-ai run.list rows
 // (newest first on the wire); outbound.accept returns a free-form acceptance
-// record, so it passes through as a generic map.
-type runDispatchParams struct {
-	ProjectID string `json:"project_id"`
-	Stage     string `json:"stage"`
-}
-
-type runDispatchResult struct {
-	RunID  string `json:"run_id"`
-	TaskID string `json:"task_id"`
-	Status string `json:"status"`
-}
-
+// record, so it passes through as a generic map. Run dispatch is retired
+// (2026-12-29): the cowork ring drives agent-studio members directly.
 type runListParams struct {
 	ProjectID string `json:"project_id,omitempty"`
 }
@@ -424,12 +414,6 @@ type retroRow struct {
 
 type retroGetResult struct {
 	Retro *retroRow `json:"retro"`
-}
-
-func (c *factoryAIClient) runDispatch(projectID, stage string) (runDispatchResult, error) {
-	var res runDispatchResult
-	err := c.call("run.dispatch", runDispatchParams{ProjectID: projectID, Stage: stage}, &res)
-	return res, err
 }
 
 func (c *factoryAIClient) runList(projectID string) (runListResult, error) {

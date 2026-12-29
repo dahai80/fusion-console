@@ -8,7 +8,6 @@ export type TaskKind = "ai" | "wait" | "stuck" | "idle" | "done" | "rejected";
 export type TaskAction =
     | "approve" // pass the open stage's gate (or advance a gate-less stage)
     | "reject" // terminal: drop the requirement
-    | "dispatch" // (re)start the stage's AI run
     | "resume" // clear a budget pause
     | "open"; // nothing to click inline, open the drawer
 
@@ -71,18 +70,18 @@ export function taskView(t: PipelineTask, stage: PipelineStage | undefined, role
         return { kind: "ai", label: tl("AI 返工中 · {0}", reworkName) };
     }
     if (run && FAILED.has(run.status)) {
-        return { kind: "stuck", label: tl("卡住：AI 执行出错"), reason: humanRunError(run.error || run.summary || tl("执行出错")), primary: "dispatch" };
+        return { kind: "stuck", label: tl("卡住：AI 执行出错"), reason: humanRunError(run.error || run.summary || tl("执行出错")) };
     }
     if (t.state === "gated") {
-        return { kind: "stuck", label: tl("卡住：评审没通过"), reason: humanGateReason(t.detail), primary: "dispatch" };
+        return { kind: "stuck", label: tl("卡住：评审没通过"), reason: humanGateReason(t.detail) };
     }
     if (t.state === "approval") {
-        if (!run) return { kind: "idle", label: tl("待开始"), reason: tl("这一阶段还没派工"), primary: "dispatch" };
+        if (!run) return { kind: "idle", label: tl("待开始"), reason: tl("这一阶段还没派工") };
         const ask = gateAsk[t.stageId] ?? { label: tl("确认这一阶段"), approve: tl("通过"), reject: tl("终止") };
         return { kind: "wait", label: tl("等你：{0}", ask.label), primary: "approve", approveText: ask.approve, rejectText: ask.reject, price: ask.price };
     }
     // gate-less stage
-    if (!run) return { kind: "idle", label: tl("待开始"), reason: tl("这一阶段还没派工"), primary: "dispatch" };
+    if (!run) return { kind: "idle", label: tl("待开始"), reason: tl("这一阶段还没派工") };
     return {
         kind: "wait",
         label: tl("等你：{0}完成，进入下一阶段", stage?.name ?? t.stageId),

@@ -1000,82 +1000,28 @@ func TestPipelineGateAutoStartFreshProject(t *testing.T) {
 // M1 Task 6: run.dispatch proxy. The route id is the project code (same
 // convention as task/{id}/gate); the handler resolves it to the factory-ai
 // project id before dispatching — the daemon never sees the code.
-func TestPipelineTaskRunDispatch(t *testing.T) {
+// Run dispatch retired (2026-12-29): the route answers a typed 410 so stale
+// clients fail visible instead of falling through to the SPA 404. No daemon
+// call is made, whatever the body says.
+func TestPipelineTaskRunIsRetired410(t *testing.T) {
 	fb := startFakeFactoryAI(t, func(method string) string {
-		switch method {
-		case "project.list":
-			return rpcResult(`[{"id":"proj-1","lead_id":"lead-1","code":"ai-1001","repo_url":"","status":"active","created_at":"t1"}]`)
-		case "run.dispatch":
-			return rpcResult(`{"run_id":"run-9","task_id":"T1","status":"running"}`)
-		default:
-			return rpcErr(-32601, "method not found: "+method)
-		}
+		return rpcErr(-32601, "method not found: "+method)
 	})
 	s := newPipelineTestServer(t, fb.url)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":"S0"}`))
 	req.SetPathValue("id", "ai-1001")
 	s.handlePipelineTaskRun(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusGone {
+		t.Fatalf("status = %d, want 410, body %s", rec.Code, rec.Body.String())
 	}
-	got := decodeBody(t, rec)
-	want := map[string]any{"run_id": "run-9", "task_id": "T1", "status": "running"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("result = %#v, want %#v (verbatim passthrough)", got, want)
+	body := rec.Body.String()
+	if !strings.Contains(body, "run_dispatch_retired") {
+		t.Fatalf("body %s missing run_dispatch_retired code", body)
 	}
-	if len(fb.requests()) != 2 {
-		t.Fatalf("got %d daemon calls, want 2 (project.list + run.dispatch)", len(fb.requests()))
+	if len(fb.requests()) != 0 {
+		t.Fatalf("retired route must not call the daemon, got %d calls", len(fb.requests()))
 	}
-	params := fakeRequestParams(t, fb.requests()[1])
-	wantParams := map[string]any{"project_id": "proj-1", "stage": "S0"}
-	if !reflect.DeepEqual(params, wantParams) {
-		t.Fatalf("run.dispatch params = %#v, want %#v", params, wantParams)
-	}
-}
-
-func TestPipelineTaskRunValidation(t *testing.T) {
-	fb := startFakeFactoryAI(t, func(method string) string {
-		if method == "project.list" {
-			return rpcResult(`[]`)
-		}
-		return rpcResult(`{}`)
-	})
-	s := newPipelineTestServer(t, fb.url)
-
-	t.Run("empty stage", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":""}`))
-		req.SetPathValue("id", "ai-1001")
-		s.handlePipelineTaskRun(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400", rec.Code)
-		}
-	})
-	t.Run("unknown task", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-9999/run", strings.NewReader(`{"stage":"S0"}`))
-		req.SetPathValue("id", "ai-9999")
-		s.handlePipelineTaskRun(rec, req)
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", rec.Code)
-		}
-	})
-	for _, line := range fb.requests() {
-		if strings.Contains(line, "run.dispatch") {
-			t.Fatalf("invalid run request must not reach the daemon: %s", line)
-		}
-	}
-	t.Run("socket dead fails visible", func(t *testing.T) {
-		dead := newPipelineTestServer(t, "http://127.0.0.1:1/svc/factory-ai/rpc")
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/api/pipeline/task/ai-1001/run", strings.NewReader(`{"stage":"S0"}`))
-		req.SetPathValue("id", "ai-1001")
-		dead.handlePipelineTaskRun(rec, req)
-		if rec.Code != http.StatusBadGateway {
-			t.Fatalf("status = %d, want 502 (mutations never degrade to offline)", rec.Code)
-		}
-	})
 }
 
 // M1 Task 6: outbound.send proxy. The route id is the factory-ai project id

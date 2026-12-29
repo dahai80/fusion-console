@@ -521,12 +521,10 @@ export const api = {
     req<PipelineLeadRes>("/api/pipeline/lead", { method: "POST", body: JSON.stringify(body) }),
   pipelineLeadOp: (id: string, op: string) =>
     req<PipelineLeadOpRes>(`/api/pipeline/lead/${encodeURIComponent(id)}/op`, { method: "POST", body: JSON.stringify({ op }) }),
-  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string; price?: string; auto_run?: boolean }) =>
+  pipelineGate: (projectId: string, body: { action: "approve" | "reject" | "review"; artifact?: string; verdict?: string; price?: string }) =>
     req<PipelineGateRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/gate`, { method: "POST", body: JSON.stringify(body) }),
   pipelineProjectAudit: (id: string) =>
     req<PipelineAuditRes>(`/api/pipeline/project/${encodeURIComponent(id)}/audit`),
-  pipelineRun: (projectId: string, stage: string) =>
-    req<PipelineRunRes>(`/api/pipeline/task/${encodeURIComponent(projectId)}/run`, { method: "POST", body: JSON.stringify({ stage }) }),
   pipelineOutbound: (projectId: string, artifact: string) =>
     req<PipelineOutboundRes>(`/api/pipeline/project/${encodeURIComponent(projectId)}/outbound`, { method: "POST", body: JSON.stringify({ artifact }) }),
   pipelineAccept: (projectId: string) =>
@@ -637,11 +635,8 @@ export type PipelineAuditRes = {
   next_after_seq: number;
 };
 
-// M1 dispatch/outbound proxies: run.dispatch is async (status "running" on
-// the wire; completion shows up in the next state refresh), outbound.send
-// always reports sent:false — the daemon only writes an .eml draft.
-export type PipelineRunRes = { run_id: string; task_id: string; status: string };
-
+// M1 outbound proxy: outbound.send always reports sent:false — the daemon
+// only writes an .eml draft.
 export type PipelineOutboundRes = { draft_path: string; package_hash: string; sent: boolean };
 
 export type PipelineAcceptRes = { delivery_id?: string; accepted_at?: string; [key: string]: unknown };
