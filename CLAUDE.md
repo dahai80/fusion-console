@@ -209,7 +209,7 @@ state belong in factory-ai, never duplicated console-side.
   `<console-dir>/engines/factory-ai/<ver>`, pip fallback into the managed venv
   `<console-dir>/engines/pyenv`) → daemon spawn → agent-studio install/spawn
   (model env from the first enabled loopback provider; refuses in plain
-  language when none) → `team.sync`. pip/Go downloads inherit the macOS system
+  language when none). pip/Go downloads inherit the macOS system
   proxy (scutil) and fall back to the tuna PyPI mirror. A supervisor
   (`StartPipelineSupervisor`, 90s) self-heals daemon/studio unless the user
   stopped the daemon. `factory_ai.enabled` is set by setup — no manual
@@ -217,8 +217,13 @@ state belong in factory-ai, never duplicated console-side.
 - Team / intake: `GET/POST /api/pipeline/team` (proxies `team.get` /
   `team.update` plus local executors and stage names), `POST
   /api/pipeline/intake` (lead.create → project.create → first-stage
-  transition → run.dispatch, deduped by text hash).
-- Gate approve with `auto_run: true` dispatches the next stage. Unpatterned
+  transition, deduped by text hash).
+- Run dispatch is retired (2026-12-29): the cowork factory_ring triggers
+  stage execution against agent-studio directly; the console neither
+  dispatches nor proxies `run.dispatch`. `POST /api/pipeline/task/{id}/run`
+  answers a typed 410 `run_dispatch_retired` so stale clients fail visible.
+- Gate approve advances the stage only (no `auto_run` dispatch leg).
+  Unpatterned
   approval legs (G0 screen-accept) bind to the stage's review artifact under
   `<config-root>/<code>/docs`; S5 approve fills in the outbound draft +
   acceptance rows G5b needs before archiving.
@@ -227,7 +232,7 @@ state belong in factory-ai, never duplicated console-side.
 - Routes (all `s.auth.Require`-wrapped, registered before the SPA fallback):
   `GET /api/pipeline/state`, `POST /api/pipeline/lead`,
   `POST /api/pipeline/lead/{id}/op`, `POST /api/pipeline/task/{id}/gate`,
-  `POST /api/pipeline/task/{id}/run` (body `{stage}`, async `run.dispatch`),
+  `POST /api/pipeline/task/{id}/run` (retired — typed 410),
   `POST /api/pipeline/project/{id}/outbound` (body `{artifact}`,
   `outbound.send`), `POST /api/pipeline/project/{id}/transmit`
   (`outbound.transmit` — real send or draft-mode fallback, fail visible),
