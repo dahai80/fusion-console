@@ -29,9 +29,11 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 )
 
-// pipelineStageNames are the display names of the factory-ai seeded stages.
+// pipelineStageNames are the display names of the factory-ai seeded stages
+// (ledger vocabulary since the 2026-12-29 Option B cut).
 var pipelineStageNames = map[string]string{
-	"S0": "需求筛选", "S1": "评估报价", "S2": "交付计划", "S3": "开发", "S4": "验收", "S5": "交付",
+	"analyzed": "需求筛选", "quote_drafted": "评估报价", "building": "开发",
+	"builder_done": "开发完成", "delivery_verification": "验收", "delivered": "交付",
 }
 
 func pipelineStageName(id string) string {
@@ -464,7 +466,7 @@ func (s *Server) handlePipelineIntake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.ProjectID, out.Code = proj.ID, proj.Code
-	first := "S0"
+	first := "analyzed"
 	if raw, err := s.factoryAI.configGet(); err == nil {
 		if bp := parseBPConfig(raw); bp != nil && len(bp.Stages) > 0 {
 			first = bp.Stages[0].ID

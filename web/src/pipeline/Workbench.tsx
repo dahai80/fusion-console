@@ -122,7 +122,7 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
 
     const run = (task: PipelineTask, v: TaskView, action: "approve" | "reject" | "resume", confirmed = false) => {
         if (action === "resume") { actions.resumeTask(task); return; }
-        if (action === "approve" && task.stageId === "S5" && !confirmed) {
+        if (action === "approve" && task.stageId === "delivered" && !confirmed) {
             actions.setConfirmReq({ title: tl("确认交付并归档？"), body: tl("记录客户已收到「{0}」，项目随后归档。", task.title), confirmLabel: tl("确认交付"), onConfirm: () => { actions.setConfirmReq(null); run(task, v, action, true); } });
             return;
         }
@@ -134,7 +134,7 @@ export default function Workbench({ setup, onSetup, onRewizard }: { setup: Pipel
                 if (action === "reject") toast(tl("「{0}」已终止", task.title), "info");
                 else if (r.stage && stageMap.get(r.stage)) {
                     toast(tl("已进入{0}", stageMap.get(r.stage)!.name));
-                } else toast(task.stageId === "S5" ? tl("「{0}」已交付归档", task.title) : tl("「{0}」已通过", task.title));
+                } else toast(task.stageId === "delivered" ? tl("「{0}」已交付归档", task.title) : tl("「{0}」已通过", task.title));
                 setPrices((p) => { const n = { ...p }; delete n[task.id]; return n; });
                 refresh();
             })

@@ -132,7 +132,7 @@ export type SourceConfig = {
     status: "ok" | "fail" | "pending";
     detail?: string;
     // M4: raw factory-ai source kind (email|platform|upload|manual) kept beside
-    // the mapped prototype kind — the S0 browse tabs label with the factory-ai
+    // the mapped prototype kind — the source browse tabs label with the factory-ai
     // vocabulary (邮箱/平台/上传/录入), which the chat/upload mapping collapses.
     kind_raw?: string;
 };
@@ -201,65 +201,65 @@ export const demoConfig: PipelineConfig = {
     ],
     stages: [
         {
-            id: "S0", name: "需求筛选", role: "req", docs: ["req-draft.md"],
+            id: "analyzed", name: "需求筛选", role: "req", docs: ["req-draft.md"],
             gate: { artifact: "review-s0.md", verdict: "pass", human: true },
             desc: "已配置的源（P1）把需求送进统一队列；req 按 req-policy 过滤：技术栈匹配、预算下限、排期可行性，给出接/不接结论与理由。",
             entry: "任一已启用源出现新需求",
-            exit: "用户人工确认筛选结论（人工闸门）：值得投 → 进 S1 工作量评估；不接 → 归档 docs/rejected/",
+            exit: "用户人工确认筛选结论（人工闸门）：值得投 → 进报价阶段；不接 → 归档 docs/rejected/",
         },
         {
-            id: "S1", name: "工作量评估", role: "req", docs: ["work-estimate.md", "quote-ai-XXXX.md"],
+            id: "quote_drafted", name: "工作量评估", role: "req", docs: ["work-estimate.md", "quote-ai-XXXX.md"],
             gate: { artifact: "quote-approval.md", verdict: "pass", human: true },
             desc: "干活之前先报价：req 粗估工作量 + 费率模板算价（参考 fusion-code #358 cost-per-task 遥测实证），生成报价单。用户批准后经对应源回程外发投标，等待中标。",
-            entry: "S0 筛选通过（review-s0.md verdict=pass）",
-            exit: "用户批准报价（人工闸门，fail-closed）→ 外发投标 → 中标确认 → 进 S2；未中标 → 归档留痕",
+            entry: "需求筛选通过（review-s0.md verdict=pass）",
+            exit: "用户批准报价（人工闸门，fail-closed）→ 外发投标 → 中标确认 → 进立项阶段；未中标 → 归档留痕",
         },
         {
-            id: "S2", name: "立项/PRD", role: "prd", docs: ["ai-XXXX-req.md", "prd.md", "archi-plan.md", "work-plan.md"],
+            id: "building", name: "立项/PRD", role: "prd", docs: ["ai-XXXX-req.md", "prd.md", "archi-plan.md", "work-plan.md"],
             gate: { artifact: "review-prd.md", verdict: "pass" },
             desc: "中标后正式立项：套用 P2 脚手架建 ai-XXXX 仓（dahai80-business，闭源），req.md 沉淀需求；prd 输出 PRD、技术架构（必须逐条标注复用哪个 fusion-*，禁止重复造轮子）、详细工作计划（此时才能精确，报价阶段只做粗估）。",
-            entry: "S1 中标确认",
+            entry: "报价阶段中标确认",
             exit: "valid review 四份文档：PRD 可实现、archi-plan 复用映射完整、work-plan 拆解合理（与报价粗估偏差超阈值要回写复盘）",
         },
         {
-            id: "S3", name: "开发", role: "rnd", docs: ["transcripts/"],
+            id: "builder_done", name: "开发", role: "rnd", docs: ["transcripts/"],
             gate: { artifact: "review-rnd.md", verdict: "pass" },
             desc: "rnd 按 work-plan 逐条交付，fusion-code headless 执行，per-task transcript 归档到 docs/transcripts/（artifact 端点聊天可回看）。一 issue 一 commit/PR。",
-            entry: "S2 闸门通过（review-prd.md verdict=pass）",
+            entry: "立项阶段闸门通过（review-prd.md verdict=pass）",
             exit: "valid review 代码与 PR：符合 PRD、复用约束被遵守、publish audit 通过（commit+push+PR）",
         },
         {
-            id: "S4", name: "验收测试", role: "launch", docs: ["acceptance-report.md"],
+            id: "delivery_verification", name: "验收测试", role: "launch", docs: ["acceptance-report.md"],
             gate: { artifact: "review-accept.md", verdict: "pass" },
             desc: "launch 用 docker 化部署（Dockerfile + compose），经 fusion-executor 执行 build/run，验收测试跑在 fusion-harness 沙箱，产出验收测试报告。",
-            entry: "S3 闸门通过（review-rnd.md verdict=pass）",
+            entry: "开发阶段闸门通过（review-rnd.md verdict=pass）",
             exit: "valid review acceptance-report.md：验收用例全过、部署可复现",
         },
         {
-            id: "S5", name: "交付/归档", role: "req", docs: ["delivery-package.md"],
+            id: "delivered", name: "交付/归档", role: "req", docs: ["delivery-package.md"],
             gate: { artifact: "delivery-confirm.md", verdict: "pass", human: true },
             desc: "按源回程交付（平台交付 / 邮件回执 / 直接交付客户），归档全过程文档与成本（tokens/工时），回写报价偏差复盘。",
-            entry: "S4 闸门通过（review-accept.md verdict=pass）",
+            entry: "验收阶段闸门通过（review-accept.md verdict=pass）",
             exit: "客户确认收货（人工闸门）→ 项目归档 → 周报/复盘",
         },
     ],
     tasks: [
         {
-            id: "ai-1024", title: "电商 ERP 对接", stageId: "S3", worker: "rnd", state: "running", elapsed: "42m",
+            id: "ai-1024", title: "电商 ERP 对接", stageId: "builder_done", worker: "rnd", state: "running", elapsed: "42m",
             docs: { "ai-XXXX-req.md": "pass", "prd.md": "pass", "archi-plan.md": "pass", "work-plan.md": "pass", "review-prd.md": "pass", "review-rnd.md": "review", "transcripts/": "pending" },
         },
         {
-            id: "ai-1023", title: "会员小程序", stageId: "S1", worker: "req", state: "approval",
+            id: "ai-1023", title: "会员小程序", stageId: "quote_drafted", worker: "req", state: "approval",
             detail: "报价待人工批准，批准后外发投标",
             docs: { "req-draft.md": "pass", "work-estimate.md": "pass", "quote-ai-XXXX.md": "review" },
             quote: { amount: "$2,400", margin: "38%" },
         },
         {
-            id: "ai-1021", title: "品牌官网", stageId: "S4", worker: "launch", state: "running", elapsed: "62m",
+            id: "ai-1021", title: "品牌官网", stageId: "delivery_verification", worker: "launch", state: "running", elapsed: "62m",
             docs: { "ai-XXXX-req.md": "pass", "prd.md": "pass", "archi-plan.md": "pass", "work-plan.md": "pass", "review-prd.md": "pass", "review-rnd.md": "pass", "acceptance-report.md": "review" },
         },
         {
-            id: "ai-1020", title: "数据爬虫", stageId: "S0", worker: "req", state: "rejected",
+            id: "ai-1020", title: "数据爬虫", stageId: "analyzed", worker: "req", state: "rejected",
             detail: "rejected · 预算不足（req-policy.md 下限）",
             docs: { "req-draft.md": "reject" },
         },

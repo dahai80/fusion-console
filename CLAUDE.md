@@ -225,7 +225,7 @@ state belong in factory-ai, never duplicated console-side.
 - Gate approve advances the stage only (no `auto_run` dispatch leg).
   Unpatterned
   approval legs (G0 screen-accept) bind to the stage's review artifact under
-  `<config-root>/<code>/docs`; S5 approve fills in the outbound draft +
+  `<config-root>/<code>/docs`; delivered-stage approve fills in the outbound draft +
   acceptance rows G5b needs before archiving.
 - Socket resolution: `FUSION_FACTORY_AI_SOCKET` env → `socket_path` →
   default `~/.fusion/factory-ai/factory-ai.sock`.

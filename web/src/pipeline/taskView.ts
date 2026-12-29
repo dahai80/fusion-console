@@ -26,11 +26,11 @@ const FAILED = new Set(["error", "failed", "timeout", "cancelled"]);
 
 // What the human decides at each seeded gate stage.
 const gateAsk: Record<string, { label: string; approve: string; reject: string; price?: boolean }> = {
-    S0: { get label() { return tl("确认是否接单"); }, get approve() { return tl("接"); }, get reject() { return tl("不接"); } },
-    S1: { get label() { return tl("批准报价"); }, get approve() { return tl("批准报价"); }, get reject() { return tl("放弃"); }, price: true },
-    S3: { get label() { return tl("确认开发结果"); }, get approve() { return tl("通过"); }, get reject() { return tl("终止"); } },
-    S4: { get label() { return tl("确认验收"); }, get approve() { return tl("通过"); }, get reject() { return tl("终止"); } },
-    S5: { get label() { return tl("确认交付"); }, get approve() { return tl("确认交付"); }, get reject() { return tl("终止"); } },
+    analyzed: { get label() { return tl("确认是否接单"); }, get approve() { return tl("接"); }, get reject() { return tl("不接"); } },
+    quote_drafted: { get label() { return tl("批准报价"); }, get approve() { return tl("批准报价"); }, get reject() { return tl("放弃"); }, price: true },
+    builder_done: { get label() { return tl("确认开发结果"); }, get approve() { return tl("通过"); }, get reject() { return tl("终止"); } },
+    delivery_verification: { get label() { return tl("确认验收"); }, get approve() { return tl("通过"); }, get reject() { return tl("终止"); } },
+    delivered: { get label() { return tl("确认交付"); }, get approve() { return tl("确认交付"); }, get reject() { return tl("终止"); } },
 };
 
 // Known agent-studio failures, in words that say what to do next.

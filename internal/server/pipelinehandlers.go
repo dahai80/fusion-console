@@ -85,7 +85,7 @@ type pipelineSourceOut struct {
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
 	// M4: the raw factory-ai source kind (email|platform|upload|manual) kept
-	// beside the mapped prototype kind — the S0 browse tabs label tabs with
+	// beside the mapped prototype kind — the analyzed-stage browse tabs label tabs with
 	// the factory-ai vocabulary (邮箱/平台/上传/录入), which the chat/upload
 	// mapping collapses.
 	KindRaw string `json:"kind_raw,omitempty"`
@@ -346,7 +346,7 @@ type approvalLegForStageEntry struct {
 
 // approvalLegsForStage returns EVERY action-bearing gate the stage binds, in
 // declared order (drill finding BP-10: a stage may bind more than one, e.g.
-// S1 binds G1 quote-approve + G1b award; filing only the first left the
+// quote_drafted binds G1 quote-approve + G1b award; filing only the first left the
 // transition blocked after partial success).
 func approvalLegsForStage(stage bpStage) []approvalLegForStageEntry {
 	var legs []approvalLegForStageEntry
@@ -1163,7 +1163,7 @@ func (s *Server) handlePipelineGate(w http.ResponseWriter, r *http.Request) {
 		// Approval leg(s): every hash-bound approval the stage binds is
 		// requested and immediately approved (one atomic handler call,
 		// Ruling 4). A stage may bind MORE than one action-bearing gate
-		// (S1 binds G1 quote-approve + G1b award) — approving only the
+		// (quote_drafted binds G1 quote-approve + G1b award) — approving only the
 		// first left the second unbound and the transition 502'd after
 		// partial success (drill finding BP-10), so file every leg.
 		bound := make([]string, 0, len(approvalLegsForStage(stage)))

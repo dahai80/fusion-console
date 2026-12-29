@@ -205,8 +205,8 @@ export default function TeamEditor({ mode, onSaved, onBack }: Props) {
     // Same model family on the build role and the reviewing role lets one
     // model wave its own mistakes through.
     const familyWarn = useMemo(() => {
-        const build = stageRoles["S3"];
-        const review = stageRoles["S4"];
+        const build = stageRoles["builder_done"];
+        const review = stageRoles["delivery_verification"];
         if (!build || !review || build === review) return "";
         const fb = workers.find((w) => w.name === build)?.model_family.trim().toLowerCase();
         const fr = workers.find((w) => w.name === review)?.model_family.trim().toLowerCase();

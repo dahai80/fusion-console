@@ -20,12 +20,12 @@ export const docMeta: Record<DocState, { icon: typeof Loader2; cls: string; labe
 // Display-only stage labels: factory-ai M0 sends name = stage ID; the demo
 // config carries real names, so a non-ID name always wins over the map.
 const stageNameLabels: Record<string, string> = {
-    get S0() { return tl("需求筛选"); },
-    get S1() { return tl("工作量评估"); },
-    get S2() { return tl("立项PRD"); },
-    get S3() { return tl("开发"); },
-    get S4() { return tl("验收"); },
-    get S5() { return tl("交付归档"); },
+    get analyzed() { return tl("需求筛选"); },
+    get quote_drafted() { return tl("工作量评估"); },
+    get building() { return tl("立项PRD"); },
+    get builder_done() { return tl("开发"); },
+    get delivery_verification() { return tl("验收"); },
+    get delivered() { return tl("交付归档"); },
 };
 
 export const stageLabelOf = (id: string, name?: string): string =>
