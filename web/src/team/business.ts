@@ -203,6 +203,7 @@ export type TeamBusiness = {
     warnings: string[];
     hidden_by_filter: number;
     ring_health?: BusinessRingHealth | null;
+    stage_counts?: Record<string, number> | null;
 };
 
 export const BUSINESS_TEAM = "freelancer-business";

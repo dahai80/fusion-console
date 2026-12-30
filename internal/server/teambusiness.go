@@ -99,6 +99,45 @@ type businessRole struct {
 	Artifact   *string `json:"artifact"`
 }
 
+// businessStageCounts mirrors the frontend stage-card filter vocabulary
+// (web/src/team/BusinessWorkbench.tsx stageStats): counts are keyed by the
+// card filter ids, aggregated over every projected lead so paging cannot
+// zero out stages that only appear on later pages.
+func businessStageCounts(leads []businessLead) map[string]int {
+	counts := map[string]int{
+		"all": 0, "scout": 0, "analyzed": 0, "quote_drafted": 0,
+		"rejected": 0, "bid": 0, "builder": 0, "acceptor": 0,
+		"delivery": 0, "closed": 0,
+	}
+	for _, l := range leads {
+		if l.Stage != "rejected" {
+			counts["all"]++
+		}
+		switch l.Stage {
+		case "scouted":
+			counts["scout"]++
+		case "analyzed":
+			counts["analyzed"]++
+		case "quote_drafted":
+			counts["quote_drafted"]++
+		case "rejected":
+			counts["rejected"]++
+		case "bid_submitted":
+			counts["bid"]++
+		case "awarded", "building", "builder_done":
+			counts["builder"]++
+			if l.Stage == "builder_done" {
+				counts["acceptor"]++
+			}
+		case "accepted", "delivery_verification", "delivered":
+			counts["delivery"]++
+		case "closed":
+			counts["closed"]++
+		}
+	}
+	return counts
+}
+
 type businessCard struct {
 	Role        string `json:"role"`
 	Count       int    `json:"count"`
@@ -121,6 +160,9 @@ type teamBusinessResponse struct {
 	Warnings       []string            `json:"warnings"`
 	HiddenByFilter int                 `json:"hidden_by_filter"`
 	RingHealth     *businessRingHealth `json:"ring_health,omitempty"`
+	// Stage counts over the WHOLE lead set (not the returned page); the
+	// frontend stage cards read these so counts stay honest with paging.
+	StageCounts map[string]int `json:"stage_counts,omitempty"`
 }
 
 func businessText(value any, limit int) string {
@@ -927,6 +969,7 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 	// page; the page slice happens last so dashboard counts stay honest.
 	response.Roles = businessRoles(response.Leads)
 	response.Cards = businessCards(response.Leads)
+	response.StageCounts = businessStageCounts(response.Leads)
 	if offset < 0 || offset >= len(response.Leads) {
 		response.Leads = []businessLead{}
 	} else {

@@ -101,7 +101,11 @@ function RoleFlow({ data, activeRole, onSelect }: {
     onSelect: (roleId: string) => void;
 }) {
     const leads = data?.leads || [];
-    const stats = stageStats(leads);
+    // Global stage counts come from the server (computed over the whole lead
+    // set); fall back to page-scoped stats only for older responses.
+    const stats = data?.stage_counts && Object.keys(data.stage_counts).length > 0
+        ? data.stage_counts as ReturnType<typeof stageStats>
+        : stageStats(leads);
     return <div aria-label={tl("Freelancer role flow")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-8">
         {[...BUSINESS_ROLES, "rejected" as const].map((id, index) => {
             const role = data?.roles.find((item) => item.id === id);

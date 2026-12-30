@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,8 +41,9 @@ type businessResponse struct {
 		Role  string `json:"role"`
 		Count int    `json:"count"`
 	} `json:"cards"`
-	Warnings       []string `json:"warnings"`
-	HiddenByFilter int      `json:"hidden_by_filter"`
+	StageCounts    map[string]int `json:"stage_counts,omitempty"`
+	Warnings       []string       `json:"warnings"`
+	HiddenByFilter int            `json:"hidden_by_filter"`
 	RingHealth     *struct {
 		State               string `json:"state"`
 		ConsecutiveFailures int    `json:"consecutive_failures"`
@@ -1499,5 +1501,84 @@ func TestTeamBusinessGateDecideInvalidDecisionFails(t *testing.T) {
 	s.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid decision status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTeamBusinessStageCountsAreGlobalNotPageScoped(t *testing.T) {
+	// The Business page stage cards must count the whole lead set, not the
+	// returned page: with 1092 leads and a 100-per-page response, cards 3-8
+	// (rejected, quote_drafted, bid_submitted, ...) read 0 today because the
+	// frontend recomputed stats over the page slice.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.export":
+			rows := []map[string]any{}
+			// Newest lead is scouted: it alone fills the single-lead page.
+			rows = append(rows, map[string]any{
+				"id": "lead-new", "source": "platform", "external_ref": "freelancer:90000001",
+				"title": "Newest scouted lead", "status": "intake",
+				"canonical_id": "freelancer:90000001",
+				"collected_at": "2026-12-30T12:00:00Z",
+				"record": map[string]any{
+					"canonical_id": "freelancer:90000001", "project_id": 90000001,
+					"title": "Newest scouted lead", "collected_at": "2026-12-30T12:00:00Z",
+					"sources": map[string]any{"platform": []map[string]any{{
+						"source": "domain-factory", "lead_id": "lead-new",
+						"collected_at": "2026-12-30T12:00:00Z",
+					}}},
+				},
+			})
+			// Three rejected leads sit beyond the page: the cards must still
+			// see them.
+			for i := 0; i < 3; i++ {
+				cid := fmt.Sprintf("freelancer:9000010%d", i)
+				rows = append(rows, map[string]any{
+					"id": fmt.Sprintf("lead-rej-%d", i), "source": "platform",
+					"external_ref": cid,
+					"title":        "Rejected lead", "status": "intake",
+					"canonical_id": cid,
+					"collected_at": fmt.Sprintf("2026-12-2%dT00:00:00Z", i),
+					"stage":        "rejected",
+					"record": map[string]any{
+						"canonical_id": cid, "project_id": 90000100 + i,
+						"title": "Rejected lead", "collected_at": fmt.Sprintf("2026-12-2%dT00:00:00Z", i),
+						"sources": map[string]any{"platform": []map[string]any{{
+							"source": "domain-factory", "lead_id": fmt.Sprintf("lead-rej-%d", i),
+							"collected_at": fmt.Sprintf("2026-12-2%dT00:00:00Z", i),
+						}}},
+					},
+				})
+			}
+			result = map[string]any{"rows": rows, "hidden_count": 0}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.domainFactory = testDomainFactoryClient(srv.URL)
+
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&limit=1")
+	if code != http.StatusOK || len(out.Leads) != 1 {
+		t.Fatalf("page read status=%d leads=%d body=%s", code, len(out.Leads), body)
+	}
+	if out.Leads[0].CanonicalID != "freelancer:90000001" {
+		t.Fatalf("page should hold the newest lead, got %s", out.Leads[0].CanonicalID)
+	}
+	if out.StageCounts == nil {
+		t.Fatalf("stage_counts missing from response: %s", body)
+	}
+	if out.StageCounts["rejected"] != 3 {
+		t.Fatalf("stage_counts[rejected] = %d, want 3 (global, not page-scoped)", out.StageCounts["rejected"])
+	}
+	if out.StageCounts["scout"] != 1 {
+		t.Fatalf("stage_counts[scout] = %d, want 1", out.StageCounts["scout"])
 	}
 }
