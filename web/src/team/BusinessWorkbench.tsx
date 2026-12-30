@@ -155,6 +155,15 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [deliveryNotice, setDeliveryNotice] = useState("");
     const [bidForm, setBidForm] = useState({ amount: "", durationDays: "7", pitch: "", approver: "dahai", cost: "", milestone: "50", feePercent: "10" });
     const [page, setPage] = useState(0);
+    const [pageSize, setPageSizeState] = useState(() => {
+        const stored = Number(window.localStorage.getItem("fusion-console.businessPageSize"));
+        return [30, 50, 100].includes(stored) ? stored : 30;
+    });
+    const setPageSize = useCallback((size: number) => {
+        window.localStorage.setItem("fusion-console.businessPageSize", String(size));
+        setPageSizeState(size);
+        setPage(0);
+    }, []);
     const [activeRole, setActiveRoleState] = useState<string>("lead");
     const setActiveRole = useCallback((role: string) => {
         setActiveRoleState((current) => {
@@ -197,7 +206,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         const token = businessGuard.begin();
         setError("");
         try {
-            const next = await api.teamBusiness(team, { offset: page * 100, limit: 100, stage: stageFilter });
+            const next = await api.teamBusiness(team, { offset: page * pageSize, limit: pageSize, stage: stageFilter });
             if (!businessGuard.current(token)) return;
             setData(next);
             void loadGates();
@@ -214,7 +223,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setData(null);
             setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         }
-    }, [team, page, stageFilter, loadGates]);
+    }, [team, page, pageSize, stageFilter, loadGates]);
     const decideGate = useCallback(async (approvalID: string, approve: boolean) => {
         setGateBusy(approvalID);
         try {
@@ -658,7 +667,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             </div>
             <span className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => void openFilters()} data-testid="lead-filters"><Settings size={14} />{tl("Lead filters")}</Button>
-                <Button variant="ghost" onClick={() => void load()}><RefreshCw size={14} />{tl("Refresh")}</Button>
+                <Button variant="ghost" onClick={() => void load()} data-testid="refresh-queue"><RefreshCw size={14} />{tl("Refresh")}</Button>
             </span>
         </div>
         {filtersOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4" onClick={() => setFiltersOpen(false)}>
@@ -678,7 +687,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                     data-testid="min-budget-input"
                 />
                 <div className="mt-4 flex justify-end gap-2">
-                    <Button variant="ghost" onClick={() => { setMinBudget(""); void saveFilters(); }} disabled={filtersSaving} data-testid="clear-filters">{tl("清除")}</Button>
+                    <Button variant="ghost" onClick={() => { setMinBudget(""); void saveFilters(); }} disabled={filtersSaving} data-testid="clear-filters">{tl("Clear")}</Button>
                     <Button variant="outline" onClick={() => setFiltersOpen(false)}>{tl("取消")}</Button>
                     <Button onClick={() => void saveFilters()} disabled={filtersSaving} data-testid="save-filters">{tl("保存")}</Button>
                 </div>
@@ -1024,6 +1033,15 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         {data && data.total > 0 && <div className="mt-2 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400" data-testid="lead-pager">
             <span>{tl("Showing")} {data.offset + 1}–{data.offset + data.returned} {tl("of")} {data.stage_total ?? data.total} {tl("leads")}</span>
             <div className="flex items-center gap-2">
+                <select
+                    data-testid="page-size"
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs dark:border-zinc-800 dark:bg-zinc-900"
+                    aria-label={tl("Per page")}
+                >
+                    {[30, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+                </select>
                 <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>{tl("Previous page")}</button>
                 <span>{page + 1} / {Math.max(1, Math.ceil((data.stage_total ?? data.total) / data.limit))}</span>
                 <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={!data.truncated} onClick={() => setPage((p) => p + 1)}>{tl("Next page")}</button>

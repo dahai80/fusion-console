@@ -486,6 +486,7 @@ export const ZH: Record<string, string> = {
   "leads": "条业务线索",
   "Previous page": "上一页",
   "Next page": "下一页",
+  "Per page": "每页",
   "in stage": "在阶段",
   "completed": "已完成",
   "Clear filter": "清除过滤",

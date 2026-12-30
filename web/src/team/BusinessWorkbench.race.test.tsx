@@ -26,6 +26,7 @@ const api = {
         requests.set(team, pending);
     }),
     teamBusinessRetro: () => Promise.resolve({ rows: [], categories: [] }),
+    businessGatesPending: () => Promise.resolve({ approvals: [], count: 0 }),
 };
 mock.module("../api", () => ({ api }));
 
@@ -88,7 +89,7 @@ const response = {
     warnings: [],
 };
 
-test("business workbench keeps seven clickable statistic role cards and two-column layout", async () => {
+test("business workbench keeps eight clickable statistic role cards and two-column layout", async () => {
     const host = document.getElementById("root")!;
     const root = createRoot(host);
     await act(async () => { root.render(React.createElement(BusinessWorkbench, { team: "freelancer-business" })); });
@@ -107,7 +108,7 @@ test("business workbench keeps seven clickable statistic role cards and two-colu
     assert.ok(jobsIndex > averageBidIndex);
     assert.equal(detailText.slice(averageBidIndex, jobsIndex).replace(/Average bid|平均投标价/g, ""), "150 USD");
     const cards = [...flow.querySelectorAll("[data-role-id]")];
-    assert.deepEqual(cards.map((node) => node.getAttribute("data-role-id")), ["lead", "scout", "analyst", "bidder", "builder", "acceptor", "rejected"]);
+    assert.deepEqual(cards.map((node) => node.getAttribute("data-role-id")), ["lead", "scout", "analyst", "bidder", "bid", "builder", "acceptor", "rejected"]);
     assert.ok(cards.every((c) => c.getAttribute("role") === "button"), "every role card is clickable");
     assert.equal(host.querySelectorAll("[data-business-column]").length, 2, "two-column layout after redesign");
     assert.equal(host.querySelector('[data-business-layout="two-column"]') !== null, true);
@@ -122,7 +123,11 @@ test("business workbench keeps seven clickable statistic role cards and two-colu
     assert.match(host.textContent!, /a{64}/);
 
     const scoutCard = cards.find((c) => c.getAttribute("data-role-id") === "scout")!;
+    // Stage-card clicks refetch server-side (stage param, 2026-12-30): each
+    // click clears data and issues a new request the test must resolve.
     await act(async () => { scoutCard.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+    await act(async () => { requests.get("freelancer-business")![1].resolve(response); });
+    await act(async () => { await Promise.resolve(); });
     const queue = host.querySelector('[data-business-queue="filtered"]')!;
     assert.match(queue.textContent!, /freelancer:101/);
     assert.match(queue.textContent!, /freelancer_email:lead-2/);
@@ -131,9 +136,13 @@ test("business workbench keeps seven clickable statistic role cards and two-colu
 
     const builderCard = cards.find((c) => c.getAttribute("data-role-id") === "builder")!;
     await act(async () => { builderCard.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+    await act(async () => { requests.get("freelancer-business")![2].resolve({ ...response, leads: [], total: 0, returned: 0 }); });
+    await act(async () => { await Promise.resolve(); });
     assert.match(host.textContent!, /No leads in this stage|当前阶段没有线索/);
 
     await act(async () => { (clearBtn as HTMLElement).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+    await act(async () => { requests.get("freelancer-business")![3].resolve(response); });
+    await act(async () => { await Promise.resolve(); });
     assert.match(host.textContent!, /freelancer:101/);
 
     await act(async () => { root.unmount(); });
@@ -151,9 +160,9 @@ test("empty, partial and offline evidence remain explicit and never imply execut
     });
     assert.match(host.textContent!, /No leads in this stage|当前阶段没有线索/);
     assert.equal(host.querySelectorAll("[data-business-column]").length, 2);
-    assert.equal(host.querySelectorAll("[data-role-id]").length, 7);
+    assert.equal(host.querySelectorAll("[data-role-id]").length, 8);
 
-    const refresh = host.querySelector("button")!;
+    const refresh = host.querySelector('[data-testid="refresh-queue"]')!;
     await act(async () => { refresh.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
     await act(async () => {
         requests.get("freelancer-business")![1].resolve({ ...response, source: "partial", total: 0, returned: 0, leads: [], roles: [], warnings: ["Line 2: invalid JSON"] });

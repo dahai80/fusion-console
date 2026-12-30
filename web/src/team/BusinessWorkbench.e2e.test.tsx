@@ -28,6 +28,7 @@ const api = {
     teamBusinessRework: () => Promise.resolve({ archived_version: "v001" }),
     teamBusinessHistory: () => Promise.resolve({ versions: [] }),
     teamBusinessRetro: () => Promise.resolve({ rows: [], categories: [] }),
+    businessGatesPending: () => Promise.resolve({ approvals: [], count: 0 }),
     teamBusinessBid: (body: unknown) => { calls.bid.push(body); return Promise.resolve({ canonical_id: "x", stage: "bid_submitted", bid_id: 9001, status: "active" }); },
     teamBusinessAwardCheck: (canonical_id: string) => { calls.awardCheck.push(canonical_id); return Promise.resolve({ canonical_id, stage: "awarded", bid_status: "awarded" }); },
     teamBusinessBuilderRun: (canonical_id: string) => { calls.builderRun.push(canonical_id); return Promise.resolve({ canonical_id, stage: "builder_done", status: "builder_done", version: "v001" }); },
@@ -535,4 +536,29 @@ test("lead card background follows the fit score band", async () => {
     assert.ok(cards[1].className.includes("bg-amber-50"), `mid band must be amber: ${cards[1].className}`);
     assert.ok(cards[2].className.includes("bg-emerald-50"), `high band must be green: ${cards[2].className}`);
     await act(async () => { root.unmount(); });
+});
+
+test("lead queue page size defaults to 30, follows the selector, and persists", async () => {
+    dom.window.localStorage.removeItem("fusion-console.businessPageSize");
+    const seen: Array<Record<string, unknown>> = [];
+    api.teamBusiness = (_team: string, opts: Record<string, unknown>) => { seen.push({ ...opts }); return Promise.resolve(response([lead("scouted")])); };
+    const { host, root } = await render([]);
+    assert.equal(seen[0]?.limit, 30, `first read must request 30 per page, got ${JSON.stringify(seen[0])}`);
+    assert.equal(seen[0]?.offset, 0);
+    const sel = host.querySelector("select[data-testid='page-size']") as HTMLSelectElement;
+    assert.ok(sel, "page size selector missing");
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")!.set!.call(sel, "50");
+        sel.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+    const last = seen[seen.length - 1];
+    assert.equal(last?.limit, 50, `selector change must refetch with limit 50, got ${JSON.stringify(last)}`);
+    assert.equal(last?.offset, 0, "changing page size must reset to the first page");
+    assert.equal(dom.window.localStorage.getItem("fusion-console.businessPageSize"), "50");
+    await act(async () => { root.unmount(); });
+    const again = await render([]);
+    assert.equal(seen[seen.length - 1]?.limit, 50, "page size must persist across mounts");
+    await act(async () => { again.root.unmount(); });
+    dom.window.localStorage.removeItem("fusion-console.businessPageSize");
 });

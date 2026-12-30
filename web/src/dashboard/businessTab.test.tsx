@@ -91,7 +91,7 @@ test("clicking Business tab renders the workbench role pipeline", async () => {
         await Promise.resolve();
     });
     const roles = document.querySelectorAll("[data-role-id]");
-    assert.equal(roles.length, 7, `expected 7 role cards, got ${roles.length}`);
+    assert.equal(roles.length, 8, `expected 8 role cards, got ${roles.length}`);
     await act(async () => { root.unmount(); });
     container.remove();
 });

@@ -22,6 +22,7 @@ const calls: { reject: unknown[]; rework: unknown[]; history: string[] } = { rej
 const api = {
     teamBusiness: () => new Promise((resolve, reject) => { queue.business.push({ resolve, reject }); }),
     teamBusinessRetro: () => Promise.resolve({ rows: [], categories: [] }),
+    businessGatesPending: () => Promise.resolve({ approvals: [], count: 0 }),
     teamBusinessReject: (body: unknown) => { calls.reject.push(body); return Promise.resolve({ results: [] }); },
     teamBusinessRework: (body: unknown) => { calls.rework.push(body); return Promise.resolve({ archived_version: "v001" }); },
     teamBusinessHistory: (team: string, leadID: string) => {
