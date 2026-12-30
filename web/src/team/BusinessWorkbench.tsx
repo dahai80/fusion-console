@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BriefcaseBusiness, ChevronDown, ChevronRight, ExternalLink, FileText, Loader2, LockKeyhole, RefreshCw, RotateCcw, Settings, XCircle } from "lucide-react";
 import { api } from "../api";
 import { Badge, Button, Card, Input } from "../components/ui";
@@ -157,7 +157,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [page, setPage] = useState(0);
     const [pageSize, setPageSizeState] = useState(() => {
         const stored = Number(window.localStorage.getItem("fusion-console.businessPageSize"));
-        return [30, 50, 100].includes(stored) ? stored : 30;
+        return [10, 20, 50, 100].includes(stored) ? stored : 10;
     });
     const setPageSize = useCallback((size: number) => {
         window.localStorage.setItem("fusion-console.businessPageSize", String(size));
@@ -279,12 +279,19 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         setPage(0);
     }, [team]);
 
+    // Stale-while-revalidate: a team switch clears everything, but a stage
+    // or page refetch keeps the previous rows on screen until the new read
+    // lands — clearing here flashed an empty queue on every card click.
+    const resetTeamRef = useRef("");
     useEffect(() => {
-        setData(null);
-        setError("");
-        setSelectedID("");
-        setChecked(new Set());
-        setNotice("");
+        if (resetTeamRef.current !== team) {
+            resetTeamRef.current = team;
+            setData(null);
+            setError("");
+            setSelectedID("");
+            setChecked(new Set());
+            setNotice("");
+        }
         if (team !== BUSINESS_TEAM) return () => businessGuard.invalidate();
         void load();
         return () => businessGuard.invalidate();
@@ -1040,7 +1047,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                     className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs dark:border-zinc-800 dark:bg-zinc-900"
                     aria-label={tl("Per page")}
                 >
-                    {[30, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+                    {[10, 20, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
                 </select>
                 <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>{tl("Previous page")}</button>
                 <span>{page + 1} / {Math.max(1, Math.ceil((data.stage_total ?? data.total) / data.limit))}</span>

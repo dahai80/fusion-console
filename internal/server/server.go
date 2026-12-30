@@ -369,7 +369,7 @@ func (s *Server) Handler() http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error (see console log)"})
 			}
 		}()
-		s.serveWithUpdateGate(w, r)
+		gzipAPI(http.HandlerFunc(s.serveWithUpdateGate)).ServeHTTP(w, r)
 	})
 }
 
@@ -480,6 +480,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	serveStatic(w, r)
 }
 
+// writeJSON encodes v as JSON, gzipping when the client accepts it and the
+// body is large enough to be worth the cycles (business reads reach ~150KB;
+// gzip cuts them to ~20KB, which matters on Tailscale links).
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

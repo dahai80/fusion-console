@@ -175,7 +175,12 @@ func (s *Server) readBusinessProjectStage(canonicalID string) (string, bool, err
 // readBusinessProjectRecord returns the stage and on-disk directory name
 // recorded for canonicalID in its project.json.
 func (s *Server) readBusinessProjectRecord(canonicalID string) (stage, dirName string, found bool, err error) {
-	root := projectRoot(s.cfg.Server.DataDir)
+	return readBusinessProjectRecordIn(projectRoot(s.cfg.Server.DataDir), canonicalID)
+}
+
+// readBusinessProjectRecordIn scans every project work directory under root
+// for the project.json matching canonicalID.
+func readBusinessProjectRecordIn(root, canonicalID string) (stage, dirName string, found bool, err error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -201,6 +206,35 @@ func (s *Server) readBusinessProjectRecord(canonicalID string) (stage, dirName s
 		}
 	}
 	return "", "", false, nil
+}
+
+// loadBusinessProjectStages reads every project.json under root once into a
+// canonical-id keyed map, so the lead projection can annotate 1117 leads with
+// in-memory lookups instead of 1117 directory scans.
+func loadBusinessProjectStages(root string) map[string]businessProjectState {
+	stages := map[string]businessProjectState{}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return stages
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, e.Name(), "project.json"))
+		if err != nil {
+			continue
+		}
+		var st businessProjectState
+		if err := json.Unmarshal(data, &st); err != nil {
+			log.Printf("server: business project.json unreadable dir=%s err=%v", e.Name(), err)
+			continue
+		}
+		if st.CanonicalID != "" {
+			stages[st.CanonicalID] = st
+		}
+	}
+	return stages
 }
 
 // setBusinessProjectStage atomically records the new stage and appends an

@@ -543,7 +543,7 @@ test("lead queue page size defaults to 30, follows the selector, and persists", 
     const seen: Array<Record<string, unknown>> = [];
     api.teamBusiness = (_team: string, opts: Record<string, unknown>) => { seen.push({ ...opts }); return Promise.resolve(response([lead("scouted")])); };
     const { host, root } = await render([]);
-    assert.equal(seen[0]?.limit, 30, `first read must request 30 per page, got ${JSON.stringify(seen[0])}`);
+    assert.equal(seen[0]?.limit, 10, `first read must request 10 per page, got ${JSON.stringify(seen[0])}`);
     assert.equal(seen[0]?.offset, 0);
     const sel = host.querySelector("select[data-testid='page-size']") as HTMLSelectElement;
     assert.ok(sel, "page size selector missing");

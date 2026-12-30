@@ -852,7 +852,7 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 // readTeamBusinessProjection projects every lead without the operator view
 // filter. The queue sweep uses it: it must see hidden leads so it can
 // retire them instead of leaving them invisible forever.
-func readTeamBusinessProjection(root string, records businessLeadRecordSource, offset, limit int, stageFilter string, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
+func readTeamBusinessProjection(root string, records businessLeadRecordSource, offset, limit int, stageFilter string, deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
 	response := teamBusinessResponse{
 		Source: "empty", Team: freelancerBusinessTeam,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
@@ -911,11 +911,24 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 	case "unreadable":
 		response.Source = "offline"
 	}
+	// Post-bid stage truth lives in each project work directory's
+	// project.json. Reading those on every lookup cost 1117 ReadDir scans
+	// (~23s measured); load the directory once and look up in memory.
+	projectStages := loadBusinessProjectStages(projectRoot(root))
+	// Stage-state lookups index by canonical id once instead of scanning the
+	// whole record list per lead (O(n²) at 1117 rows).
+	stageStates := make(map[string]map[string]any, len(leadRecords))
+	for _, record := range leadRecords {
+		if id := businessText(record["canonical_id"], 256); id != "" {
+			state, _ := record["_stage_state"].(map[string]any)
+			stageStates[id] = state
+		}
+	}
 	for idx := range response.Leads {
 		// Stage state rides the export row (_stage_state, ea5fc7d cutover):
 		// the domain-factory lead_stage_state table is the only pipeline-state
 		// authority; console stage files are retired.
-		if state := stageStateOf(leadRecords, response.Leads[idx].CanonicalID); state != nil {
+		if state := stageStates[response.Leads[idx].CanonicalID]; state != nil {
 			if analysis, ok := state["analysis"].(json.RawMessage); ok {
 				var doc businessAnalysis
 				if json.Unmarshal(analysis, &doc) == nil {
@@ -979,13 +992,10 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 		// project.json; it overrides the artifact-derived stage. ProjectDir
 		// comes from the recorded dir_name, never recomputed from the
 		// lead's current title.
-		projectStageValue, dirName, found, err := projectRecord(response.Leads[idx].CanonicalID)
-		if err != nil {
-			log.Printf("server: business project stage read failed canonical=%s err=%v", response.Leads[idx].CanonicalID, err)
-		} else if found {
-			response.Leads[idx].Stage = projectStageValue
-			if dirName != "" {
-				response.Leads[idx].ProjectDir = dirName
+		if st, found := projectStages[response.Leads[idx].CanonicalID]; found {
+			response.Leads[idx].Stage = st.Stage
+			if st.DirName != "" {
+				response.Leads[idx].ProjectDir = st.DirName
 			}
 		}
 		if deliveryRecord != nil && (response.Leads[idx].Stage == "delivered" || response.Leads[idx].Stage == "delivery_verification") {
@@ -1474,7 +1484,7 @@ func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stageFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("stage")))
-	response := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, stageFilter, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+	response := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, stageFilter, s.resolveBusinessDelivery)
 	response.RingHealth = s.businessRingHealth()
 	response.Team = team
 	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))
@@ -2006,17 +2016,4 @@ func (s *Server) handleTeamBusinessGateDecide(w http.ResponseWriter, r *http.Req
 	}
 	log.Printf("server: business gate decided id=%d decision=%s", id, req.Decision)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "decision": req.Decision})
-}
-
-// stageStateOf looks up the _stage_state map the daemon read injected into
-// the lead's record (nil when the row carries no migrated state).
-func stageStateOf(records []map[string]any, canonicalID string) map[string]any {
-	for _, record := range records {
-		if businessText(record["canonical_id"], 256) != canonicalID {
-			continue
-		}
-		state, _ := record["_stage_state"].(map[string]any)
-		return state
-	}
-	return nil
 }
