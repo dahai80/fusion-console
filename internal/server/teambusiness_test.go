@@ -42,6 +42,7 @@ type businessResponse struct {
 		Count int    `json:"count"`
 	} `json:"cards"`
 	StageCounts    map[string]int `json:"stage_counts,omitempty"`
+	StageTotal     int            `json:"stage_total,omitempty"`
 	Warnings       []string       `json:"warnings"`
 	HiddenByFilter int            `json:"hidden_by_filter"`
 	RingHealth     *struct {
@@ -1580,5 +1581,76 @@ func TestTeamBusinessStageCountsAreGlobalNotPageScoped(t *testing.T) {
 	}
 	if out.StageCounts["scout"] != 1 {
 		t.Fatalf("stage_counts[scout] = %d, want 1", out.StageCounts["scout"])
+	}
+}
+
+func TestTeamBusinessStageFilterCoversWholeSet(t *testing.T) {
+	// Clicking a stage card (Bidder = 68 quote_drafted, Bid = 7 bid_submitted)
+	// filtered only the returned page, so every staged lead beyond page 1
+	// vanished from the list. The stage param must filter the WHOLE lead set
+	// and page over the filtered result.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "lead.export":
+			rows := []map[string]any{}
+			mk := func(id, cid, ts, stage string, pid int) map[string]any {
+				return map[string]any{
+					"id": id, "source": "platform", "external_ref": cid,
+					"title": "Lead " + id, "status": "intake",
+					"canonical_id": cid, "collected_at": ts, "stage": stage,
+					"record": map[string]any{
+						"canonical_id": cid, "project_id": pid,
+						"title": "Lead " + id, "collected_at": ts,
+						"sources": map[string]any{"platform": []map[string]any{{
+							"source": "domain-factory", "lead_id": id, "collected_at": ts,
+						}}},
+					},
+				}
+			}
+			// 5 scouted leads are newest: they alone would fill the page.
+			for i := 0; i < 5; i++ {
+				rows = append(rows, mk(fmt.Sprintf("lead-s%d", i),
+					fmt.Sprintf("freelancer:8000000%d", i),
+					fmt.Sprintf("2026-12-30T0%d:00:00Z", i), "", 80000000+i))
+			}
+			// 3 quote_drafted leads sit beyond the default page size.
+			for i := 0; i < 3; i++ {
+				rows = append(rows, mk(fmt.Sprintf("lead-q%d", i),
+					fmt.Sprintf("freelancer:8000010%d", i),
+					fmt.Sprintf("2026-12-2%dT00:00:00Z", i), "quote_drafted", 80000100+i))
+			}
+			result = map[string]any{"rows": rows, "hidden_count": 0}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.domainFactory = testDomainFactoryClient(srv.URL)
+
+	code, out, body := getBusiness(t, s, cookie, "/api/team/business?team=freelancer-business&stage=quote_drafted&limit=2")
+	if code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", code, body)
+	}
+	if len(out.Leads) != 2 {
+		t.Fatalf("filtered page returned %d leads, want 2 (limit): %s", len(out.Leads), body[:400])
+	}
+	for _, lead := range out.Leads {
+		if lead.Stage != "quote_drafted" {
+			t.Fatalf("unfiltered lead leaked into stage page: %+v", lead)
+		}
+	}
+	if out.StageTotal != 3 {
+		t.Fatalf("stage_total = %d, want 3 (whole-set filtered count)", out.StageTotal)
+	}
+	if !out.Truncated {
+		t.Fatal("truncated must compare against the filtered count")
 	}
 }

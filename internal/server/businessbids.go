@@ -771,7 +771,7 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 	for offset := 0; ; {
 		// The sweep reads the unfiltered projection: leads hidden by the
 		// operator view filter must still be retired, not left invisible.
-		projection := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+		projection := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, businessLeadLimitMax, "", s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 		for _, lead := range projection.Leads {
 			sweep = append(sweep, sweepLead{CanonicalID: lead.CanonicalID, Stage: lead.Stage, Budget: lead.Budget, Currency: lead.Currency})
 		}
@@ -1042,7 +1042,7 @@ func (s *Server) businessBudgetRejectPass() int {
 	reason := fmt.Sprintf("budget ceiling below operator minimum %g USD", *filters.MinBudgetMax)
 	rejected := 0
 	for offset := 0; ; {
-		projection := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, businessLeadLimitMax, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+		projection := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, businessLeadLimitMax, "", s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 		for _, lead := range projection.Leads {
 			if lead.Stage != "scouted" && lead.Stage != "analyzed" && lead.Stage != "quote_drafted" {
 				continue

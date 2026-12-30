@@ -204,6 +204,7 @@ export type TeamBusiness = {
     hidden_by_filter: number;
     ring_health?: BusinessRingHealth | null;
     stage_counts?: Record<string, number> | null;
+    stage_total?: number;
 };
 
 export const BUSINESS_TEAM = "freelancer-business";

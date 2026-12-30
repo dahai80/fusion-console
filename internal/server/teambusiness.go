@@ -99,6 +99,35 @@ type businessRole struct {
 	Artifact   *string `json:"artifact"`
 }
 
+// leadMatchesStageFilter mirrors the frontend leadMatchesFilter vocabulary
+// (web/src/team/BusinessWorkbench.tsx) so the server-side stage filter
+// selects exactly what the card counts promise.
+func leadMatchesStageFilter(stage, filter string) bool {
+	switch filter {
+	case "", "all":
+		return stage != "rejected"
+	case "scout":
+		return stage == "scouted"
+	case "analyzed":
+		return stage == "analyzed"
+	case "quote_drafted":
+		return stage == "quote_drafted"
+	case "rejected":
+		return stage == "rejected"
+	case "bid":
+		return stage == "bid_submitted"
+	case "builder":
+		return stage == "awarded" || stage == "building" || stage == "builder_done"
+	case "acceptor":
+		return stage == "builder_done"
+	case "delivery":
+		return stage == "accepted" || stage == "delivery_verification" || stage == "delivered"
+	case "closed":
+		return stage == "closed"
+	}
+	return true
+}
+
 // businessStageCounts mirrors the frontend stage-card filter vocabulary
 // (web/src/team/BusinessWorkbench.tsx stageStats): counts are keyed by the
 // card filter ids, aggregated over every projected lead so paging cannot
@@ -163,6 +192,8 @@ type teamBusinessResponse struct {
 	// Stage counts over the WHOLE lead set (not the returned page); the
 	// frontend stage cards read these so counts stay honest with paging.
 	StageCounts map[string]int `json:"stage_counts,omitempty"`
+	// Filtered lead count when a stage filter is active (whole set).
+	StageTotal int `json:"stage_total,omitempty"`
 }
 
 func businessText(value any, limit int) string {
@@ -817,7 +848,7 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 // readTeamBusinessProjection projects every lead without the operator view
 // filter. The queue sweep uses it: it must see hidden leads so it can
 // retire them instead of leaving them invisible forever.
-func readTeamBusinessProjection(root string, records businessLeadRecordSource, offset, limit int, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
+func readTeamBusinessProjection(root string, records businessLeadRecordSource, offset, limit int, stageFilter string, projectRecord func(string) (stage, dirName string, found bool, err error), deliveryRecord func(string) (string, DeliveryFacts, bool)) teamBusinessResponse {
 	response := teamBusinessResponse{
 		Source: "empty", Team: freelancerBusinessTeam,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
@@ -970,19 +1001,35 @@ func readTeamBusinessProjection(root string, records businessLeadRecordSource, o
 	response.Roles = businessRoles(response.Leads)
 	response.Cards = businessCards(response.Leads)
 	response.StageCounts = businessStageCounts(response.Leads)
-	if offset < 0 || offset >= len(response.Leads) {
+	// Stage-card click filters the WHOLE lead set before the page slice, so
+	// staged leads on later pages still show up (they are invisible to a
+	// page-scoped filter). StageTotal reports the filtered count; the page
+	// slice below then works on the filtered list.
+	paged := response.Leads
+	if stageFilter != "" {
+		filtered := make([]businessLead, 0, len(response.Leads))
+		for _, lead := range response.Leads {
+			if leadMatchesStageFilter(lead.Stage, stageFilter) {
+				filtered = append(filtered, lead)
+			}
+		}
+		response.StageTotal = len(filtered)
+		paged = filtered
+	}
+	filteredTotal := len(paged)
+	if offset < 0 || offset >= len(paged) {
 		response.Leads = []businessLead{}
 	} else {
 		end := offset + limit
-		if end > len(response.Leads) {
-			end = len(response.Leads)
+		if end > len(paged) {
+			end = len(paged)
 		}
-		response.Leads = response.Leads[offset:end]
+		response.Leads = paged[offset:end]
 	}
 	response.Offset = offset
 	response.Limit = limit
 	response.Returned = len(response.Leads)
-	response.Truncated = offset+response.Returned < response.Total
+	response.Truncated = offset+response.Returned < filteredTotal
 	return response
 }
 
@@ -1422,7 +1469,8 @@ func (s *Server) handleTeamBusiness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": bad})
 		return
 	}
-	response := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
+	stageFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("stage")))
+	response := readTeamBusinessProjection(s.cfg.Server.DataDir, s.businessLeadRecords(), offset, limit, stageFilter, s.readBusinessProjectRecord, s.resolveBusinessDelivery)
 	response.RingHealth = s.businessRingHealth()
 	response.Team = team
 	log.Printf("server: business workbench read: team=%s source=%s leads=%d warnings=%d", team, response.Source, len(response.Leads), len(response.Warnings))

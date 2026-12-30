@@ -24,20 +24,6 @@ const BUILDER_STAGES = ["awarded", "building", "builder_done"];
 const ACCEPTOR_STAGES = ["builder_done"];
 const DELIVERY_STAGES = ["accepted", "delivery_verification", "delivered"];
 
-function leadMatchesFilter(lead: BusinessLead, filter: StageFilter): boolean {
-    if (filter === "all") return lead.stage !== "rejected";
-    if (filter === "scout") return lead.stage === "scouted";
-    if (filter === "analyzed") return lead.stage === "analyzed";
-    if (filter === "quote_drafted") return lead.stage === "quote_drafted";
-    if (filter === "rejected") return lead.stage === "rejected";
-    if (filter === "bid") return lead.stage === "bid_submitted";
-    if (filter === "builder") return BUILDER_STAGES.includes(lead.stage);
-    if (filter === "acceptor") return ACCEPTOR_STAGES.includes(lead.stage);
-    if (filter === "delivery") return DELIVERY_STAGES.includes(lead.stage);
-    if (filter === "closed") return lead.stage === "closed";
-    return true;
-}
-
 function stageStats(leads: BusinessLead[]) {
     return {
         all: leads.filter((l) => l.stage !== "rejected").length,
@@ -165,7 +151,14 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [notice, setNotice] = useState("");
     const [deliveryNotice, setDeliveryNotice] = useState("");
     const [bidForm, setBidForm] = useState({ amount: "", durationDays: "7", pitch: "", approver: "dahai", cost: "", milestone: "50", feePercent: "10" });
-    const [activeRole, setActiveRole] = useState<string>("lead");
+    const [page, setPage] = useState(0);
+    const [activeRole, setActiveRoleState] = useState<string>("lead");
+    const setActiveRole = useCallback((role: string) => {
+        setActiveRoleState((current) => {
+            if (current !== role) setPage(0);
+            return role;
+        });
+    }, []);
     const [reviewAction, setReviewAction] = useState<"reject" | "rework" | null>(null);
     const [reviewReason, setReviewReason] = useState("");
     const [reviewBy, setReviewBy] = useState("");
@@ -181,10 +174,10 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [historyData, setHistoryData] = useState<(import("./business").BusinessHistoryResponse & { _lead?: string }) | null>(null);
     const [historyLoading, setHistoryLoading] = useState(false);
     const [historyError, setHistoryError] = useState("");
-    const [page, setPage] = useState(0);
     const [gates, setGates] = useState<import("./business").BusinessGate[]>([]);
     const [gateBusy, setGateBusy] = useState("");
     const [dispatchResult, setDispatchResult] = useState("");
+    const stageFilter = (stageFilterForRole[activeRole] || "all") as StageFilter;
     const loadGates = useCallback(async () => {
         // G1 approval records live in the domain-factory approval store (2026-12-28):
         // the card reads the domain-factory proxy and decides via approval.decide
@@ -201,7 +194,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         const token = businessGuard.begin();
         setError("");
         try {
-            const next = await api.teamBusiness(team, { offset: page * 100, limit: 100 });
+            const next = await api.teamBusiness(team, { offset: page * 100, limit: 100, stage: stageFilter });
             if (!businessGuard.current(token)) return;
             setData(next);
             void loadGates();
@@ -218,7 +211,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setData(null);
             setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
         }
-    }, [team, page, loadGates]);
+    }, [team, page, stageFilter, loadGates]);
     const decideGate = useCallback(async (approvalID: string, approve: boolean) => {
         setGateBusy(approvalID);
         try {
@@ -350,8 +343,10 @@ export default function BusinessWorkbench({ team }: { team: string }) {
     const [sortMode, setSortMode] = useState<"stage" | "fit" | "budget">("stage");
     const visibleLeads = useMemo(() => {
         if (!data) return [];
-        const filter = stageFilterForRole[activeRole] || "all";
-        const leads = data.leads.filter((lead) => leadMatchesFilter(lead, filter));
+        // The server filters the whole lead set (stage param) and pages over
+        // the filtered result; a client-side filter here would only re-filter
+        // the returned page and hide staged leads on later pages.
+        const leads = data.leads;
         if (sortMode === "fit") {
             return [...leads].sort((a, b) => (b.analysis?.fit_score ?? -1) - (a.analysis?.fit_score ?? -1));
         }
@@ -725,7 +720,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 <div className="flex items-start justify-between gap-2">
                     <div>
                         <h4 className="text-sm font-medium">{tl("Business lead queue")}</h4>
-                        <p className="mt-1 text-xs text-zinc-400">{tl(roleLabels[activeRole] || "Business leads")} · {visibleLeads.length}</p>
+                        <p className="mt-1 text-xs text-zinc-400">{tl(roleLabels[activeRole] || "Business leads")} · {data?.stage_total ?? visibleLeads.length}</p>
                     </div>
                     {activeRole !== "lead" && <Button variant="ghost" onClick={() => setActiveRole("lead")} data-testid="clear-filter">{tl("Clear filter")}</Button>}
                 </div>
@@ -1032,10 +1027,10 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             </Card>
         </div>
         {data && data.total > 0 && <div className="mt-2 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400" data-testid="lead-pager">
-            <span>{tl("Showing")} {data.offset + 1}–{data.offset + data.returned} {tl("of")} {data.total} {tl("leads")}</span>
+            <span>{tl("Showing")} {data.offset + 1}–{data.offset + data.returned} {tl("of")} {data.stage_total ?? data.total} {tl("leads")}</span>
             <div className="flex items-center gap-2">
                 <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>{tl("Previous page")}</button>
-                <span>{page + 1} / {Math.max(1, Math.ceil(data.total / data.limit))}</span>
+                <span>{page + 1} / {Math.max(1, Math.ceil((data.stage_total ?? data.total) / data.limit))}</span>
                 <button type="button" className="rounded-lg border border-zinc-200 px-2 py-1 disabled:opacity-40 dark:border-zinc-800" disabled={!data.truncated} onClick={() => setPage((p) => p + 1)}>{tl("Next page")}</button>
             </div>
         </div>}
