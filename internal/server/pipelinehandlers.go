@@ -663,6 +663,7 @@ type approvalRow struct {
 	Status      string `json:"status"`
 	RequestedAt string `json:"requested_at"`
 	DecidedAt   string `json:"decided_at"`
+	ProjectID   string `json:"project_id,omitempty"`
 }
 
 type approvalListResult struct {

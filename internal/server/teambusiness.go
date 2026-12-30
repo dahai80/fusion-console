@@ -1856,17 +1856,122 @@ func (s *Server) handleTeamBusinessLeadDispatch(w http.ResponseWriter, r *http.R
 // the Business page G1 card (2026-12-28: the G1 record lives in domain-factory,
 // the cowork gate pause consumes its decision). Filter is server-side thin:
 // only pending quote-approve rows are surfaced; the console stores nothing.
+// businessGateLead is the evidence a human needs to decide a G1 gate:
+// without it the operator would approve or reject blind.
+type businessGateLead struct {
+	LeadID         string   `json:"lead_id"`
+	CanonicalID    string   `json:"canonical_id"`
+	Title          string   `json:"title"`
+	Stage          string   `json:"stage,omitempty"`
+	BudgetMin      *float64 `json:"budget_min,omitempty"`
+	BudgetMax      *float64 `json:"budget_max,omitempty"`
+	Currency       string   `json:"currency,omitempty"`
+	FitTier        string   `json:"fit_tier,omitempty"`
+	Recommendation string   `json:"recommendation,omitempty"`
+	Summary        string   `json:"summary,omitempty"`
+	QuoteAmount    *float64 `json:"quote_amount,omitempty"`
+	QuoteCurrency  string   `json:"quote_currency,omitempty"`
+}
+
+type businessGateApproval struct {
+	approvalRow
+	Lead *businessGateLead `json:"lead,omitempty"`
+}
+
+func businessGateLeadEvidence(projectID string, projects []projectRow, export *leadExportResult) *businessGateLead {
+	leadID := ""
+	for _, project := range projects {
+		if project.ID == projectID {
+			leadID = project.LeadID
+			break
+		}
+	}
+	if leadID == "" {
+		return nil
+	}
+	for _, row := range export.Rows {
+		if row.ID != leadID {
+			continue
+		}
+		lead := &businessGateLead{LeadID: row.ID, CanonicalID: row.CanonicalID, Title: row.Title, Stage: row.Stage}
+		if row.Record != nil {
+			if budget, ok := row.Record["budget"].(map[string]any); ok {
+				if v, ok := budget["minimum"].(float64); ok {
+					lead.BudgetMin = &v
+				}
+				if v, ok := budget["maximum"].(float64); ok {
+					lead.BudgetMax = &v
+				}
+			}
+			if currency, ok := row.Record["currency"].(map[string]any); ok {
+				if code, ok := currency["code"].(string); ok {
+					lead.Currency = code
+				}
+			}
+		}
+		var analysis struct {
+			FitTier        string `json:"fit_tier"`
+			Recommendation string `json:"recommendation"`
+			Summary        string `json:"summary"`
+		}
+		if row.AnalysisJSON != "" && json.Unmarshal([]byte(row.AnalysisJSON), &analysis) == nil {
+			lead.FitTier = analysis.FitTier
+			lead.Recommendation = analysis.Recommendation
+			lead.Summary = analysis.Summary
+		}
+		var quote struct {
+			Amount   *float64 `json:"amount"`
+			Currency string   `json:"currency"`
+		}
+		if row.QuoteJSON != "" && json.Unmarshal([]byte(row.QuoteJSON), &quote) == nil {
+			lead.QuoteAmount = quote.Amount
+			lead.QuoteCurrency = quote.Currency
+		}
+		return lead
+	}
+	return nil
+}
+
 func (s *Server) handleTeamBusinessGatesPending(w http.ResponseWriter, r *http.Request) {
 	res, err := s.domainFactory.approvalList()
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory approval list failed: " + err.Error()})
 		return
 	}
-	pending := []approvalRow{}
+	pending := []businessGateApproval{}
+	needsEvidence := false
 	for _, row := range res.Approvals {
 		if row.Status == "pending" && row.Action == "quote-approve" {
-			pending = append(pending, row)
+			if row.ProjectID != "" {
+				needsEvidence = true
+			}
+			pending = append(pending, businessGateApproval{approvalRow: row})
 		}
+	}
+	if needsEvidence {
+		projects, err := s.domainFactory.projectList()
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory project list failed: " + err.Error()})
+			return
+		}
+		export, err := s.domainFactory.leadExport()
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "domain-factory lead export failed: " + err.Error()})
+			return
+		}
+		resolvable := pending[:0]
+		for i := range pending {
+			lead := businessGateLeadEvidence(pending[i].ProjectID, projects, &export)
+			if lead == nil {
+				// An approval whose project cannot be resolved is undecidable:
+				// filter it instead of rendering a blind card.
+				log.Printf("server: gate approval id=%d project=%s unresolvable, filtered from the card list", pending[i].ID, pending[i].ProjectID)
+				continue
+			}
+			pending[i].Lead = lead
+			resolvable = append(resolvable, pending[i])
+		}
+		pending = resolvable
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": pending, "count": len(pending)})
 }

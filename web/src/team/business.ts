@@ -10,6 +10,20 @@ export type BusinessGate = {
     status: string;
     requested_at: string;
     decided_at?: string;
+    lead?: {
+        lead_id: string;
+        canonical_id: string;
+        title: string;
+        stage?: string;
+        budget_min?: number | null;
+        budget_max?: number | null;
+        currency?: string;
+        fit_tier?: string;
+        recommendation?: string;
+        summary?: string;
+        quote_amount?: number | null;
+        quote_currency?: string;
+    } | null;
 };
 
 export type BusinessRole = {

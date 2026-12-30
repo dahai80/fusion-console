@@ -698,16 +698,32 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             <Card className="p-4 text-sm" data-testid="gate-approvals">
                 <p className="font-medium text-amber-600 dark:text-amber-400">{tl("{0} G1 gate approval(s) waiting in the business ring", gates.length)}</p>
                 <ul className="mt-2 space-y-2">
-                    {gates.map((gate) => (
-                        <li key={gate.id} className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                            <span className="font-mono">{gate.ref || `#${gate.id}`}</span>
-                            <span className="font-mono text-zinc-400 dark:text-zinc-500">{gate.subject_hash.slice(0, 12)}</span>
-                            {gate.requested_at && <span>{new Date(gate.requested_at).toLocaleString()}</span>}
-                            <span className="flex-1" />
-                            <Button variant="outline" disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), false)} data-testid={`gate-deny-${gate.id}`}>{tl("拒绝")}</Button>
-                            <Button disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), true)} data-testid={`gate-approve-${gate.id}`}>{tl("批准")}</Button>
+                    {gates.map((gate) => {
+                        const lead = gate.lead;
+                        const budgetText = lead?.budget_min != null && lead?.budget_max != null
+                            ? `${lead.budget_min}–${lead.budget_max} ${lead.currency || ""}`.trim()
+                            : null;
+                        const quoteText = lead?.quote_amount != null
+                            ? `${lead.quote_amount} ${lead.quote_currency || lead.currency || ""}`.trim()
+                            : null;
+                        return (
+                        <li key={gate.id} className="text-xs text-zinc-500 dark:text-zinc-400">
+                            <div className="flex flex-wrap items-center gap-2">
+                                {lead?.title ? <span className="font-medium text-zinc-800 dark:text-zinc-200">{lead.title}</span> : <span className="font-mono">{gate.ref || `#${gate.id}`}</span>}
+                                {lead && <span className="font-mono text-zinc-400 dark:text-zinc-500">{lead.canonical_id}</span>}
+                                {budgetText && <span>{tl("Budget")}: {budgetText}</span>}
+                                {quoteText && <span className="text-zinc-800 dark:text-zinc-200">{tl("Quote")}: {quoteText}</span>}
+                                {lead?.fit_tier && <span>{tl("Fit")}: {lead.fit_tier}</span>}
+                                {lead?.recommendation && <span>{tl("Analyst")}: {tl(lead.recommendation)}</span>}
+                                <span className="flex-1" />
+                                <Button variant="outline" disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), false)} data-testid={`gate-deny-${gate.id}`}>{tl("拒绝")}</Button>
+                                <Button disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), true)} data-testid={`gate-approve-${gate.id}`}>{tl("批准")}</Button>
+                            </div>
+                            {lead?.summary && <p className="mt-1 leading-4 text-zinc-500 dark:text-zinc-400">{lead.summary}</p>}
+                            {gate.requested_at && <p className="mt-0.5 text-[11px] text-zinc-400 dark:text-zinc-500">{new Date(gate.requested_at).toLocaleString()}</p>}
                         </li>
-                    ))}
+                        );
+                    })}
                 </ul>
             </Card>
         )}

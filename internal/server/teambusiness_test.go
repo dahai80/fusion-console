@@ -1654,3 +1654,100 @@ func TestTeamBusinessStageFilterCoversWholeSet(t *testing.T) {
 		t.Fatal("truncated must compare against the filtered count")
 	}
 }
+
+func TestTeamBusinessGateCardsCarryLeadEvidence(t *testing.T) {
+	// A G1 card with no lead evidence is undecidable: the operator would be
+	// approving or rejecting blind. Cards must carry the bound lead's
+	// title/budget/analysis/quote, and approvals whose project cannot be
+	// resolved must be filtered out instead of rendering empty.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch env.Method {
+		case "approval.list":
+			result = map[string]any{"approvals": []map[string]any{
+				{
+					"id": 401, "ref": "apr-401", "subject_type": "g1_quote",
+					"subject_hash": "hash401", "action": "quote-approve",
+					"status": "pending", "requested_at": "2026-12-30T10:00:00Z",
+					"project_id": "proj-a",
+				},
+				{
+					"id": 402, "ref": "apr-402", "subject_type": "g1_quote",
+					"subject_hash": "hash402", "action": "quote-approve",
+					"status": "pending", "requested_at": "2026-12-30T10:01:00Z",
+					"project_id": "proj-missing",
+				},
+			}, "count": 2}
+		case "project.list":
+			result = []map[string]any{
+				{"id": "proj-a", "lead_id": "lead-a", "code": "AI-1", "status": "active", "created_at": "2026-12-30T09:00:00Z"},
+			}
+		case "lead.export":
+			result = map[string]any{"rows": []map[string]any{{
+				"id": "lead-a", "source": "platform", "external_ref": "freelancer:82000001",
+				"title": "Dashboard gig", "status": "intake",
+				"canonical_id": "freelancer:82000001",
+				"record": map[string]any{
+					"canonical_id": "freelancer:82000001", "project_id": 82000001,
+					"title": "Dashboard gig",
+					"budget":   map[string]any{"minimum": 200, "maximum": 500},
+					"currency": map[string]any{"code": "USD"},
+					"sources":  map[string]any{"platform": []map[string]any{{"source": "domain-factory", "lead_id": "lead-a"}}},
+				},
+				"analysis_json": `{"fit_tier":"strong","recommendation":"bid","summary":"Solid match"}`,
+				"quote_json":    `{"amount":350,"currency":"USD","duration_days":14}`,
+			}}, "hidden_count": 0}
+		default:
+			result = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	s, cookie := newTeamOperationsServer(t, "")
+	s.domainFactory = testDomainFactoryClient(srv.URL)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/team/business/gates/pending", nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Approvals []struct {
+			ID   int64 `json:"id"`
+			Lead struct {
+				CanonicalID    string   `json:"canonical_id"`
+				Title          string   `json:"title"`
+				BudgetMin      *float64 `json:"budget_min"`
+				BudgetMax      *float64 `json:"budget_max"`
+				Currency       string   `json:"currency"`
+				FitTier        string   `json:"fit_tier"`
+				Recommendation string   `json:"recommendation"`
+				QuoteAmount    *float64 `json:"quote_amount"`
+			} `json:"lead"`
+		} `json:"approvals"`
+		Count int `json:"count"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Approvals) != 1 || out.Count != 1 {
+		t.Fatalf("want 1 resolvable approval (402 filtered), got %d count=%d: %s", len(out.Approvals), out.Count, w.Body.String())
+	}
+	gate := out.Approvals[0]
+	if gate.ID != 401 || gate.Lead.Title != "Dashboard gig" || gate.Lead.CanonicalID != "freelancer:82000001" {
+		t.Fatalf("gate lead join wrong: %+v", gate)
+	}
+	if gate.Lead.BudgetMin == nil || *gate.Lead.BudgetMin != 200 || gate.Lead.Currency != "USD" {
+		t.Fatalf("gate lead budget lost: %+v", gate.Lead)
+	}
+	if gate.Lead.Recommendation != "bid" || gate.Lead.QuoteAmount == nil || *gate.Lead.QuoteAmount != 350 {
+		t.Fatalf("gate lead analysis/quote lost: %+v", gate.Lead)
+	}
+}
