@@ -1694,7 +1694,7 @@ func TestTeamBusinessGateCardsCarryLeadEvidence(t *testing.T) {
 				"canonical_id": "freelancer:82000001",
 				"record": map[string]any{
 					"canonical_id": "freelancer:82000001", "project_id": 82000001,
-					"title": "Dashboard gig",
+					"title":    "Dashboard gig",
 					"budget":   map[string]any{"minimum": 200, "maximum": 500},
 					"currency": map[string]any{"code": "USD"},
 					"sources":  map[string]any{"platform": []map[string]any{{"source": "domain-factory", "lead_id": "lead-a"}}},

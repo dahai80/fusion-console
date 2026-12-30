@@ -419,8 +419,14 @@ func TestLeadExportCacheExpiresAfterTTL(t *testing.T) {
 	if _, err := c.leadExport(); err != nil {
 		t.Fatalf("leadExport 2: %v", err)
 	}
-	if got := len(fb.requests()); got != 2 {
-		t.Fatalf("lead.export called %d times after TTL expiry, want 2", got)
+	// Stale-while-revalidate: the expired call answers from the stale
+	// snapshot and revalidates in the background; wait for that refresh.
+	deadline := time.Now().Add(2 * time.Second)
+	for len(fb.requests()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("lead.export called %d times after TTL expiry, want 2", len(fb.requests()))
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -439,5 +445,97 @@ func TestLeadExportErrorNotCached(t *testing.T) {
 	}
 	if got := len(fb.requests()); got != 2 {
 		t.Fatalf("lead.export called %d times despite errors, want 2 (errors must not be cached)", got)
+	}
+}
+
+func TestLeadExportServesStaleWhileRefreshing(t *testing.T) {
+	var payloadMu sync.Mutex
+	payload := `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"id":"l1","title":"T1"}],"hidden_count":0}}`
+	blocking := false
+	release := make(chan struct{})
+	fb := startFakeDomainFactory(t, func(string) string {
+		payloadMu.Lock()
+		block := blocking
+		p := payload
+		payloadMu.Unlock()
+		if block {
+			<-release
+		}
+		return p
+	})
+	c := testDomainFactoryClient(fb.url)
+
+	if _, err := c.leadExport(); err != nil {
+		t.Fatalf("leadExport warm: %v", err)
+	}
+
+	payloadMu.Lock()
+	payload = `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"id":"l1","title":"T2"}],"hidden_count":0}}`
+	blocking = true
+	payloadMu.Unlock()
+	c.exportTTL = 5 * time.Millisecond
+	time.Sleep(10 * time.Millisecond)
+
+	// Expired cache must answer from the stale snapshot immediately while a
+	// background refresh (blocked on release here) runs.
+	type call struct {
+		res leadExportResult
+		err error
+	}
+	done := make(chan call, 1)
+	go func() {
+		res, err := c.leadExport()
+		done <- call{res, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("stale leadExport: %v", got.err)
+		}
+		if len(got.res.Rows) != 1 || got.res.Rows[0].Title != "T1" {
+			t.Fatalf("stale leadExport title = %+v, want T1", got.res.Rows)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired-cache leadExport blocked on the daemon; want stale answer")
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		res, err := c.leadExport()
+		if err != nil {
+			t.Fatalf("leadExport after refresh: %v", err)
+		}
+		if len(res.Rows) == 1 && res.Rows[0].Title == "T2" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cache never refreshed to T2 in background")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestWarmReadCachesPrefetchesExportAndProjects(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(method string) string {
+		switch method {
+		case "lead.export":
+			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[],"hidden_count":0}}`
+		case "project.list":
+			return `{"jsonrpc":"2.0","id":1,"result":[]}`
+		default:
+			return `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`
+		}
+	})
+	c := testDomainFactoryClient(fb.url)
+	c.warmReadCaches()
+	if _, err := c.leadExport(); err != nil {
+		t.Fatalf("leadExport after warm: %v", err)
+	}
+	if _, err := c.projectList(); err != nil {
+		t.Fatalf("projectList after warm: %v", err)
+	}
+	if got := len(fb.requests()); got != 2 {
+		t.Fatalf("warm should prefetch both reads, got %d requests", got)
 	}
 }

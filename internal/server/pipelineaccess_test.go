@@ -182,7 +182,7 @@ func makeEngineTarGz(t *testing.T, files map[string]string) []byte {
 func TestExtractEngineLayoutAndTraversal(t *testing.T) {
 	top := "domain-factory-v0.1.2-darwin-arm64"
 	blob := makeEngineTarGz(t, map[string]string{
-		top + "/domain-factory":                         "#!/bin/sh\necho 0.1.2\n",
+		top + "/domain-factory":                     "#!/bin/sh\necho 0.1.2\n",
 		top + "/sidecar/channel-bridge/main.py":     "print('x')\n",
 		top + "/sidecar/channel-bridge/keychain.py": "",
 	})

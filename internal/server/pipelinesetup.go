@@ -590,8 +590,12 @@ func (s *Server) setDomainFactoryConfig(enabled bool, bin string) error {
 	return s.cfg.Save(s.cfgDir)
 }
 
-func domainFactoryPidFile() string { return filepath.Join(domainFactoryHome(), "logs", "domain-factory.pid") }
-func domainFactoryLogFile() string { return filepath.Join(domainFactoryHome(), "logs", "domain-factory.log") }
+func domainFactoryPidFile() string {
+	return filepath.Join(domainFactoryHome(), "logs", "domain-factory.pid")
+}
+func domainFactoryLogFile() string {
+	return filepath.Join(domainFactoryHome(), "logs", "domain-factory.log")
+}
 
 // spawnDomainFactory starts the daemon detached and waits for its socket.
 func (s *Server) spawnDomainFactory(bin string) error {

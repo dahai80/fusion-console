@@ -71,7 +71,7 @@ func newPipelineTestServer(t *testing.T, endpoint string) *Server {
 	// on a nonexistent socket) stay isolated from a real local daemon; RPC
 	// tests only exercise the URL transport.
 	return &Server{
-		cfg:       &config.Config{DomainFactory: config.DomainFactoryConfig{Enabled: true, URL: endpoint, SocketPath: endpoint}},
+		cfg:           &config.Config{DomainFactory: config.DomainFactoryConfig{Enabled: true, URL: endpoint, SocketPath: endpoint}},
 		domainFactory: testDomainFactoryClient(endpoint),
 	}
 }

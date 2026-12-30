@@ -43,15 +43,16 @@ type domainFactoryClient struct {
 	// decisions and approval lists are never cached, so the operator's own
 	// writes stay visible; only the lead/project snapshots may lag by the
 	// TTL. Errors are never cached — a downed daemon keeps failing visible.
-	cacheMu        sync.Mutex
-	exportTTL      time.Duration
-	exportAt       time.Time
-	exportCached   bool
-	exportCache    leadExportResult
-	projectsTTL    time.Duration
-	projectsAt     time.Time
-	projectsCached bool
-	projectsCache  []projectRow
+	cacheMu          sync.Mutex
+	exportTTL        time.Duration
+	exportAt         time.Time
+	exportCached     bool
+	exportRefreshing bool
+	exportCache      leadExportResult
+	projectsTTL      time.Duration
+	projectsAt       time.Time
+	projectsCached   bool
+	projectsCache    []projectRow
 }
 
 // domainFactoryReadCacheTTL bounds how long the console may serve a cached
@@ -743,23 +744,46 @@ func (c *domainFactoryClient) leadExport() (leadExportResult, error) {
 	if ttl <= 0 {
 		ttl = domainFactoryReadCacheTTL
 	}
-	if c.exportCached && time.Since(c.exportAt) < ttl {
+	if c.exportCached {
+		if time.Since(c.exportAt) < ttl {
+			res := c.exportCache
+			c.cacheMu.Unlock()
+			return res, nil
+		}
+		// Stale-while-revalidate: an expired snapshot still answers instantly
+		// (the cold export costs ~0.3s over the gateway and ships ~2.3MB);
+		// one background goroutine refreshes it for the next caller.
 		res := c.exportCache
+		if !c.exportRefreshing {
+			c.exportRefreshing = true
+			go c.refreshLeadExport()
+		}
 		c.cacheMu.Unlock()
 		return res, nil
 	}
 	c.cacheMu.Unlock()
+	return c.fetchLeadExport()
+}
 
+func (c *domainFactoryClient) fetchLeadExport() (leadExportResult, error) {
 	var res leadExportResult
 	if err := c.call("lead.export", nil, &res); err != nil {
+		c.cacheMu.Lock()
+		c.exportRefreshing = false
+		c.cacheMu.Unlock()
 		return res, err
 	}
 	c.cacheMu.Lock()
 	c.exportCache = res
 	c.exportAt = time.Now()
 	c.exportCached = true
+	c.exportRefreshing = false
 	c.cacheMu.Unlock()
 	return res, nil
+}
+
+func (c *domainFactoryClient) refreshLeadExport() {
+	_, _ = c.fetchLeadExport()
 }
 
 func (c *domainFactoryClient) projectList() ([]projectRow, error) {
@@ -895,4 +919,13 @@ func (c *domainFactoryClient) auditQuery(entity, entityID string, afterSeq int64
 		Entity: entity, EntityID: entityID, AfterSeq: afterSeq, Limit: limit,
 	}, &res)
 	return res, err
+}
+
+// warmReadCaches prefetches the heavy read snapshots so the first Business
+// page load hits a warm cache instead of paying the cold export round trip.
+// Intended for a background goroutine at server start; errors are ignored
+// (the cache stays cold and the next read fails visible as before).
+func (c *domainFactoryClient) warmReadCaches() {
+	_, _ = c.fetchLeadExport()
+	_, _ = c.projectList()
 }

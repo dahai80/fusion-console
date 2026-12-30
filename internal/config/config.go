@@ -524,15 +524,15 @@ type Config struct {
 	// builtinMerged counts built-in agent entries MergeBuiltinAgents appended
 	// during Load (not serialized; the entrypoint persists the merge once).
 	builtinMerged int
-	Orchestrator  OrchestratorConfig `json:"orchestrator"`
-	Rag           RagConfig          `json:"rag"`
-	Code          CodeConfig         `json:"code"`
-	Memory        MemoryConfig       `json:"memory"`
-	AgentStudio   AgentStudioConfig  `json:"agentstudio"`
-	Guard         GuardConfig        `json:"guard"`
-	Identity      IdentityConfig     `json:"identity"`
-	DomainFactory     DomainFactoryConfig    `json:"domain_factory"`
-	MLX           MLXConfig          `json:"mlx"`
+	Orchestrator  OrchestratorConfig  `json:"orchestrator"`
+	Rag           RagConfig           `json:"rag"`
+	Code          CodeConfig          `json:"code"`
+	Memory        MemoryConfig        `json:"memory"`
+	AgentStudio   AgentStudioConfig   `json:"agentstudio"`
+	Guard         GuardConfig         `json:"guard"`
+	Identity      IdentityConfig      `json:"identity"`
+	DomainFactory DomainFactoryConfig `json:"domain_factory"`
+	MLX           MLXConfig           `json:"mlx"`
 }
 
 // BuiltinMergedCount reports how many built-in agent entries Load appended
