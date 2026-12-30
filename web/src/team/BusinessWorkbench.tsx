@@ -694,39 +694,6 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                 {data.ring_health.last_error && <span className="mt-1 block text-xs text-red-500 dark:text-red-300">{data.ring_health.last_error}</span>}
             </Card>
         )}
-        {gates.length > 0 && (
-            <Card className="p-4 text-sm" data-testid="gate-approvals">
-                <p className="font-medium text-amber-600 dark:text-amber-400">{tl("{0} G1 gate approval(s) waiting in the business ring", gates.length)}</p>
-                <ul className="mt-2 space-y-2">
-                    {gates.map((gate) => {
-                        const lead = gate.lead;
-                        const budgetText = lead?.budget_min != null && lead?.budget_max != null
-                            ? `${lead.budget_min}–${lead.budget_max} ${lead.currency || ""}`.trim()
-                            : null;
-                        const quoteText = lead?.quote_amount != null
-                            ? `${lead.quote_amount} ${lead.quote_currency || lead.currency || ""}`.trim()
-                            : null;
-                        return (
-                        <li key={gate.id} className="text-xs text-zinc-500 dark:text-zinc-400">
-                            <div className="flex flex-wrap items-center gap-2">
-                                {lead?.title ? <span className="font-medium text-zinc-800 dark:text-zinc-200">{lead.title}</span> : <span className="font-mono">{gate.ref || `#${gate.id}`}</span>}
-                                {lead && <span className="font-mono text-zinc-400 dark:text-zinc-500">{lead.canonical_id}</span>}
-                                {budgetText && <span>{tl("Budget")}: {budgetText}</span>}
-                                {quoteText && <span className="text-zinc-800 dark:text-zinc-200">{tl("Quote")}: {quoteText}</span>}
-                                {lead?.fit_tier && <span>{tl("Fit")}: {lead.fit_tier}</span>}
-                                {lead?.recommendation && <span>{tl("Analyst")}: {tl(lead.recommendation)}</span>}
-                                <span className="flex-1" />
-                                <Button variant="outline" disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), false)} data-testid={`gate-deny-${gate.id}`}>{tl("拒绝")}</Button>
-                                <Button disabled={gateBusy === String(gate.id)} onClick={() => void decideGate(String(gate.id), true)} data-testid={`gate-approve-${gate.id}`}>{tl("批准")}</Button>
-                            </div>
-                            {lead?.summary && <p className="mt-1 leading-4 text-zinc-500 dark:text-zinc-400">{lead.summary}</p>}
-                            {gate.requested_at && <p className="mt-0.5 text-[11px] text-zinc-400 dark:text-zinc-500">{new Date(gate.requested_at).toLocaleString()}</p>}
-                        </li>
-                        );
-                    })}
-                </ul>
-            </Card>
-        )}
         {data?.source === "offline" && !error && <Card className="p-4 text-sm text-amber-600 dark:text-amber-400">{tl("Scout evidence is unavailable. No business results are being substituted.")}</Card>}
         {(data?.hidden_by_filter ?? 0) > 0 && <Card className="p-4 text-sm text-amber-600 dark:text-amber-400" data-testid="filter-hidden-note">{tl("{0} lead(s) are hidden by the operator budget filter; the counts above cover the filtered view only.", data?.hidden_by_filter)}</Card>}
         {(data?.warnings || []).map((warning, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{warning}</p>)}
@@ -762,7 +729,10 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                         const hasQuote = !!lead.quote;
                         const score = lead.analysis?.fit_score;
                         const fitBand = score == null ? "none" : score < 4 ? "low" : score <= 6 ? "mid" : "high";
-                        const bandClass = fitBand === "low" ? "bg-zinc-100 border-zinc-200 dark:bg-zinc-800/70 dark:border-zinc-700"
+                        const leadGate = lead.stage === "quote_drafted"
+                            ? gates.find((gate) => gate.lead?.canonical_id === lead.canonical_id && !gate.decided_at)
+                            : undefined;
+                                                const bandClass = fitBand === "low" ? "bg-zinc-100 border-zinc-200 dark:bg-zinc-800/70 dark:border-zinc-700"
                             : fitBand === "mid" ? "bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-900"
                             : fitBand === "high" ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-900"
                             : "border-zinc-200/70 dark:border-zinc-800";
@@ -790,6 +760,12 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                                     </span>
                                 </button>
                             </div>
+                            {leadGate && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-zinc-200/70 pt-2 dark:border-zinc-800" data-testid={`lead-gate-${leadGate.id}`}>
+                                <span className="text-xs text-amber-600 dark:text-amber-400">{tl("G1 approval: quote drafted, awaiting your decision")}</span>
+                                <span className="flex-1" />
+                                <Button variant="outline" className="h-7 px-2 text-xs" disabled={gateBusy === String(leadGate.id)} onClick={() => void decideGate(String(leadGate.id), false)} data-testid={`gate-deny-${leadGate.id}`}>{tl("拒绝")}</Button>
+                                <Button className="h-7 px-2 text-xs" disabled={gateBusy === String(leadGate.id)} onClick={() => void decideGate(String(leadGate.id), true)} data-testid={`gate-approve-${leadGate.id}`}>{tl("批准")}</Button>
+                            </div>}
                         </div>;
                     })}
                     {visibleLeads.length === 0 && <div className="rounded-xl border border-dashed border-zinc-200 p-4 text-center text-sm text-zinc-500 dark:border-zinc-800">{tl("No leads in this stage")}</div>}
