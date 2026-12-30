@@ -401,10 +401,11 @@ export const api = {
   dashboardProjects: () => req<DashboardProjects>("/api/dashboard/projects"),
   teamOperations: (team: string) =>
     req<TeamOperations>(`/api/team/operations?team=${encodeURIComponent(team)}`),
-  teamBusiness: (team: string, page?: { offset?: number; limit?: number }) => {
+  teamBusiness: (team: string, page?: { offset?: number; limit?: number; stage?: string }) => {
     const params = new URLSearchParams({ team });
     if (page?.offset) params.set("offset", String(page.offset));
     if (page?.limit) params.set("limit", String(page.limit));
+    if (page?.stage && page.stage !== "all") params.set("stage", page.stage);
     return req<TeamBusiness>(`/api/team/business?${params.toString()}`);
   },
   teamBusinessBidQueueRefresh: (team: string) =>
