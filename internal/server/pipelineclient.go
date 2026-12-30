@@ -36,7 +36,27 @@ var domainFactoryHTTPClient = &http.Client{Timeout: domainFactoryCallTimeout}
 type domainFactoryClient struct {
 	mu  sync.Mutex
 	cfg *config.Config
+
+	// Read-through cache for the two heavy list reads (lead.export is a
+	// multi-megabyte projection at live scale and one page load used to
+	// trigger it two or three times). TTL is short on purpose: gate
+	// decisions and approval lists are never cached, so the operator's own
+	// writes stay visible; only the lead/project snapshots may lag by the
+	// TTL. Errors are never cached — a downed daemon keeps failing visible.
+	cacheMu        sync.Mutex
+	exportTTL      time.Duration
+	exportAt       time.Time
+	exportCached   bool
+	exportCache    leadExportResult
+	projectsTTL    time.Duration
+	projectsAt     time.Time
+	projectsCached bool
+	projectsCache  []projectRow
 }
+
+// domainFactoryReadCacheTTL bounds how long the console may serve a cached
+// lead.export / project.list snapshot.
+const domainFactoryReadCacheTTL = 20 * time.Second
 
 // pipelineRPCError is a domain-factory JSON-RPC error response. Code carries the
 // numeric error.code from the wire; method is filled by call() for the
@@ -718,15 +738,53 @@ type leadExportResult struct {
 }
 
 func (c *domainFactoryClient) leadExport() (leadExportResult, error) {
+	c.cacheMu.Lock()
+	ttl := c.exportTTL
+	if ttl <= 0 {
+		ttl = domainFactoryReadCacheTTL
+	}
+	if c.exportCached && time.Since(c.exportAt) < ttl {
+		res := c.exportCache
+		c.cacheMu.Unlock()
+		return res, nil
+	}
+	c.cacheMu.Unlock()
+
 	var res leadExportResult
-	err := c.call("lead.export", nil, &res)
-	return res, err
+	if err := c.call("lead.export", nil, &res); err != nil {
+		return res, err
+	}
+	c.cacheMu.Lock()
+	c.exportCache = res
+	c.exportAt = time.Now()
+	c.exportCached = true
+	c.cacheMu.Unlock()
+	return res, nil
 }
 
 func (c *domainFactoryClient) projectList() ([]projectRow, error) {
+	c.cacheMu.Lock()
+	ttl := c.projectsTTL
+	if ttl <= 0 {
+		ttl = domainFactoryReadCacheTTL
+	}
+	if c.projectsCached && time.Since(c.projectsAt) < ttl {
+		res := c.projectsCache
+		c.cacheMu.Unlock()
+		return res, nil
+	}
+	c.cacheMu.Unlock()
+
 	var res []projectRow
-	err := c.call("project.list", nil, &res)
-	return res, err
+	if err := c.call("project.list", nil, &res); err != nil {
+		return res, err
+	}
+	c.cacheMu.Lock()
+	c.projectsCache = res
+	c.projectsAt = time.Now()
+	c.projectsCached = true
+	c.cacheMu.Unlock()
+	return res, nil
 }
 
 func (c *domainFactoryClient) leadCreate(source, externalRef, title, raw string, attachments map[string]string) (leadCreateResult, error) {

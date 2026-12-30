@@ -87,6 +87,9 @@ function RoleFlow({ data, activeRole, onSelect }: {
     onSelect: (roleId: string) => void;
 }) {
     const leads = data?.leads || [];
+    // First load in flight: show a placeholder instead of zeros, so a slow
+    // read never reads as an empty pipeline.
+    const loading = data === null;
     // Global stage counts come from the server (computed over the whole lead
     // set); fall back to page-scoped stats only for older responses.
     const stats = data?.stage_counts && Object.keys(data.stage_counts).length > 0
@@ -119,15 +122,15 @@ function RoleFlow({ data, activeRole, onSelect }: {
                 </div>
                 <div className="mt-3 flex items-end justify-between gap-2">
                     <div>
-                        <p className="text-2xl font-semibold tabular-nums">{pending}</p>
+                        <p className="text-2xl font-semibold tabular-nums">{loading ? "—" : pending}</p>
                         <p className={`text-[11px] uppercase tracking-wide ${isActive ? "text-indigo-100" : "text-zinc-400"}`}>{tl("in stage")}</p>
                     </div>
                     <div className="text-right">
-                        <p className={`text-sm font-medium tabular-nums ${isActive ? "text-indigo-100" : "text-zinc-600 dark:text-zinc-300"}`}>{done}</p>
+                        <p className={`text-sm font-medium tabular-nums ${isActive ? "text-indigo-100" : "text-zinc-600 dark:text-zinc-300"}`}>{loading ? "—" : done}</p>
                         <p className={`text-[11px] uppercase tracking-wide ${isActive ? "text-indigo-100" : "text-zinc-400"}`}>{tl("completed")}</p>
                     </div>
                 </div>
-                {(id === "builder" || id === "acceptor") && stats[stageFilterForRole[id]] === 0 && <p className={`mt-2 text-[11px] leading-4 ${isActive ? "text-indigo-100" : "text-zinc-400"}`}>{tl("No leads in execution yet")}</p>}
+                {(id === "builder" || id === "acceptor") && !loading && stats[stageFilterForRole[id]] === 0 && <p className={`mt-2 text-[11px] leading-4 ${isActive ? "text-indigo-100" : "text-zinc-400"}`}>{tl("No leads in execution yet")}</p>}
                 {id === "bidder" && role?.human_gate && <p className={`mt-2 text-[11px] leading-4 ${isActive ? "text-amber-200" : "text-amber-600 dark:text-amber-400"}`}>{tl("Human approval required")}</p>}
             </Card>;
         })}

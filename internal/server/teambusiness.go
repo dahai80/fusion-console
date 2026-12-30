@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -822,7 +823,10 @@ func (s *Server) businessLeadRecords() businessLeadRecordSource {
 				}
 				// Migrated stage state rides the same row (ea5fc7d): the
 				// projection consumes it instead of console stage files.
+				// The record map is owned by the client's read cache, so
+				// annotate a clone — never the cached map.
 				if row.Stage != "" {
+					row.Record = maps.Clone(row.Record)
 					state := map[string]any{"stage": row.Stage}
 					if row.AnalysisJSON != "" {
 						state["analysis"] = json.RawMessage(row.AnalysisJSON)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dahai80/fusion-console/internal/config"
 )
@@ -353,4 +354,90 @@ func TestDomainFactoryCostsReportAggregatesProjectsAndRejectsMalformedRows(t *te
 			}
 		}
 	})
+}
+
+func TestLeadExportAndProjectListCachedWithinTTL(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(method string) string {
+		switch method {
+		case "lead.export":
+			return `{"jsonrpc":"2.0","id":1,"result":{"rows":[{"id":"l1","canonical_id":"c1","record":{"title":"T"}}],"hidden_count":0}}`
+		case "project.list":
+			return `{"jsonrpc":"2.0","id":1,"result":[{"id":"p1","lead_id":"l1"}]}`
+		default:
+			return `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`
+		}
+	})
+	c := testDomainFactoryClient(fb.url)
+
+	if _, err := c.leadExport(); err != nil {
+		t.Fatalf("leadExport 1: %v", err)
+	}
+	if _, err := c.leadExport(); err != nil {
+		t.Fatalf("leadExport 2: %v", err)
+	}
+	if _, err := c.projectList(); err != nil {
+		t.Fatalf("projectList 1: %v", err)
+	}
+	if _, err := c.projectList(); err != nil {
+		t.Fatalf("projectList 2: %v", err)
+	}
+
+	reqs := fb.requests()
+	exportCalls, listCalls := 0, 0
+	for _, body := range reqs {
+		var req struct {
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		switch req.Method {
+		case "lead.export":
+			exportCalls++
+		case "project.list":
+			listCalls++
+		}
+	}
+	if exportCalls != 1 {
+		t.Fatalf("lead.export called %d times within TTL, want 1", exportCalls)
+	}
+	if listCalls != 1 {
+		t.Fatalf("project.list called %d times within TTL, want 1", listCalls)
+	}
+}
+
+func TestLeadExportCacheExpiresAfterTTL(t *testing.T) {
+	fb := startFakeDomainFactory(t, func(string) string {
+		return `{"jsonrpc":"2.0","id":1,"result":{"rows":[],"hidden_count":0}}`
+	})
+	c := testDomainFactoryClient(fb.url)
+	c.exportTTL = 5 * time.Millisecond
+	if _, err := c.leadExport(); err != nil {
+		t.Fatalf("leadExport 1: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if _, err := c.leadExport(); err != nil {
+		t.Fatalf("leadExport 2: %v", err)
+	}
+	if got := len(fb.requests()); got != 2 {
+		t.Fatalf("lead.export called %d times after TTL expiry, want 2", got)
+	}
+}
+
+func TestLeadExportErrorNotCached(t *testing.T) {
+	calls := 0
+	fb := startFakeDomainFactory(t, func(string) string {
+		calls++
+		return `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"boom"}}`
+	})
+	c := testDomainFactoryClient(fb.url)
+	if _, err := c.leadExport(); err == nil {
+		t.Fatal("expected error")
+	}
+	if _, err := c.leadExport(); err == nil {
+		t.Fatal("expected second error")
+	}
+	if got := len(fb.requests()); got != 2 {
+		t.Fatalf("lead.export called %d times despite errors, want 2 (errors must not be cached)", got)
+	}
 }
