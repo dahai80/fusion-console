@@ -748,9 +748,11 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                         const hasQuote = !!lead.quote;
                         const score = lead.analysis?.fit_score;
                         const fitBand = score == null ? "none" : score < 4 ? "low" : score <= 6 ? "mid" : "high";
-                        const leadGate = lead.stage === "quote_drafted"
-                            ? gates.find((gate) => gate.lead?.canonical_id === lead.canonical_id && !gate.decided_at)
-                            : undefined;
+                        // The gate follows the approval row, not the stage: ring
+                        // dispatches park at G1 BEFORE the quote is drafted (stage
+                        // still ""), so gating the buttons on quote_drafted hid
+                        // every pending gate from the operator.
+                        const leadGate = gates.find((gate) => gate.lead?.canonical_id === lead.canonical_id && !gate.decided_at);
                                                 const bandClass = fitBand === "low" ? "bg-zinc-100 border-zinc-200 dark:bg-zinc-800/70 dark:border-zinc-700"
                             : fitBand === "mid" ? "bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-900"
                             : fitBand === "high" ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-900"
@@ -780,7 +782,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                                 </button>
                             </div>
                             {leadGate && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-zinc-200/70 pt-2 dark:border-zinc-800" data-testid={`lead-gate-${leadGate.id}`}>
-                                <span className="text-xs text-amber-600 dark:text-amber-400">{tl("G1 approval: quote drafted, awaiting your decision")}</span>
+                                <span className="text-xs text-amber-600 dark:text-amber-400">{tl("G1 approval: awaiting your decision")}</span>
                                 <span className="flex-1" />
                                 <Button variant="outline" className="h-7 px-2 text-xs" disabled={gateBusy === String(leadGate.id)} onClick={() => void decideGate(String(leadGate.id), false)} data-testid={`gate-deny-${leadGate.id}`}>{tl("拒绝")}</Button>
                                 <Button className="h-7 px-2 text-xs" disabled={gateBusy === String(leadGate.id)} onClick={() => void decideGate(String(leadGate.id), true)} data-testid={`gate-approve-${leadGate.id}`}>{tl("批准")}</Button>

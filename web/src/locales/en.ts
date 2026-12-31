@@ -49,7 +49,7 @@ export const EN: Record<string, string> = {
   "Analysis": "Analysis",
   "Quote": "Quote",
   "Budget": "Budget",
-  "G1 approval: quote drafted, awaiting your decision": "G1 approval: quote drafted, awaiting your decision",
+  "G1 approval: awaiting your decision": "G1 approval: awaiting your decision",
   "Fit": "Fit",
   "Analyst": "Analyst",
   "bid": "bid",

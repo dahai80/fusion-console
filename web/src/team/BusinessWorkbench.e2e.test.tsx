@@ -562,3 +562,20 @@ test("lead queue page size defaults to 30, follows the selector, and persists", 
     await act(async () => { again.root.unmount(); });
     dom.window.localStorage.removeItem("fusion-console.businessPageSize");
 });
+
+test("pending gate renders approve and deny on a pre-quote gated lead row", async () => {
+    const gated = lead("", { title: "Gated lead" });
+    api.teamBusiness = () => Promise.resolve(response([gated]));
+    api.businessGatesPending = () => Promise.resolve({
+        approvals: [{
+            id: 77, ref: "apr-test77", subject_type: "g1_quote", subject_hash: "h77",
+            action: "quote-approve", status: "pending", requested_at: "2026-12-30T12:16:29Z",
+            lead: { lead_id: "l1", canonical_id: gated.canonical_id, title: "Gated lead" },
+        }],
+        count: 1,
+    });
+    const { host, root } = await render([gated]);
+    assert.ok(host.querySelector('[data-testid="gate-approve-77"]'), "approve button missing on pre-quote gated lead");
+    assert.ok(host.querySelector('[data-testid="gate-deny-77"]'), "deny button missing on pre-quote gated lead");
+    await act(async () => { root.unmount(); });
+});
