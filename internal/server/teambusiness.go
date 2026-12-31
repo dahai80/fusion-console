@@ -108,7 +108,10 @@ func leadMatchesStageFilter(stage, filter string) bool {
 	case "", "all":
 		return stage != "rejected"
 	case "scout":
-		return stage == "scouted"
+		// Empty stage = not transitioned yet (ring dispatches park gated
+		// leads at "" until the operator's G1 decision): scout is their
+		// findable home, same as an untransitioned scouted lead.
+		return stage == "scouted" || stage == ""
 	case "analyzed":
 		return stage == "analyzed"
 	case "quote_drafted":
@@ -144,7 +147,7 @@ func businessStageCounts(leads []businessLead) map[string]int {
 			counts["all"]++
 		}
 		switch l.Stage {
-		case "scouted":
+		case "scouted", "":
 			counts["scout"]++
 		case "analyzed":
 			counts["analyzed"]++

@@ -1751,3 +1751,16 @@ func TestTeamBusinessGateCardsCarryLeadEvidence(t *testing.T) {
 		t.Fatalf("gate lead analysis/quote lost: %+v", gate.Lead)
 	}
 }
+
+func TestEmptyStageCountsAsScouted(t *testing.T) {
+	// Ring dispatches park gated leads at stage "" until the operator's G1
+	// decision; if the empty stage matched no card the gates would be
+	// invisible outside the "all" bucket (1000+ paginated rows).
+	if !leadMatchesStageFilter("", "scout") {
+		t.Fatal("empty stage must match the scout filter")
+	}
+	counts := businessStageCounts([]businessLead{{CanonicalID: "c1", Stage: ""}})
+	if counts["scout"] != 1 || counts["all"] != 1 {
+		t.Fatalf("empty stage counts = %v, want scout=1 all=1", counts)
+	}
+}

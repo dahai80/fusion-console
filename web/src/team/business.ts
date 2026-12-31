@@ -104,7 +104,9 @@ export type BusinessLead = {
     bid_stats?: { bid_count?: number | null; bid_avg?: number | null } | null;
     collected_at?: string | null;
     updated_at?: string | null;
-    stage: "scouted" | "analyzed" | "quote_drafted" | "bid_submitted" | "awarded" | "building" | "builder_done" | "accepted" | "delivery_verification" | "delivered" | "closed" | "rejected";
+    // "" is real on the wire: ring dispatches park gated leads at an empty
+    // stage until the operator's G1 decision.
+    stage: "" | "scouted" | "analyzed" | "quote_drafted" | "bid_submitted" | "awarded" | "building" | "builder_done" | "accepted" | "delivery_verification" | "delivered" | "closed" | "rejected";
     project_dir?: string;
     delivery_facts?: DeliveryFacts | null;
     sources: BusinessEvidence[];

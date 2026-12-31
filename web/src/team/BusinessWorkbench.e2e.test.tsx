@@ -579,3 +579,12 @@ test("pending gate renders approve and deny on a pre-quote gated lead row", asyn
     assert.ok(host.querySelector('[data-testid="gate-deny-77"]'), "deny button missing on pre-quote gated lead");
     await act(async () => { root.unmount(); });
 });
+
+test("empty-stage gated lead is visible in the Scout card", async () => {
+    const gated = lead("", { title: "Gated lead" });
+    const { host, root } = await renderWith([gated]);
+    const flow = [...host.querySelectorAll("[aria-label]")].find((node) => ["Freelancer role flow", "Freelancer 角色流程"].includes(node.getAttribute("aria-label") || ""))!;
+    const scoutCard = [...flow.querySelectorAll("[data-role-id]")].find((c) => c.getAttribute("data-role-id") === "scout")!;
+    assert.match(scoutCard.textContent!, /1\D*in stage|1\D*在阶段/, "scout card pending count must include the empty-stage lead");
+    await act(async () => { root.unmount(); });
+});

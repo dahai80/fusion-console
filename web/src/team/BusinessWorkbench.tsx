@@ -27,7 +27,7 @@ const DELIVERY_STAGES = ["accepted", "delivery_verification", "delivered"];
 function stageStats(leads: BusinessLead[]) {
     return {
         all: leads.filter((l) => l.stage !== "rejected").length,
-        scout: leads.filter((l) => l.stage === "scouted").length,
+        scout: leads.filter((l) => l.stage === "scouted" || l.stage === "").length,
         analyzed: leads.filter((l) => l.stage === "analyzed").length,
         quote_drafted: leads.filter((l) => l.stage === "quote_drafted").length,
         rejected: leads.filter((l) => l.stage === "rejected").length,
