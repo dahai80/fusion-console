@@ -108,7 +108,7 @@ test("business workbench keeps eight clickable statistic role cards and two-colu
     assert.ok(jobsIndex > averageBidIndex);
     assert.equal(detailText.slice(averageBidIndex, jobsIndex).replace(/Average bid|平均投标价/g, ""), "150 USD");
     const cards = [...flow.querySelectorAll("[data-role-id]")];
-    assert.deepEqual(cards.map((node) => node.getAttribute("data-role-id")), ["lead", "scout", "analyst", "bidder", "bid", "builder", "acceptor", "rejected"]);
+    assert.deepEqual(cards.map((node) => node.getAttribute("data-role-id")), ["lead", "scout", "bidder", "bid", "builder", "acceptor", "rejected"]);
     assert.ok(cards.every((c) => c.getAttribute("role") === "button"), "every role card is clickable");
     assert.equal(host.querySelectorAll("[data-business-column]").length, 2, "two-column layout after redesign");
     assert.equal(host.querySelector('[data-business-layout="two-column"]') !== null, true);
@@ -160,7 +160,7 @@ test("empty, partial and offline evidence remain explicit and never imply execut
     });
     assert.match(host.textContent!, /No leads in this stage|当前阶段没有线索/);
     assert.equal(host.querySelectorAll("[data-business-column]").length, 2);
-    assert.equal(host.querySelectorAll("[data-role-id]").length, 8);
+    assert.equal(host.querySelectorAll("[data-role-id]").length, 7);
 
     const refresh = host.querySelector('[data-testid="refresh-queue"]')!;
     await act(async () => { refresh.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });

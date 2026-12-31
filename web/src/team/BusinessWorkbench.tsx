@@ -9,7 +9,6 @@ import { createTeamReadGuard } from "./operations";
 const roleLabels: Record<string, string> = {
     lead: "Lead",
     scout: "Scout",
-    analyst: "Analyst",
     bidder: "Bidder",
     bid: "Bid submitted",
     rejected: "Rejected",
@@ -58,7 +57,6 @@ function completedCount(leads: BusinessLead[], id: string): number {
     switch (id) {
         case "lead": return leads.length;
         case "scout": return leads.length;
-        case "analyst": return leads.filter((l) => !!l.analysis).length;
         case "bidder": return leads.filter((l) => !!l.quote).length;
         case "bid": return leads.filter((l) => ["awarded", "building", "builder_done", "accepted", "delivery_verification", "delivered", "closed"].includes(l.stage)).length;
         case "rejected": return leads.filter((l) => l.stage === "rejected").length;
@@ -71,7 +69,6 @@ function completedCount(leads: BusinessLead[], id: string): number {
 const stageFilterForRole: Record<string, StageFilter> = {
     lead: "all",
     scout: "scout",
-    analyst: "analyzed",
     bidder: "quote_drafted",
     rejected: "rejected",
     builder: "builder",
@@ -95,7 +92,7 @@ function RoleFlow({ data, activeRole, onSelect }: {
     const stats = data?.stage_counts && Object.keys(data.stage_counts).length > 0
         ? data.stage_counts as ReturnType<typeof stageStats>
         : stageStats(leads);
-    return <div aria-label={tl("Freelancer role flow")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-8">
+    return <div aria-label={tl("Freelancer role flow")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">
         {[...BUSINESS_ROLES, "rejected" as const].map((id, index) => {
             const role = data?.roles.find((item) => item.id === id);
             const filter = stageFilterForRole[id];

@@ -224,7 +224,7 @@ export type TeamBusiness = {
 };
 
 export const BUSINESS_TEAM = "freelancer-business";
-export const BUSINESS_ROLES = ["lead", "scout", "analyst", "bidder", "bid", "builder", "acceptor"] as const;
+export const BUSINESS_ROLES = ["lead", "scout", "bidder", "bid", "builder", "acceptor"] as const;
 
 export function businessRoleState(role: BusinessRole) {
     if (role.human_gate === "quote_approval_required") return "Quote approval required";
