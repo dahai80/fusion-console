@@ -66,6 +66,7 @@ func TestClaudeManagedSettingsCarryHook(t *testing.T) {
 	path, cleanup, err := claudeRunSettings(
 		map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:11432/anthropic"},
 		&ManagedOpts{AdmitSocket: "/tmp/h.sock", HookCommand: "/bin/console tooladmit", AdmitTimeout: 45 * time.Second},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -102,8 +103,49 @@ func TestClaudeManagedSettingsCarryHook(t *testing.T) {
 	}
 }
 
+// The headless builder needs workdir tooling (Bash/Write/Edit) allowed in the
+// per-run settings; nothing else in the doc may change shape.
+func TestClaudeRunSettingsCarryPermissionsAllow(t *testing.T) {
+	path, cleanup, err := claudeRunSettings(nil, nil, []string{"Bash", "Write", "Edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	defer os.Remove(path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["env"]; ok {
+		t.Fatalf("nil env must not emit env block: %s", raw)
+	}
+	perms, _ := doc["permissions"].(map[string]any)
+	allow, _ := perms["allow"].([]any)
+	if len(allow) != 3 || allow[0] != "Bash" {
+		t.Fatalf("permissions.allow = %v, want [Bash Write Edit]", allow)
+	}
+	if _, ok := doc["hooks"]; ok {
+		t.Fatalf("nil managed must not emit hooks: %s", raw)
+	}
+}
+
+func TestClaudeRunSettingsNoAllowEmitsNothing(t *testing.T) {
+	path, cleanup, err := claudeRunSettings(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if path != "" {
+		t.Fatalf("empty settings must skip the file, got %s", path)
+	}
+}
+
 func TestClaudeUnmanagedSettingsUnchanged(t *testing.T) {
-	path, cleanup, err := claudeRunSettings(map[string]string{"ANTHROPIC_BASE_URL": "http://x"}, nil)
+	path, cleanup, err := claudeRunSettings(map[string]string{"ANTHROPIC_BASE_URL": "http://x"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

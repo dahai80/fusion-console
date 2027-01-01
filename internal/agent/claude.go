@@ -34,7 +34,7 @@ func (a ClaudeCompatAdapter) Run(ctx context.Context, opts RunOpts) (<-chan Even
 	// block (the user's ~/.claude/settings.json outranks the process env)
 	// merged with the managed PreToolUse hook when features.managed_agent
 	// routes this run through the harness tool_admit gate.
-	if settingsPath, cleanup, err := claudeRunSettings(opts.Env, opts.Managed); err != nil {
+	if settingsPath, cleanup, err := claudeRunSettings(opts.Env, opts.Managed, opts.PermissionsAllow); err != nil {
 		return nil, err
 	} else if settingsPath != "" {
 		args = append(args, "--settings", settingsPath)

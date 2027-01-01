@@ -65,10 +65,11 @@ func managedHookDoc(m *ManagedOpts) map[string]any {
 
 // claudeRunSettings writes the per-invocation --settings file: the
 // ANTHROPIC_*/FUSION_* provider env block when present (provider override)
-// plus the managed PreToolUse hooks when managed is set — merged into one
+// plus the managed PreToolUse hooks when managed is set, plus the
+// permissions.allow rules when allow is non-empty — merged into one
 // file because the CLI takes one --settings per run. Returns the path
 // ("" = nothing to write) and a cleanup func that is always safe to call.
-func claudeRunSettings(env map[string]string, managed *ManagedOpts) (string, func(), error) {
+func claudeRunSettings(env map[string]string, managed *ManagedOpts, allow []string) (string, func(), error) {
 	noop := func() {}
 	doc := map[string]any{}
 	overrides := map[string]string{}
@@ -83,6 +84,9 @@ func claudeRunSettings(env map[string]string, managed *ManagedOpts) (string, fun
 	}
 	if managed != nil {
 		doc["hooks"] = managedHookDoc(managed)
+	}
+	if len(allow) > 0 {
+		doc["permissions"] = map[string]any{"allow": append([]string(nil), allow...)}
 	}
 	if len(doc) == 0 {
 		return "", noop, nil

@@ -28,7 +28,7 @@ import (
 // claudeRunSettings (which also carries managed hooks); returns the path
 // ("" = no override) and a cleanup func that is always safe to call.
 func claudeSettingsOverride(env map[string]string) (string, func(), error) {
-	return claudeRunSettings(env, nil)
+	return claudeRunSettings(env, nil, nil)
 }
 
 // codexHomeOverride writes a per-run CODEX_HOME whose config.toml pins the

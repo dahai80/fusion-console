@@ -137,6 +137,11 @@ type RunOpts struct {
 	// passes the fusion-harness tool_admit gate via a generated PreToolUse
 	// hook settings file; bypass flags are rejected. Nil = unmanaged.
 	Managed *ManagedOpts
+	// PermissionsAllow emits permissions.allow rules into the per-run
+	// settings file (claude-family only). Headless runs nobody can approve
+	// (the business builder) need workdir tooling allowed up front; bypass
+	// flags stay rejected regardless.
+	PermissionsAllow []string
 }
 
 // Adapter is one coding-agent CLI integration.

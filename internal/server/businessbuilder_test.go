@@ -20,12 +20,14 @@ import (
 // emits a done event — simulating a successful fusion-code build.
 type fakeBuilderAdapter struct {
 	withoutDeliverables bool
+	lastOpts            agent.RunOpts
 }
 
 func (f *fakeBuilderAdapter) Name() string { return "fusion-code" }
 func (f *fakeBuilderAdapter) Detect() bool { return true }
 func (f *fakeBuilderAdapter) Run(ctx context.Context, opts agent.RunOpts) (<-chan agent.Event, error) {
 	events := make(chan agent.Event, 2)
+	f.lastOpts = opts
 	if !f.withoutDeliverables {
 		_ = os.WriteFile(filepath.Join(opts.Workdir, "deliverables.json"),
 			[]byte(`{"files":["output/report.md"]}`), 0o600)
@@ -169,6 +171,37 @@ func TestBuilderRunHappyPath(t *testing.T) {
 	stage, found, _ := s.readBusinessProjectStage("freelancer:40877696")
 	if !found || stage != "builder_done" {
 		t.Errorf("stage=%q found=%v", stage, found)
+	}
+}
+
+// The builder runs headless: no human can approve the child's Write prompts,
+// so the run must request acceptEdits (workdir-scoped edit auto-approval,
+// never bypass) or the completion gate can never see deliverables.json.
+// Found by the 2027-01-01 Playwright E2E: the child wrote nothing and the
+// run failed with "deliverables.json missing".
+func TestBuilderRunRequestsAcceptEditsPermission(t *testing.T) {
+	s, cookie := newTeamOperationsServer(t, "")
+	installDeliveryTestOwnership(t, s)
+	seedAwardedLead(t, s)
+	fake := &fakeBuilderAdapter{}
+	restore := overrideBuilderAdapter(s, fake)
+	defer restore()
+
+	w := postBusinessJSON(t, s, cookie, "/api/team/business/builder/run", `{"canonical_id":"freelancer:40877696"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"stage":"builder_done"`) {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if fake.lastOpts.PermissionMode != "acceptEdits" {
+		t.Fatalf("PermissionMode=%q, want acceptEdits", fake.lastOpts.PermissionMode)
+	}
+	allow := map[string]bool{}
+	for _, rule := range fake.lastOpts.PermissionsAllow {
+		allow[rule] = true
+	}
+	for _, rule := range []string{"Bash", "Write", "Edit"} {
+		if !allow[rule] {
+			t.Fatalf("PermissionsAllow missing %q (got %v) — headless builder cannot build or verify without it", rule, fake.lastOpts.PermissionsAllow)
+		}
 	}
 }
 

@@ -202,11 +202,17 @@ func (s *Server) handleTeamBusinessBuilderRun(w http.ResponseWriter, r *http.Req
 		return
 	}
 	opts := agent.RunOpts{
-		Task:         s.builderTaskText(req.CanonicalID),
-		Workdir:      vdir,
-		Timeout:      s.businessBuilderTimeout(),
-		Env:          s.builderProviderEnv(),
-		MaxBudgetUSD: s.agentSettings("fusion-code").MaxBudgetUSD,
+		Task:    s.builderTaskText(req.CanonicalID),
+		Workdir: vdir,
+		Timeout: s.businessBuilderTimeout(),
+		Env:     s.builderProviderEnv(),
+		// Headless run: nobody can approve the child's tool prompts, so
+		// request workdir-scoped edit auto-approval plus the tool allowlist
+		// the build needs (write deliverables, run build/verify commands).
+		// Never bypass.
+		PermissionMode:   "acceptEdits",
+		PermissionsAllow: []string{"Read", "Edit", "Write", "Glob", "Grep", "Bash"},
+		MaxBudgetUSD:     s.agentSettings("fusion-code").MaxBudgetUSD,
 	}
 	finalStatus := s.runBuilderAdapter(r.Context(), adapter, opts, vdir, req.CanonicalID, version, dir, lease)
 	if strings.HasPrefix(finalStatus.Status, "ownership_") {
