@@ -23,6 +23,10 @@ def make_builder_vdir(root: Path, version: str, files: dict, with_summary: bool 
         target = vdir / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+    if files:
+        first = next(iter(files))
+        acceptance = [{"criterion": "deliverable exists", "evidence": first}]
+        (vdir / "acceptance.json").write_text(json.dumps(acceptance), encoding="utf-8")
     if with_summary:
         (vdir / "summary.en.md").write_text("English summary", encoding="utf-8")
         (vdir / "summary.zh.md").write_text("中文摘要", encoding="utf-8")
@@ -216,3 +220,74 @@ class ExecutionGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AcceptanceManifestTests(unittest.TestCase):
+    """acceptance.json binds every quoted criterion to an evidence file."""
+
+    def test_fail_missing_acceptance_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            (root / "builder" / "v001" / "acceptance.json").unlink()
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+            check = next(c for c in result["checks"] if c["name"] == "acceptance_manifest")
+            self.assertFalse(check["ok"])
+
+    def test_fail_unreadable_acceptance_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vdir = make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            (vdir / "acceptance.json").write_text("{not json", encoding="utf-8")
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+
+    def test_fail_acceptance_evidence_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vdir = make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            (vdir / "acceptance.json").write_text(json.dumps(
+                [{"criterion": "tests pass", "evidence": "output/test-run.txt"}]), encoding="utf-8")
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+            check = next(c for c in result["checks"] if c["name"] == "acceptance_evidence")
+            self.assertIn("missing", check["detail"])
+
+    def test_fail_acceptance_evidence_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vdir = make_builder_vdir(root, "v001", {"output/report.md": "# Report", "output/run.txt": ""})
+            (vdir / "acceptance.json").write_text(json.dumps(
+                [{"criterion": "run recorded", "evidence": "output/run.txt"}]), encoding="utf-8")
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+            check = next(c for c in result["checks"] if c["name"] == "acceptance_evidence")
+            self.assertIn("empty", check["detail"])
+
+    def test_fail_acceptance_criterion_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vdir = make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            (vdir / "acceptance.json").write_text(json.dumps(
+                [{"criterion": "  ", "evidence": "output/report.md"}]), encoding="utf-8")
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+
+    def test_fail_acceptance_evidence_escapes_version_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            vdir = root / "builder" / "v001"
+            (vdir / "acceptance.json").write_text(json.dumps(
+                [{"criterion": "c", "evidence": "../../secret.txt"}]), encoding="utf-8")
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+
+    def test_light_mode_skips_acceptance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            (root / "builder" / "v001" / "acceptance.json").unlink()
+            result = run_checks(root, light=True)
+            self.assertEqual(result["status"], "pass", result)

@@ -51,6 +51,33 @@ def latest_builder_version(project_dir: Path) -> Path | None:
     return max(candidates, key=lambda p: int(VERSION_RE.match(p.name).group(1)))
 
 
+def acceptance_problems(version_dir: Path, entries: list) -> list[str]:
+    problems: list[str] = []
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            problems.append(f"entry {i} not an object")
+            continue
+        criterion = str(entry.get("criterion", "")).strip()
+        evidence = str(entry.get("evidence", "")).strip()
+        if not criterion:
+            problems.append(f"entry {i}: empty criterion")
+        if not evidence:
+            problems.append(f"entry {i}: empty evidence")
+            continue
+        try:
+            target = (version_dir / evidence).resolve()
+            inside = target.is_relative_to(version_dir.resolve())
+        except (OSError, ValueError):
+            inside = False
+        if not inside:
+            problems.append(f"entry {i}: evidence escapes version dir: {evidence}")
+        elif not target.is_file():
+            problems.append(f"entry {i}: evidence missing: {evidence}")
+        elif target.stat().st_size == 0:
+            problems.append(f"entry {i}: evidence empty: {evidence}")
+    return problems
+
+
 def run_checks(project_dir: Path, light: bool) -> dict:
     checks: list[dict] = []
 
@@ -102,6 +129,28 @@ def run_checks(project_dir: Path, light: bool) -> dict:
     for summary, label in (("summary.en.md", "summary_english"), ("summary.zh.md", "summary_chinese")):
         ok = (version_dir / summary).is_file() and (version_dir / summary).stat().st_size > 0
         add(label, ok, f"{summary} present" if ok else f"{summary} missing")
+
+    # acceptance.json binds every quoted criterion to an evidence file the
+    # operator can open; verdicts stay deterministic (existence checks only).
+    if not light:
+        acceptance_path = version_dir / "acceptance.json"
+        if acceptance_path.is_file():
+            try:
+                entries = json.loads(acceptance_path.read_text(encoding="utf-8"))
+                if isinstance(entries, list) and entries:
+                    problems = acceptance_problems(version_dir, entries)
+                    add("acceptance_manifest", True, f"{len(entries)} criteria")
+                    add("acceptance_evidence", not problems,
+                        "; ".join(problems) if problems else "all evidence present")
+                else:
+                    add("acceptance_manifest", False, "empty or not a list")
+                    add("acceptance_evidence", False, "no entries")
+            except (json.JSONDecodeError, OSError) as exc:
+                add("acceptance_manifest", False, f"unreadable: {exc}")
+                add("acceptance_evidence", False, "manifest unreadable")
+        else:
+            add("acceptance_manifest", False, "acceptance.json missing")
+            add("acceptance_evidence", False, "acceptance.json missing")
 
     if not light:
         run_log = version_dir / "run.log"
