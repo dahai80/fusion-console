@@ -11,6 +11,7 @@ Writes acceptor/vNNN/report.json plus report.en.md and report.zh.md, prints
 the JSON verdict on stdout. Exit 0 on pass, 2 on fail.
 """
 import argparse
+import subprocess
 import json
 import logging
 import os
@@ -76,6 +77,46 @@ def acceptance_problems(version_dir: Path, entries: list) -> list[str]:
         elif target.stat().st_size == 0:
             problems.append(f"entry {i}: evidence empty: {evidence}")
     return problems
+
+
+def run_compile_checks(version_dir: Path, files: list[str]) -> tuple[bool, str]:
+    """Deterministic syntax/compile gate over the declared code files.
+
+    Covers what compiles offline with no dependency install: python via
+    py_compile, javascript via node --check, go via go build when a module
+    file is present. Typescript needs node_modules to be meaningful and is
+    left to the acceptance evidence; a missing toolchain fails visible so
+    the operator judges instead of the gate silently skipping.
+    """
+    commands: list[tuple[list[str], str]] = []
+    for rel in files:
+        path = version_dir / rel
+        if not path.is_file():
+            continue
+        suffix = path.suffix
+        if suffix == ".py":
+            commands.append(([sys.executable, "-m", "py_compile", str(path)], rel))
+        elif suffix == ".js":
+            commands.append((["node", "--check", str(path)], rel))
+        elif suffix == ".go" and (version_dir / "go.mod").is_file():
+            commands.append((["go", "build", "./..."], "go package"))
+    if not commands:
+        return True, "no runnable compile check (no .py/.js files or go.mod)"
+    failures: list[str] = []
+    for cmd, label in commands:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=str(version_dir))
+        except FileNotFoundError:
+            failures.append(f"{label}: toolchain missing ({cmd[0]})")
+            continue
+        except subprocess.TimeoutExpired:
+            failures.append(f"{label}: compile timed out")
+            continue
+        if proc.returncode != 0:
+            text = (proc.stderr or proc.stdout).strip()
+            first = text.splitlines()[0] if text else f"exit {proc.returncode}"
+            failures.append(f"{label}: {first}")
+    return not failures, "; ".join(failures) if failures else f"{len(commands)} compiled"
 
 
 def run_checks(project_dir: Path, light: bool) -> dict:
@@ -151,6 +192,10 @@ def run_checks(project_dir: Path, light: bool) -> dict:
         else:
             add("acceptance_manifest", False, "acceptance.json missing")
             add("acceptance_evidence", False, "acceptance.json missing")
+
+    if not light:
+        ok, detail = run_compile_checks(version_dir, files)
+        add("functional_compile", ok, detail)
 
     if not light:
         run_log = version_dir / "run.log"

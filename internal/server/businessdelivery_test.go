@@ -37,6 +37,9 @@ func seedBuilderDoneLead(t *testing.T, s *Server) string {
 		"summary.en.md":     "English summary",
 		"summary.zh.md":     "中文摘要",
 		"run.log":           "done\n",
+		// Acceptance evidence contract: the deterministic acceptor requires
+		// every quoted criterion bound to a produced file.
+		"acceptance.json": `[{"criterion":"report exists","evidence":"output/report.md"}]`,
 	}
 	for name, content := range files {
 		target := filepath.Join(vdir, name)

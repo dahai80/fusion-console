@@ -1,5 +1,6 @@
 import json
 import logging
+import shutil
 import os
 import sys
 import tempfile
@@ -291,3 +292,52 @@ class AcceptanceManifestTests(unittest.TestCase):
             (root / "builder" / "v001" / "acceptance.json").unlink()
             result = run_checks(root, light=True)
             self.assertEqual(result["status"], "pass", result)
+
+
+class FunctionalCompileTests(unittest.TestCase):
+    """Declared code must at least compile — an empty shell cannot pass."""
+
+    def test_fail_python_syntax_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"tool/main.py": "def broken(:\n"})
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+            check = next(c for c in result["checks"] if c["name"] == "functional_compile")
+            self.assertFalse(check["ok"], check)
+
+    def test_pass_compilable_python(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"tool/main.py": "print('ok')\n"})
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "pass", result)
+            check = next(c for c in result["checks"] if c["name"] == "functional_compile")
+            self.assertTrue(check["ok"], check)
+
+    def test_no_code_files_passes_without_compile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "pass", result)
+            check = next(c for c in result["checks"] if c["name"] == "functional_compile")
+            self.assertTrue(check["ok"], check)
+            self.assertIn("no runnable", check["detail"])
+
+    def test_light_mode_skips_compile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"tool/main.py": "def broken(:\n"})
+            result = run_checks(root, light=True)
+            self.assertEqual(result["status"], "pass", result)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_fail_javascript_syntax_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"app/index.js": "function {{{\n"})
+            result = run_checks(root, light=False)
+            self.assertEqual(result["status"], "fail")
+            check = next(c for c in result["checks"] if c["name"] == "functional_compile")
+            self.assertFalse(check["ok"], check)
