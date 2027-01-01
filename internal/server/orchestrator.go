@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ const contributionWorkflow = "Work on a topic branch and run the relevant tests.
 // is the root; otherwise the configured brain work dir (created on demand),
 // else the historical <config dir>/agents default.
 func (s *Server) agentsRoot() string {
-	if repo := strings.TrimSpace(s.cfg.Orchestrator.BrainRepo); repo != "" && !isRepoURL(repo) {
+	if repo := strings.TrimSpace(s.orchestrationSnapshot().BrainRepo); repo != "" && !isRepoURL(repo) {
 		if st, err := os.Stat(repo); err == nil && st.IsDir() {
 			return repo
 		}
@@ -37,7 +38,7 @@ func (s *Server) agentsRoot() string {
 // brainBaseDir resolves (and creates) the brain work dir: the configured
 // value with ~ / relative paths expanded, else <config dir>/agents.
 func (s *Server) brainBaseDir() string {
-	d := strings.TrimSpace(s.cfg.Orchestrator.BrainWorkDir)
+	d := strings.TrimSpace(s.orchestrationSnapshot().BrainWorkDir)
 	if d != "" {
 		if d == "~" || strings.HasPrefix(d, "~/") {
 			if home, err := os.UserHomeDir(); err == nil {
@@ -58,18 +59,31 @@ func (s *Server) brainBaseDir() string {
 	return filepath.Join(s.cfgDir, "agents")
 }
 
-// workerConfig returns the wizard-configured worker entry for one agent, or
-// nil when the agent has no worker entry. Legacy entries are addressed by
-// agent type; named workers must match their Name exactly.
+func (s *Server) orchestrationSnapshot() config.OrchestratorConfig {
+	s.orchestrationMu.RLock()
+	defer s.orchestrationMu.RUnlock()
+	if s.cfg == nil {
+		return config.OrchestratorConfig{}
+	}
+	orch := s.cfg.Orchestrator
+	orch.Workers = slices.Clone(orch.Workers)
+	orch.Repos = slices.Clone(orch.Repos)
+	return orch
+}
+
 func (s *Server) workerConfig(name string) *config.WorkerConfig {
-	for i := range s.cfg.Orchestrator.Workers {
-		w := &s.cfg.Orchestrator.Workers[i]
+	return workerConfigFrom(s.orchestrationSnapshot().Workers, name)
+}
+
+func workerConfigFrom(workers []config.WorkerConfig, name string) *config.WorkerConfig {
+	for i := range workers {
+		w := &workers[i]
 		if w.Name != "" && w.Name == name {
 			return w
 		}
 	}
-	for i := range s.cfg.Orchestrator.Workers {
-		w := &s.cfg.Orchestrator.Workers[i]
+	for i := range workers {
+		w := &workers[i]
 		if w.Name == "" && w.Agent == name {
 			return w
 		}
@@ -97,8 +111,9 @@ func (s *Server) resolveWorkerByRepo(repoPath string) *config.WorkerConfig {
 		return nil
 	}
 	base := strings.TrimSuffix(filepath.Base(repoPath), "/")
-	for i := range s.cfg.Orchestrator.Workers {
-		w := &s.cfg.Orchestrator.Workers[i]
+	workers := s.orchestrationSnapshot().Workers
+	for i := range workers {
+		w := &workers[i]
 		if !w.Enabled {
 			continue
 		}
@@ -106,14 +121,14 @@ func (s *Server) resolveWorkerByRepo(repoPath string) *config.WorkerConfig {
 			return w
 		}
 	}
-	for i := range s.cfg.Orchestrator.Workers {
-		w := &s.cfg.Orchestrator.Workers[i]
+	for i := range workers {
+		w := &workers[i]
 		if w.Enabled && w.Repo != "" && sameDispatchRepo(repoPath, w.Repo) {
 			return w
 		}
 	}
-	for i := range s.cfg.Orchestrator.Workers {
-		w := &s.cfg.Orchestrator.Workers[i]
+	for i := range workers {
+		w := &workers[i]
 		if w.Enabled && w.Name == base && w.Repo == "" {
 			return w
 		}
@@ -330,6 +345,10 @@ func isolationOf(wk *config.WorkerConfig) string {
 // the agent never asks the user for its work dir or repository — it already
 // runs in the right place with the repo synced.
 func (s *Server) workerWorkspaceBrief(name string, wk *config.WorkerConfig, workdir string) string {
+	return s.workspaceBrief(name, wk, workdir, false)
+}
+
+func (s *Server) workspaceBrief(name string, wk *config.WorkerConfig, workdir string, pinned bool) string {
 	if wk == nil {
 		return ""
 	}
@@ -353,7 +372,13 @@ func (s *Server) workerWorkspaceBrief(name string, wk *config.WorkerConfig, work
 	b.WriteString("\n[workflow] " + contributionWorkflow)
 	// The claude CLI auto-reads CLAUDE.md from the working dir; AGENTS.md is
 	// injected explicitly so both convention files reach the worker.
-	if g := workspaceGuidelines(workdir, 4*1024, "AGENTS.md"); g != "" {
+	var g string
+	if pinned {
+		g = pinnedGuidelines(workdir)
+	} else {
+		g = workspaceGuidelines(workdir, 4*1024, "AGENTS.md")
+	}
+	if g != "" {
 		b.WriteString("\nWorkspace conventions (AGENTS.md):\n" + g)
 	}
 	return b.String()
@@ -368,7 +393,7 @@ func (s *Server) createWorktree(repo, agentName string) (string, error) {
 	if !filepath.IsAbs(abs) {
 		return "", fmt.Errorf("repo path must be absolute: %s", repo)
 	}
-	if allowed := s.cfg.Orchestrator.Repos; len(allowed) > 0 {
+	if allowed := s.orchestrationSnapshot().Repos; len(allowed) > 0 {
 		ok := false
 		for _, a := range allowed {
 			if a == abs || strings.HasPrefix(abs, a+string(filepath.Separator)) {
@@ -502,6 +527,40 @@ func copyUntrackedFiles(src, dst string) {
 		in.Close()
 		outFile.Close()
 	}
+}
+
+func pinnedGuidelines(dir string) string {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		log.Print("dispatch: cannot open pinned checkout for guidelines")
+		return ""
+	}
+	defer root.Close()
+	info, err := root.Lstat("AGENTS.md")
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		log.Print("dispatch: pinned AGENTS.md is not a readable regular file; ignored")
+		return ""
+	}
+	f, err := root.Open("AGENTS.md")
+	if err != nil {
+		log.Print("dispatch: cannot open pinned AGENTS.md")
+		return ""
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		log.Print("dispatch: pinned AGENTS.md changed during read; ignored")
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 4*1024))
+	if err != nil {
+		log.Print("dispatch: cannot read pinned AGENTS.md")
+		return ""
+	}
+	return string(data)
 }
 
 var guidelineFiles = []string{"CLAUDE.md", "AGENTS.md"}

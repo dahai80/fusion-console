@@ -137,6 +137,8 @@ type RunOpts struct {
 	// passes the fusion-harness tool_admit gate via a generated PreToolUse
 	// hook settings file; bypass flags are rejected. Nil = unmanaged.
 	Managed *ManagedOpts
+	// PinnedWorkspace strips inherited and provider-supplied Git overrides.
+	PinnedWorkspace bool
 }
 
 // Adapter is one coding-agent CLI integration.

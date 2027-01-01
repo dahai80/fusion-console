@@ -196,6 +196,10 @@ Full walkthrough: **[deploy/TAILSCALE.md](deploy/TAILSCALE.md)** ·
 
 ## Orchestration in depth
 
+**Local execution ownership.** Interactive turns, background dispatches, builders and auditors share one in-process host per Console server. It rejects a second launch for the same active execution key. Cancellation requests a stop; the host waits for the adapter stream to close before releasing ownership. A timed-out or failed dispatch can return while the host still drains its stream. This does not confirm process exit. Each server allows up to four background dispatches, counting preparation, execution and streams still draining. At capacity, a queued dispatch that reaches this check fails before workspace preparation or engine launch. The local updater cannot restart Console while a dispatch is still draining. If an adapter reports a successful start but returns no stream, or its stream never closes, the dispatch keeps its slot and blocks the update. Reconcile the original process before intervening.
+
+Interactive keys combine the conversation ID with the validated turn ID (a client correlation value or a server-generated fallback). Dispatch keys use a separate namespace and the persisted row ID when available. Distinct requests can still run concurrently. This is not durable request deduplication, a workspace lock or a new permission grant. After a restart or lost response, reconcile the original execution before retrying.
+
 v1.6 moves orchestration out of the console: chat is plain model chat, and
 runs, HITL approvals and team execution belong to [fusion-cowork](../fusion-cowork);
 teams and workers live in [fusion-agent-studio](../fusion-agent-studio); budget
@@ -230,6 +234,12 @@ Workers are repo-bound: a dispatch to a repository the worker does not own
 is refused. Each worker can be pinned to a model source and model (the
 console injects provider variables from the keychain) and keeps notes in
 `NOTES.md` by default (or fusion-memory, or off).
+
+**Managed local worktrees.** With `features.managed_agent` enabled, background `worktree` dispatches require a worker bound to a trusted local checkout and a nonempty `orchestrator.repos` allowlist. Console pins the checkout's commit when it queues the task. Moving the branch later does not change this baseline. The worker starts in a separate detached worktree without staged, unstaged or untracked changes from the source. Console retains the locked checkout under `<console config dir>/managed-worktrees/run-<row ID>-<random>/checkout`, including on failure. The adjacent `owner` file records the run ID and baseline commit. There is no automatic cleanup or expansion of artifact access.
+
+Keep the retention directory outside the source checkout. Pinned worker processes do not inherit `GIT_*` overrides. Direct managed background requests that specify or require a repository must resolve to a configured worker.
+
+For managed MCP handoffs, name the worker explicitly. Without a worker name, a repository hint must exactly match one enabled local worktree binding for that CLI. Legacy path and remote aliases are not inferred. Personal runs without managed mode keep the existing work-in-progress snapshot behavior. Linked worktrees share Git metadata: trust the local Git configuration and do not use this as a filesystem sandbox or a write-set authorization mechanism.
 
 **Managed CLI runs (opt-in).** With `features.managed_agent` enabled, every
 dispatched claude-family run is gated: the console generates a per-run

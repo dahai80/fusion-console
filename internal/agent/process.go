@@ -74,11 +74,21 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	cmd := exec.CommandContext(runCtx, command, args...)
 	cmd.Dir = opts.Workdir
-	if len(opts.Env) > 0 {
-		cmd.Env = os.Environ()
+	if opts.PinnedWorkspace || len(opts.Env) > 0 {
+		env := os.Environ()
 		for k, v := range opts.Env {
-			cmd.Env = append(cmd.Env, k+"="+v)
+			env = append(env, k+"="+v)
 		}
+		if opts.PinnedWorkspace {
+			kept := env[:0]
+			for _, entry := range env {
+				if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
+					kept = append(kept, entry)
+				}
+			}
+			env = kept
+		}
+		cmd.Env = env
 	}
 	setProcessGroup(cmd)
 	out := make(chan Event, 128)

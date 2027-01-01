@@ -129,13 +129,14 @@ func (s *Server) runAuditLeg(ctx context.Context, dir, canonicalID, builderVersi
 	}
 	var auditCost float64
 	fatal := false
-	events, err := adapter.Run(ctx, opts)
+	run, err := s.workerHost.Start(ctx, "business:auditor:"+vdir, adapter, opts)
 	if err != nil {
 		fmt.Fprintf(logFile, "adapter error: %v\n", err)
 		log.Printf("server: business audit adapter error canonical=%s err=%v", canonicalID, err)
 		return businessAuditOutcome{}, fmt.Errorf("audit adapter: %w", err)
 	}
-	for ev := range events {
+	defer run.Finish()
+	for ev := range run.Events {
 		switch ev.Type {
 		case agent.EventText:
 			fmt.Fprintf(logFile, "%s\n", ev.Text)

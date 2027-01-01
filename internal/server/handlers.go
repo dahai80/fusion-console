@@ -464,7 +464,19 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	}
 	// Accept a worker name (named workers are first-class @-mention targets)
 	// or a bare agent type; resolve to the backing CLI and its worker config.
-	cli, wk := s.resolveWorkerTarget(req.Agent)
+	var cli string
+	var wk *config.WorkerConfig
+	var inferredRepo bool
+	if req.Background {
+		var err error
+		cli, wk, inferredRepo, err = s.resolveDispatchWorker(req.Agent, req.Repo, false)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	} else {
+		cli, wk = s.resolveWorkerTarget(req.Agent)
+	}
 	adapter, ok := s.agents[cli]
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown agent " + req.Agent})
@@ -495,7 +507,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		if wk != nil && wk.MaxBudgetUSD > 0 {
 			budget = wk.MaxBudgetUSD
 		}
-		args := dispatchArgs{Agent: req.Agent, Task: req.Task, User: user, Repo: req.Repo, RequiresRepo: req.RequiresRepo}
+		args := dispatchArgs{Agent: req.Agent, Task: req.Task, User: user, Repo: req.Repo, RequiresRepo: req.RequiresRepo, inferredRepo: inferredRepo}
 		note, err := s.enqueueBackgroundDispatch(req.ConversationID, user, args, wk, cli, settings, budget)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -611,18 +623,19 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		Env:             pEnv,
 		Managed:         managed,
 	}
-	evCh, err := adapter.Run(ctx, opts)
+	run, err := s.workerHost.Start(ctx, fmt.Sprintf("interactive:%d:%s", req.ConversationID, turn.ID), adapter, opts)
 	if err != nil {
 		send(map[string]any{"type": "error", "text": err.Error()})
 		return
 	}
+	defer run.Finish()
 	// Live dashboard state: mark the worker busy and publish progress.
 	s.runs.start(req.Agent, req.Task)
 	defer s.runs.end(req.Agent)
 	full, result := "", ""
 	var runFailed bool
 	var usage agent.Event
-	for ev := range evCh {
+	for ev := range run.Events {
 		switch ev.Type {
 		case agent.EventText:
 			full += ev.Text
@@ -1310,7 +1323,7 @@ func settingsDir() string {
 
 // handleGetOrchestration returns the guided brain-and-workers setup.
 func (s *Server) handleGetOrchestration(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"orchestrator": s.cfg.Orchestrator})
+	writeJSON(w, http.StatusOK, map[string]any{"orchestrator": s.orchestrationSnapshot()})
 }
 
 // handleSaveOrchestration persists the onboarding wizard's brain-and-workers
@@ -1395,8 +1408,15 @@ func (s *Server) handleSaveOrchestration(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	orch.Configured = true
+	s.orchestrationMu.Lock()
+	prior := s.cfg.Orchestrator
 	s.cfg.Orchestrator = orch
-	if err := s.cfg.Save(s.cfgDir); err != nil {
+	err := s.cfg.Save(s.cfgDir)
+	if err != nil {
+		s.cfg.Orchestrator = prior
+	}
+	s.orchestrationMu.Unlock()
+	if err != nil {
 		serverError(w, err, http.StatusInternalServerError)
 		return
 	}
