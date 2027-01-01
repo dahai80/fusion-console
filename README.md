@@ -524,6 +524,19 @@ and card counts always cover the full evidence set regardless of the page.
 Empty, partial, offline, and truncated evidence is labeled rather
 than replaced with samples.
 
+### Sales Copilot panel
+
+With the domain-factory integration enabled, the workbench detail pane shows
+a **Sales Copilot** panel for the selected lead: the client conversation
+thread, capability-driven reply drafts (draft → operator edit → Mark Sent),
+pitch refine, the requote flow, and outcome recording — plus a **Quote
+learning** panel with calibration state and rollback. The panel is a thin
+proxy over the daemon's `sales.*` JSON-RPC surface (`/api/team/business/sales/*`);
+reads degrade to an offline note, mutations fail visible, and the panel hides
+entirely without the integration. Boundaries: the panel makes no Freelancer
+writes and has no upstream send path — Mark Sent is an operator attestation
+only, and real bids still go through the explicit G1 confirm checkbox.
+
 ### Analyst via fusion-gateway
 
 Selecting leads and clicking **Run Analyst** advances them from Scout to
@@ -705,9 +718,22 @@ Pipeline stages and their routes (all `POST`, auth-wrapped):
   `scripts/freelancer_acceptor.py` against the latest builder version: checks
   `deliverables.json` parses, every declared file exists and is non-empty, and
   both summaries are present; without `--light` it also fails on `FATAL` lines
-  in `run.log` (light mode covers non-code work). Reports land in
+  in `run.log`, requires an `acceptance.json` evidence map (each quoted
+  criterion bound to a produced file), and compiles every declared
+  `.py`/`.js` (plus `go build` when a `go.mod` exists) — an empty-shell
+  deliverable cannot pass on structure alone. Reports land in
   `acceptor/vNNN/report.json` + `report.en.md` + `report.zh.md`; a fail keeps
   the stage at `builder_done`.
+- **Independent audit** — an acceptor pass chains a second agent from a
+  different adapter family (claude/codex/opencode; the builder's own
+  fusion-code family can never audit itself) that semantically reviews the
+  builder output against the requirement, quote scope, and acceptance
+  evidence. A fail keeps `builder_done` with findings surfaced; a pass
+  promotes to `accepted`. `POST /api/team/business/audit/run` re-runs the
+  leg alone (and can pull an accepted project back for rework on fail).
+  Reports land in `auditor/vNNN/audit.json` + `audit.md`. Delivery build and
+  confirm hard-gate on the latest audit verdict (`audit_required` /
+  `audit_failed`), so nothing ships without an independent pass.
 - **Delivery notification** — `/api/team/business/delivery/build` zips the
   latest builder version into `delivery/vNNN/package.zip` (local only).
   `/api/team/business/delivery/confirm` requires `confirmed: true` plus a

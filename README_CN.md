@@ -296,6 +296,15 @@ Freelancer；新增官方平台仍需独立证据适配器与校验。
 始终覆盖全部证据，不随页面裁剪。空证据、不完整、
 离线和截断状态均明确标记，绝不使用示例数据替代。
 
+### 销售 Copilot 面板
+
+启用 domain-factory 集成后，工作台详情面板为所选线索显示**销售 Copilot**
+面板：客户会话线程、能力化回复草稿（生成 → 人工编辑 → 标记已发送）、pitch 优化、
+重新报价流程与结果记录 —— 另有**报价学习**面板显示校准状态与回滚。面板是 daemon
+`sales.*` JSON-RPC 面（`/api/team/business/sales/*`）的薄代理：读腿离线降级为提示、
+写腿 fail-visible，未启用集成时整体隐藏。边界：面板对 Freelancer 零写入、没有上游
+发送路径 —— 标记已发送仅为操作员确认，真实投标仍走显式 G1 确认勾选框。
+
 ### Analyst 经 fusion-gateway 调用模型
 
 勾选线索并点击 **运行 Analyst** 即可将其从 Scout 推进到 Analyst，写入
@@ -443,8 +452,18 @@ quote_drafted ──批准投标──> bid_submitted ──手动查标──> 
 - **Acceptor**（`/api/team/business/acceptor/run`）— 对最新 builder 版本运行
   `scripts/freelancer_acceptor.py`：检查 `deliverables.json` 可解析、声明的每个
   文件存在且非空、两份摘要齐全；非 `--light` 模式还会因 `run.log` 中的 `FATAL`
-  行判失败（轻量模式用于非代码工作）。报告写入 `acceptor/vNNN/report.json` +
+  行判失败、要求 `acceptance.json` 证据清单（每条报价验收标准绑定一个产出文件），
+  并对声明的 `.py`/`.js` 做编译检查（有 `go.mod` 时跑 `go build`）—— 空壳交付
+  无法再只靠结构通过。报告写入 `acceptor/vNNN/report.json` +
   `report.en.md` + `report.zh.md`；失败时阶段停留在 `builder_done`。
+- **独立审查** — acceptor 通过后自动链入第二个 agent（adapter 家族强制不同于
+  builder 的 fusion-code，claude/codex/opencode 二选一；生产者家族结构上不可能
+  自审），对照需求、报价范围与验收证据对产出做语义审查。审查失败停留在
+  `builder_done` 并展示发现；通过才晋升 `accepted`。
+  `POST /api/team/business/audit/run` 可单独重跑审查腿（失败可把已 accepted
+  的项目拉回返工）。报告写入 `auditor/vNNN/audit.json` + `audit.md`。
+  交付 build 与 confirm 硬性要求最新审查判定通过（typed 409
+  `audit_required` / `audit_failed`）—— 没有独立审查通过，任何东西都不出仓。
 - **交付通知** — `/api/team/business/delivery/build` 把最新 builder 版本打包为
   `delivery/vNNN/package.zip`（仅本地）。`/api/team/business/delivery/confirm`
   要求 `confirmed: true` 加留言，然后经 Freelancer
