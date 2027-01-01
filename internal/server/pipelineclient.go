@@ -9,6 +9,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -116,6 +117,17 @@ func expandSocketPath(p string) string {
 // auth-enabled gateways accept the call. result may be nil when the caller
 // ignores the payload; RPC-level failures return *pipelineRPCError.
 func (c *domainFactoryClient) call(method string, params any, result any) error {
+	return c.callWithClient(context.Background(), method, params, result, domainFactoryHTTPClient)
+}
+
+// salesCall is the Sales Copilot RPC adapter: ctx-aware so the generation
+// POSTs (reply.draft, pitch.refine) can outlive the shared 10s control-plane
+// timeout on their long-latency client.
+func (c *domainFactoryClient) salesCall(ctx context.Context, method string, params any, result any) error {
+	return c.callWithClient(ctx, method, params, result, salesHTTPClientFor(method))
+}
+
+func (c *domainFactoryClient) callWithClient(ctx context.Context, method string, params any, result any, httpClient *http.Client) error {
 	if c.cfg == nil || !c.cfg.DomainFactory.Enabled {
 		return fmt.Errorf("domain-factory integration is not enabled (add a \"domain-factory\" section to config.json)")
 	}
@@ -131,7 +143,7 @@ func (c *domainFactoryClient) call(method string, params any, result any) error 
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", method, err)
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build %s request: %w", method, err)
 	}
@@ -139,7 +151,7 @@ func (c *domainFactoryClient) call(method string, params any, result any) error 
 	if key, kerr := config.GetAPIKey("gateway-key"); kerr == nil && key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := domainFactoryHTTPClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("post %s to %s: %w", method, endpoint, err)
 	}

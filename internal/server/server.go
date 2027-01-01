@@ -361,6 +361,7 @@ func (s *Server) routes() {
 	// V2.2.1 commercial workbench: authenticated thin proxy to the
 	// domain-factory commercial RPC plane (no console-side commercial state).
 	s.registerBusinessRoutes(m)
+	s.registerSalesCopilotRoutes(m)
 
 	m.HandleFunc("GET /", s.handleStatic)
 }
