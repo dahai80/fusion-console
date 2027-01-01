@@ -448,7 +448,7 @@ func workerBindingKey(wk *config.WorkerConfig) string {
 	return wk.Agent
 }
 
-func (s *Server) resolveDispatchWorker(id, repo string, legacyRepo bool) (string, *config.WorkerConfig, bool, error) {
+func (s *Server) resolveDispatchWorker(id, repo string, fromMCP bool) (string, *config.WorkerConfig, bool, error) {
 	workers := s.orchestrationSnapshot().Workers
 	wk := workerConfigFrom(workers, id)
 	cli := id
@@ -456,10 +456,16 @@ func (s *Server) resolveDispatchWorker(id, repo string, legacyRepo bool) (string
 		cli = wk.Agent
 	}
 	if s.cfg.Features.ManagedAgent && repo != "" && (wk == nil || wk.Name == "") {
-		match, err := s.inferPinnedWorker(workers, cli, repo)
-		return cli, match, err == nil, err
+		// Direct retries can keep an existing exact non-worktree binding;
+		// MCP handoffs and launch revalidation infer worktree bindings only.
+		var legacyBinding *config.WorkerConfig
+		if !fromMCP && wk != nil && wk.Enabled && wk.Repo == repo && (wk.Isolation == "github" || wk.Isolation == "standalone") {
+			legacyBinding = wk
+		}
+		match, err := s.inferPinnedWorker(workers, cli, repo, legacyBinding)
+		return cli, match, s.managedWorktree(match), err
 	}
-	if legacyRepo && wk == nil && strings.TrimSpace(repo) != "" {
+	if fromMCP && wk == nil && strings.TrimSpace(repo) != "" {
 		if match := s.resolveWorkerByRepo(repo); match != nil {
 			return match.Agent, match, false, nil
 		}
@@ -479,11 +485,21 @@ func (s *Server) validateManagedIsolation(wk *config.WorkerConfig) error {
 	}
 }
 
-func (s *Server) inferPinnedWorker(workers []config.WorkerConfig, cli, repo string) (*config.WorkerConfig, error) {
+func (s *Server) inferPinnedWorker(workers []config.WorkerConfig, cli, repo string, legacyBinding *config.WorkerConfig) (*config.WorkerConfig, error) {
 	var match *config.WorkerConfig
 	for i := range workers {
 		candidate := &workers[i]
-		if !s.managedWorktree(candidate) || !candidate.Enabled || candidate.Agent != cli || candidate.Repo != repo {
+		if candidate.Agent != cli || candidate.Repo != repo {
+			continue
+		}
+		if !s.managedWorktree(candidate) {
+			if legacyBinding != nil && s.validateManagedIsolation(candidate) != nil {
+				legacyBinding = nil
+			}
+			continue
+		}
+		legacyBinding = nil
+		if !candidate.Enabled {
 			continue
 		}
 		if match != nil {
@@ -491,10 +507,13 @@ func (s *Server) inferPinnedWorker(workers []config.WorkerConfig, cli, repo stri
 		}
 		match = candidate
 	}
-	if match == nil {
-		return nil, errors.New("managed repository handoff requires an exact worker binding; select a named worker")
+	if match != nil {
+		return match, nil
 	}
-	return match, nil
+	if legacyBinding != nil {
+		return legacyBinding, nil
+	}
+	return nil, errors.New("managed repository handoff requires an exact worker binding; select a named worker")
 }
 
 func (s *Server) currentPinnedWorker(workers []config.WorkerConfig, wk *config.WorkerConfig, cli string, inferredRepo bool) (*config.WorkerConfig, error) {
@@ -504,7 +523,7 @@ func (s *Server) currentPinnedWorker(workers []config.WorkerConfig, wk *config.W
 	var current *config.WorkerConfig
 	if inferredRepo {
 		var err error
-		current, err = s.inferPinnedWorker(workers, cli, wk.Repo)
+		current, err = s.inferPinnedWorker(workers, cli, wk.Repo, nil)
 		if err != nil {
 			return nil, err
 		}

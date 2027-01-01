@@ -121,6 +121,8 @@ type RunOpts struct {
 	Command         string            // optional executable override from settings
 	Env             map[string]string // extra env vars for the subprocess (provider forcing)
 	ExtraArgs       []string          // trailing CLI args (e.g. --mcp-config for the agent brain)
+	// PinnedWorkspace strips inherited and provider-supplied Git overrides.
+	PinnedWorkspace bool
 	// AppendSystemPrompt rides --append-system-prompt on claude-family CLIs
 	// (caveman activation, issue #30). Other CLI families ignore it; their
 	// injection rides the task text instead.
@@ -137,8 +139,6 @@ type RunOpts struct {
 	// passes the fusion-harness tool_admit gate via a generated PreToolUse
 	// hook settings file; bypass flags are rejected. Nil = unmanaged.
 	Managed *ManagedOpts
-	// PinnedWorkspace strips inherited and provider-supplied Git overrides.
-	PinnedWorkspace bool
 }
 
 // Adapter is one coding-agent CLI integration.

@@ -307,7 +307,7 @@ func TestPinnedDispatchWithConcurrentSettingsSave(t *testing.T) {
 }
 
 func TestPinnedDirectRetryResolvesExactRepository(t *testing.T) {
-	for _, kind := range []string{"exact", "unbound", "ambiguous"} {
+	for _, kind := range []string{"exact", "worktree-over-standalone", "unbound", "ambiguous", "invalid"} {
 		t.Run(kind, func(t *testing.T) {
 			a := &dispatchTestAgent{starts: make(chan agent.RunOpts, 1), events: []agent.Event{{Type: agent.EventResult, Text: "ok"}}}
 			s, settings, _, repo := pinnedFixture(t, a)
@@ -317,13 +317,24 @@ func TestPinnedDirectRetryResolvesExactRepository(t *testing.T) {
 			first := worker
 			first.Repo = filepath.Join(filepath.Dir(repo), "first")
 			initRepo(t, first.Repo)
+			standalone := worker
+			standalone.Isolation = "standalone"
 			switch kind {
 			case "unbound":
-				s.cfg.Orchestrator.Workers = nil
+				standalone.Repo = first.Repo
+				s.cfg.Orchestrator.Workers = []config.WorkerConfig{standalone}
 			case "ambiguous":
-				s.cfg.Orchestrator.Workers = []config.WorkerConfig{worker, worker}
+				s.cfg.Orchestrator.Workers = []config.WorkerConfig{standalone, worker, worker}
+			case "invalid":
+				worker.Isolation = "worktree "
+				s.cfg.Orchestrator.Workers = []config.WorkerConfig{standalone, worker}
 			case "exact":
-				s.cfg.Orchestrator.Workers = []config.WorkerConfig{first, worker}
+				s.cfg.Orchestrator.Workers = []config.WorkerConfig{first, standalone, worker}
+			case "worktree-over-standalone":
+				s.cfg.Orchestrator.Workers = []config.WorkerConfig{standalone, worker}
+			}
+			wantPinned := kind == "exact" || kind == "worktree-over-standalone"
+			if wantPinned {
 				pinnedWrite(t, filepath.Join(repo, "retry.txt"), "fresh retry baseline")
 				runGit(t, repo, "add", "retry.txt")
 				runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "retry baseline")
@@ -335,10 +346,10 @@ func TestPinnedDirectRetryResolvesExactRepository(t *testing.T) {
 			body := fmt.Sprintf(`{"conversation_id":%d,"agent":%q,"repo":%q,"task":"retry fixture","background":true}`, conv, settings.Name, repo)
 			w := httptest.NewRecorder()
 			s.handleAgentRun(w, httptest.NewRequest(http.MethodPost, "/api/agent/run", strings.NewReader(body)))
-			if kind != "exact" {
+			if !wantPinned {
 				if len(s.bg.list(0)) != 0 {
 					pinnedWait(t, s)
-					t.Fatal("unbound or ambiguous retry was queued")
+					t.Fatal("unbound, ambiguous or invalid retry was queued")
 				}
 				if w.Code < http.StatusBadRequest {
 					t.Fatalf("expected retry rejection, status=%d", w.Code)
@@ -351,8 +362,50 @@ func TestPinnedDirectRetryResolvesExactRepository(t *testing.T) {
 			if run := pinnedWait(t, s); run.Status != "done" || len(a.starts) != 1 {
 				t.Fatalf("direct retry run=%s, starts=%d", run.Status, len(a.starts))
 			}
-			if runGit(t, (<-a.starts).Workdir, "rev-parse", "HEAD") != runGit(t, repo, "rev-parse", "HEAD") {
+			opts := <-a.starts
+			if !opts.PinnedWorkspace || opts.Workdir == repo {
+				t.Fatal("retry did not use a separate pinned checkout")
+			}
+			if runGit(t, opts.Workdir, "rev-parse", "HEAD") != runGit(t, repo, "rev-parse", "HEAD") {
 				t.Fatal("retry did not pin the requested source's new commit")
+			}
+		})
+	}
+}
+
+func TestPinnedDirectRetryPreservesBoundNonWorktreeIsolation(t *testing.T) {
+	for _, isolation := range []string{"github", "standalone"} {
+		t.Run(isolation, func(t *testing.T) {
+			a := &dispatchTestAgent{starts: make(chan agent.RunOpts, 1), events: []agent.Event{{Type: agent.EventResult, Text: "ok"}}}
+			s, settings, args, repo := pinnedFixture(t, a)
+			s.auth = auth.NewManager()
+			worker := config.WorkerConfig{Agent: settings.Name, Repo: repo, Isolation: isolation, Enabled: true, WorkDir: t.TempDir()}
+			otherCLI := worker
+			otherCLI.Agent, otherCLI.Isolation = "other", "worktree"
+			s.cfg.Orchestrator.Workers = []config.WorkerConfig{otherCLI, worker}
+			args.Agent, args.Repo = settings.Name, repo
+			if w := pinnedHandoff(t, s, args); w.Code != http.StatusBadRequest {
+				t.Fatalf("unnamed non-worktree binding accepted by MCP: status=%d", w.Code)
+			}
+			conv, err := s.store.CreateConversation("", "fixture", "agent", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := fmt.Sprintf(`{"conversation_id":%d,"agent":%q,"repo":%q,"task":"retry fixture","background":true}`, conv, settings.Name, repo)
+			w := httptest.NewRecorder()
+			s.handleAgentRun(w, httptest.NewRequest(http.MethodPost, "/api/agent/run", strings.NewReader(body)))
+			if w.Code != http.StatusOK {
+				t.Fatalf("direct retry rejected bound %s worker: status=%d", isolation, w.Code)
+			}
+			if run := pinnedWait(t, s); run.Status != "done" || len(a.starts) != 1 {
+				t.Fatalf("direct retry run=%s, starts=%d", run.Status, len(a.starts))
+			}
+			wantDir := worker.WorkDir
+			if isolation == "github" {
+				wantDir = filepath.Join(wantDir, "repo")
+			}
+			if opts := <-a.starts; opts.PinnedWorkspace || opts.Workdir != wantDir {
+				t.Errorf("direct %s retry pinned=%t, wrong workdir=%t", isolation, opts.PinnedWorkspace, opts.Workdir != wantDir)
 			}
 		})
 	}

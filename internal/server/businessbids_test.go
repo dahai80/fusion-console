@@ -898,6 +898,12 @@ func TestBidQueueRefreshAutoRejectsLowBudgetLeads(t *testing.T) {
 func TestBidQueueRefreshRejectsLowBudgetScoutedWithoutAnalysis(t *testing.T) {
 	s, cookie := newTeamOperationsServer(t, "")
 	s.lookupGatewayKey = func(string) (string, error) { return "", nil }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("low-budget rejection must not call the Freelancer API")
+		http.Error(w, "unexpected Freelancer API request", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(overrideFreelancerClient(s, srv.URL, "tok"))
 	writeBusinessEvidence(t, s, `{"canonical_id":"freelancer:40877803","project_id":40877803,"title":"Small","currency":"USD","budget":{"minimum":50,"maximum":200},"sources":{"api":[{"raw_file":"api.json"}],"email":[]}}`+"\n")
 	daemon := newFilterDaemonWithExport(t, []map[string]any{{
 		"id": "lead-03", "source": "platform", "external_ref": "freelancer:40877803",
