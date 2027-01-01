@@ -33,8 +33,17 @@ type businessBuilderReworkRequest struct {
 	Reason      string `json:"reason"`
 }
 
-// businessLeadDescription reads the requirement text from scout evidence.
+// businessLeadDescription resolves the requirement text for the builder
+// task. Daemon mode reads the authoritative intake payload via lead.raw
+// (unified_leads.jsonl is a retired authority); any daemon failure falls
+// back to the legacy scout file so the requirement never silently empties.
 func (s *Server) businessLeadDescription(canonicalID string) string {
+	if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
+		if desc := s.daemonLeadDescription(canonicalID); desc != "" {
+			return desc
+		}
+		log.Printf("server: business builder daemon description unavailable canonical=%s (legacy scout-file fallback)", canonicalID)
+	}
 	data, err := os.ReadFile(filepath.Join(s.cfg.Server.DataDir, "business-team", "scout", "unified_leads.jsonl"))
 	if err != nil {
 		return ""
@@ -53,6 +62,40 @@ func (s *Server) businessLeadDescription(canonicalID string) string {
 		}
 	}
 	return ""
+}
+
+// daemonLeadDescription resolves one lead's intake description through the
+// daemon: lead.export (read-through cached) maps canonical id to the daemon
+// lead id, lead.raw returns the verbatim intake payload.
+func (s *Server) daemonLeadDescription(canonicalID string) string {
+	export, err := s.domainFactory.leadExport()
+	if err != nil {
+		log.Printf("server: business builder lead.export unavailable canonical=%s err=%v", canonicalID, err)
+		return ""
+	}
+	leadID := ""
+	for _, row := range export.Rows {
+		if row.CanonicalID == canonicalID {
+			leadID = row.ID
+			break
+		}
+	}
+	if leadID == "" {
+		return ""
+	}
+	raw, err := s.domainFactory.leadRaw(leadID)
+	if err != nil {
+		log.Printf("server: business builder lead.raw unavailable lead=%s err=%v", leadID, err)
+		return ""
+	}
+	var payload struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(raw.Raw), &payload); err != nil {
+		log.Printf("server: business builder lead.raw payload unreadable lead=%s err=%v", leadID, err)
+		return ""
+	}
+	return strings.TrimSpace(businessText(payload.Description, 8000))
 }
 
 // nextBusinessVersion picks the next vNNN directory number inside roleDir.

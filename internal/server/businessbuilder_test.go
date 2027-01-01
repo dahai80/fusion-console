@@ -416,3 +416,54 @@ func TestBuilderRunWaitsForWorkerSlot(t *testing.T) {
 		t.Fatalf("adapter ran %d time(s), want 1", n)
 	}
 }
+
+// TestBuilderDescriptionDaemonModeReadsLeadRaw: with daemon integration
+// enabled, the builder task requirement comes from the daemon's lead.raw
+// payload — unified_leads.jsonl is a retired authority and must not feed
+// the builder in daemon mode.
+func TestBuilderDescriptionDaemonModeReadsLeadRaw(t *testing.T) {
+	s, _ := newTeamOperationsServer(t, "")
+	srv := newSalesFakeDaemon(func(method string, params map[string]any) (any, int) {
+		switch method {
+		case "lead.export":
+			return map[string]any{"rows": []map[string]any{{
+				"id": "lead-77", "canonical_id": "freelancer:77",
+			}}, "hidden_by_filter": 0}, 0
+		case "lead.raw":
+			if params["id"] != "lead-77" {
+				return nil, -32010
+			}
+			return map[string]any{"id": "lead-77",
+				"raw":        `{"description":"DAEMON REQUIREMENT TEXT"}`,
+				"raw_sha256": "x", "raw_path": "leads/77.json"}, 0
+		}
+		return nil, -32601
+	})
+	t.Cleanup(srv.Close)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
+	if got := s.businessLeadDescription("freelancer:77"); got != "DAEMON REQUIREMENT TEXT" {
+		t.Fatalf("description=%q, want daemon lead.raw payload", got)
+	}
+}
+
+// TestBuilderDescriptionDaemonFallbackToLegacyFile: when the daemon cannot
+// answer, the legacy scout file still feeds the builder so an integration
+// outage never silently empties the requirement.
+func TestBuilderDescriptionDaemonFallbackToLegacyFile(t *testing.T) {
+	s, _ := newTeamOperationsServer(t, "")
+	srv := newSalesFakeDaemon(func(string, map[string]any) (any, int) { return nil, -32000 })
+	t.Cleanup(srv.Close)
+	s.domainFactory = testDomainFactoryClient(srv.URL)
+	s.cfg.Server.DataDir = t.TempDir()
+	scoutDir := filepath.Join(s.cfg.Server.DataDir, "business-team", "scout")
+	if err := os.MkdirAll(scoutDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"canonical_id":"freelancer:78","description":"LEGACY TEXT"}`
+	if err := os.WriteFile(filepath.Join(scoutDir, "unified_leads.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.businessLeadDescription("freelancer:78"); got != "LEGACY TEXT" {
+		t.Fatalf("description=%q, want legacy fallback text", got)
+	}
+}
