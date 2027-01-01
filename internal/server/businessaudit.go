@@ -121,10 +121,15 @@ func (s *Server) runAuditLeg(ctx context.Context, dir, canonicalID, builderVersi
 	startedAt := time.Now()
 	fmt.Fprintf(logFile, "audit run adapter=%s started\n", adapter.Name())
 	opts := agent.RunOpts{
-		Task:         s.auditTaskText(canonicalID, builderDir, vdir),
-		Workdir:      vdir,
-		Timeout:      s.businessBuilderTimeout(),
-		Env:          s.auditProviderEnv(adapter.Name()),
+		Task:    s.auditTaskText(canonicalID, builderDir, vdir),
+		Workdir: vdir,
+		Timeout: s.businessBuilderTimeout(),
+		Env:     s.auditProviderEnv(adapter.Name()),
+		// The auditor must read the builder output it reviews, but the
+		// claude-family harness denies file access outside the session's
+		// working directories. Grant the builder version dir read/write via
+		// --add-dir; the audit brief still forbids modifying builder files.
+		ExtraArgs:    []string{"--add-dir", builderDir},
 		MaxBudgetUSD: s.agentSettings(adapter.Name()).MaxBudgetUSD,
 	}
 	var auditCost float64

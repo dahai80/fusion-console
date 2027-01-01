@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,15 +16,17 @@ import (
 // fakeAuditAdapter simulates the independent auditor: writes audit.json with
 // a scripted verdict into the run workdir.
 type fakeAuditAdapter struct {
-	name    string
-	verdict string
-	calls   int
+	name     string
+	verdict  string
+	calls    int
+	lastOpts agent.RunOpts
 }
 
 func (f *fakeAuditAdapter) Name() string { return f.name }
 func (f *fakeAuditAdapter) Detect() bool { return true }
 func (f *fakeAuditAdapter) Run(ctx context.Context, opts agent.RunOpts) (<-chan agent.Event, error) {
 	f.calls++
+	f.lastOpts = opts
 	payload, _ := json.Marshal(map[string]any{"verdict": f.verdict, "findings": []string{"find-1"}})
 	_ = os.WriteFile(filepath.Join(opts.Workdir, "audit.json"), payload, 0o600)
 	_ = os.WriteFile(filepath.Join(opts.Workdir, "audit.md"), []byte("review narrative"), 0o600)
@@ -69,6 +72,14 @@ func TestAcceptorPassChainsIndependentAudit(t *testing.T) {
 	}
 	if audit.calls != 1 {
 		t.Fatalf("audit calls=%d, want 1", audit.calls)
+	}
+	// The auditor's cwd is its own version dir; the builder output it must
+	// review lives outside it. The claude-family harness denies reads
+	// outside the session's working directories (2027-01-01 E2E finding),
+	// so the run must grant the builder version dir via --add-dir.
+	want := []string{"--add-dir", filepath.Join(dir, "builder", "v001")}
+	if !slices.Equal(audit.lastOpts.ExtraArgs, want) {
+		t.Fatalf("ExtraArgs=%v, want %v", audit.lastOpts.ExtraArgs, want)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "auditor", "v001", "audit.json")); err != nil {
 		t.Fatalf("audit report missing: %v", err)
