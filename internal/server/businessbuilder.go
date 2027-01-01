@@ -133,7 +133,7 @@ func (s *Server) builderTaskText(canonicalID string) string {
 2. Write deliverables.json listing the produced files: {"files": ["<relative paths>"], "summary_en": "...", "summary_zh": "..."}.
 3. Write summary.en.md (English narrative) and summary.zh.md (Chinese narrative).
 Both language copies are required; a missing copy fails acceptance.
-4. Write acceptance.json: an array of {"criterion": "...", "evidence": "<relative path>"} entries — one per quoted deliverable or acceptance criterion, each evidence an actually produced file whose content demonstrates that criterion. The deterministic acceptor verifies every evidence file exists and is non-empty; a missing or empty entry fails acceptance.
+4. Write acceptance.json: an array of {"criterion": "...", "evidence": "<relative path>"} entries — one per quoted deliverable or acceptance criterion. The evidence value must be the bare relative path of an actually produced file — no prose after the path. The deterministic acceptor verifies every evidence file exists and is non-empty; a missing or empty entry fails acceptance.
 `)
 	return b.String()
 }

@@ -293,6 +293,35 @@ class AcceptanceManifestTests(unittest.TestCase):
             result = run_checks(root, light=True)
             self.assertEqual(result["status"], "pass", result)
 
+    def test_pass_evidence_with_trailing_prose(self):
+        # Agents keep writing "output/x.md — description prose" into the
+        # evidence field (seen live in the 2027-01-01 E2E rehearsal). The
+        # file existence check is the substance; accept the leading path
+        # and ignore the prose instead of spending a full rebuild.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            vdir = root / "builder" / "v001"
+            (vdir / "acceptance.json").write_text(json.dumps([
+                {"criterion": "c", "evidence": "output/report.md — the report demonstrates the criterion"},
+                {"criterion": "d", "evidence": "output/report.md (and its siblings) — H.264 streams"},
+                {"criterion": "e", "evidence": "output/report.md (see others) for detail"},
+            ]), encoding="utf-8")
+            result = run_checks(root, light=False)
+            check = next(c for c in result["checks"] if c["name"] == "acceptance_evidence")
+            self.assertTrue(check["ok"], check)
+
+    def test_fail_prose_path_still_must_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_builder_vdir(root, "v001", {"output/report.md": "# Report"})
+            vdir = root / "builder" / "v001"
+            (vdir / "acceptance.json").write_text(json.dumps(
+                [{"criterion": "c", "evidence": "output/missing.md — prose"}]), encoding="utf-8")
+            result = run_checks(root, light=False)
+            check = next(c for c in result["checks"] if c["name"] == "acceptance_evidence")
+            self.assertFalse(check["ok"], check)
+
 
 class FunctionalCompileTests(unittest.TestCase):
     """Declared code must at least compile — an empty shell cannot pass."""

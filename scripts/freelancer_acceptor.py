@@ -60,6 +60,15 @@ def acceptance_problems(version_dir: Path, entries: list) -> list[str]:
             continue
         criterion = str(entry.get("criterion", "")).strip()
         evidence = str(entry.get("evidence", "")).strip()
+        # Agents append prose after the path ("output/x.md — the report
+        # shows ...", "output/x.mp4 (and its siblings) — details"). The file
+        # existence check is the substance: verify the leading path and
+        # ignore the prose (2027-01-01 E2E finding).
+        while True:
+            cuts = [evidence.find(sep) for sep in (" — ", " —", "— ", " -- ", " (") if sep in evidence]
+            if not cuts:
+                break
+            evidence = evidence[:min(cuts)].strip()
         if not criterion:
             problems.append(f"entry {i}: empty criterion")
         if not evidence:
