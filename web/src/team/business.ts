@@ -66,6 +66,10 @@ export type BusinessQuote = {
     amount?: number | null;
     currency?: string | null;
     duration_days?: number | null;
+    pitch?: string | null;
+    // Sales Copilot revision pin (present when the projection carries it);
+    // refine falls back to 0 = "pin to the daemon's current revision".
+    revision_id?: number | null;
     approved_by?: string | null;
     drafted_at?: string | null;
 };

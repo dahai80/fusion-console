@@ -90,6 +90,9 @@ jobs:
       - name: SPA typecheck (zero findings)
         run: bunx tsc -b --force
         working-directory: web
+      - name: SPA unit tests
+        run: bun test src/
+        working-directory: web
 
   test:
     runs-on: ubuntu-latest

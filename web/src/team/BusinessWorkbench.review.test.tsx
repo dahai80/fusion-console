@@ -20,6 +20,16 @@ type Deferred = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 const queue: Record<string, Deferred[]> = { business: [], history: [] };
 const calls: { reject: unknown[]; rework: unknown[]; history: string[] } = { reject: [], rework: [], history: [] };
 const api = {
+    getSalesThread: () => Promise.resolve({ messages: [] }),
+    getSalesLearning: () => Promise.resolve({ capability: "", state: "cold", sample_count: 0 }),
+    appendSalesMessage: () => Promise.resolve({ ok: true }),
+    draftSalesReply: () => Promise.resolve({ draft_id: 1, body: "", version: 1, source: "playbook", requires_requote: false, stale: false }),
+    updateSalesReply: () => Promise.resolve({ ok: true }),
+    markSalesReplySent: () => Promise.resolve({ ok: true }),
+    refineSalesPitch: () => Promise.resolve({ revision_id: 1 }),
+    reviseSalesQuote: () => Promise.resolve({ revision_id: 1 }),
+    recordSalesOutcome: () => Promise.resolve({ ok: true }),
+    rollbackSalesLearning: () => Promise.resolve({ ok: true }),
     teamBusiness: () => new Promise((resolve, reject) => { queue.business.push({ resolve, reject }); }),
     teamBusinessRetro: () => Promise.resolve({ rows: [], categories: [] }),
     businessGatesPending: () => Promise.resolve({ approvals: [], count: 0 }),

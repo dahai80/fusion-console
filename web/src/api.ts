@@ -444,6 +444,26 @@ export const api = {
     req<import("./team/business").BusinessBidResponse>("/api/team/business/bid", { method: "POST", body: JSON.stringify(body) }),
   teamBusinessAwardCheck: (canonical_id: string) =>
     req<import("./team/business").BusinessAwardCheckResponse>("/api/team/business/bid/award-check", { method: "POST", body: JSON.stringify({ canonical_id }) }),
+  getSalesThread: (canonicalId: string) =>
+    req<import("./sales/sales").SalesThread>(`/api/team/business/sales/thread?canonical_id=${encodeURIComponent(canonicalId)}`),
+  getSalesLearning: (capability: string) =>
+    req<import("./sales/sales").SalesLearning>(`/api/team/business/sales/learning?capability=${encodeURIComponent(capability)}`),
+  appendSalesMessage: (body: { canonical_id: string; direction: string; body: string; upstream_message_id?: string; created_at?: string }) =>
+    req<{ id: string; thread_id: number; direction: string; created_at: string; duplicate: boolean }>("/api/team/business/sales/thread/append", { method: "POST", body: JSON.stringify(body) }),
+  draftSalesReply: (body: { canonical_id: string; capability: string; playbook_id?: string; instruction?: string }) =>
+    req<import("./sales/sales").SalesReplyDraft>("/api/team/business/sales/reply/draft", { method: "POST", body: JSON.stringify(body) }),
+  updateSalesReply: (body: { canonical_id: string; draft_id: string; body?: string; requires_requote?: boolean; requote_resolution?: string; expected_version: number }) =>
+    req<import("./sales/sales").SalesReplyDraft>("/api/team/business/sales/reply/update", { method: "POST", body: JSON.stringify(body) }),
+  markSalesReplySent: (body: { canonical_id: string; draft_id: string; expected_version: number }) =>
+    req<{ operator_attestation: boolean; message_id: string; sent_at: string }>("/api/team/business/sales/reply/mark_sent", { method: "POST", body: JSON.stringify(body) }),
+  refineSalesPitch: (body: { canonical_id: string; base_revision_id: number }) =>
+    req<import("./sales/sales").SalesQuoteRevision>("/api/team/business/sales/pitch/refine", { method: "POST", body: JSON.stringify(body) }),
+  reviseSalesQuote: (body: { canonical_id: string; kind: string; amount: number; currency: string; duration_days: number; pitch: string; approved_by: string; estimated_cost?: number; rationale?: string; base_revision_id: number }) =>
+    req<import("./sales/sales").SalesQuoteRevision>("/api/team/business/sales/quote/revise", { method: "POST", body: JSON.stringify(body) }),
+  recordSalesOutcome: (body: { canonical_id: string; outcome: string; occurred_at: string; actual_amount?: number; actual_currency?: string; actual_duration_days?: number; source?: string }) =>
+    req<{ outcome_id: string; canonical_id: string; outcome: string }>("/api/team/business/sales/outcome", { method: "POST", body: JSON.stringify(body) }),
+  rollbackSalesLearning: (body: { capability: string; profile_id: string }) =>
+    req<{ rolled_back: boolean; capability: string; profile_id: string }>("/api/team/business/sales/learning/rollback", { method: "POST", body: JSON.stringify(body) }),
   businessGatesPending: () =>
     req<{ approvals: import("./team/business").BusinessGate[]; count: number }>("/api/team/business/gates/pending"),
   decideBusinessGate: (id: number, decision: "approve" | "reject") =>

@@ -20,6 +20,16 @@ dom.window.matchMedia = () => ({ matches: false, addEventListener: () => undefin
 
 const requests = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void }[]>();
 const api = {
+    getSalesThread: () => Promise.resolve({ messages: [] }),
+    getSalesLearning: () => Promise.resolve({ capability: "", state: "cold", sample_count: 0 }),
+    appendSalesMessage: () => Promise.resolve({ ok: true }),
+    draftSalesReply: () => Promise.resolve({ draft_id: 1, body: "", version: 1, source: "playbook", requires_requote: false, stale: false }),
+    updateSalesReply: () => Promise.resolve({ ok: true }),
+    markSalesReplySent: () => Promise.resolve({ ok: true }),
+    refineSalesPitch: () => Promise.resolve({ revision_id: 1 }),
+    reviseSalesQuote: () => Promise.resolve({ revision_id: 1 }),
+    recordSalesOutcome: () => Promise.resolve({ ok: true }),
+    rollbackSalesLearning: () => Promise.resolve({ ok: true }),
     teamBusiness: (team: string) => new Promise((resolve, reject) => {
         const pending = requests.get(team) || [];
         pending.push({ resolve, reject });

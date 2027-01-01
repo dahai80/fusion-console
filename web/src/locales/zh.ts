@@ -101,6 +101,8 @@ export const ZH: Record<string, string> = {
   "Bind this lead to a domain-factory project and dispatch one per-project ring run (scout, quote, build, delivery) through cowork.": "把该线索绑定到 domain-factory 项目，并向 cowork 派发一次按项目的商业环运行（侦察、报价、构建、交付）。",
   "Dispatch ring for this lead": "为该线索派发商业环",
   "Ring run dispatched": "商业环已派发",
+  "Sales Copilot": "销售 Copilot",
+  "Refine pitch": "优化 Pitch",
   "Rework": "打回",
   "Rejected": "已拒绝",
   "Rejected (terminal)": "已拒绝（终态）",

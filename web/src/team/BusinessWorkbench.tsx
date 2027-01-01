@@ -5,6 +5,9 @@ import { Badge, Button, Card, Input } from "../components/ui";
 import { tl } from "../i18n";
 import { BUSINESS_ROLES, BUSINESS_TEAM, businessErrorText, businessRoleState, type BusinessLead, type TeamBusiness } from "./business";
 import { createTeamReadGuard } from "./operations";
+import { salesPrefillPitch } from "../sales/sales";
+import SalesCopilotPanel from "./SalesCopilotPanel";
+import SalesLearningPanel from "./SalesLearningPanel";
 
 const roleLabels: Record<string, string> = {
     lead: "Lead",
@@ -653,12 +656,15 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         setBidForm((prev) => ({
             amount: suggestedAmount != null ? String(suggestedAmount) : "",
             durationDays: suggestedDays != null ? String(suggestedDays) : "7",
-            pitch: suggestedPitch || "",
+            // G1 prefill contract: the daemon's sales quote revision pitch wins
+            // over the legacy analysis.quote_suggestion.pitch.
+            pitch: salesPrefillPitch(selected) || suggestedPitch || "",
             approver: prev.approver,
             cost: suggestedCost != null && Number.isFinite(Number(suggestedCost)) ? String(suggestedCost) : "",
             milestone: prev.milestone || "50",
             feePercent: prev.feePercent || "10",
         }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedCid, suggestedAmount, suggestedDays, suggestedPitch, suggestedCost]);
 
     if (team !== BUSINESS_TEAM) return null;
@@ -982,6 +988,8 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                             <div className="col-span-2"><p className="text-zinc-400">{tl("Recommendation")}</p><p className="mt-1">{selected.analysis.recommendation || "—"}</p></div>
                         </div>
                     </div>}
+                    {selected && <SalesCopilotPanel lead={selected} enabled={data?.source === "api"} onPitchRefined={() => { setBidConfirm(false); setNotice(tl("Pitch 已重新生成，请重新确认报价审批")); }} />}
+                    {selected && <SalesLearningPanel enabled={data?.source === "api"} />}
                     {selected.quote && <div className="rounded-xl bg-emerald-500/5 p-3 dark:bg-emerald-500/10">
                         <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">{tl("Quote draft (local only)")}</p>
                         <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
