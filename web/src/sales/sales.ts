@@ -19,6 +19,9 @@ export type SalesReplyDraft = {
     generated_body: string;
     version: number;
     source: "generated" | "edited" | "rules";
+    // Quote revision the draft was generated against; when both sides are
+    // known the panel refuses to send a draft bound to an older revision.
+    quote_revision_id?: number;
     requires_requote: boolean;
     requote_reason: string;
     stale: boolean;

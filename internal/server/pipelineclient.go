@@ -38,6 +38,12 @@ type domainFactoryClient struct {
 	mu  sync.Mutex
 	cfg *config.Config
 
+	// genMu serializes only the long-latency sales generation POSTs
+	// (reply.draft, pitch.refine); control-plane calls keep mu so a
+	// 120s generation never queues ordinary reads behind it. The daemon's
+	// HTTP plane serves requests concurrently, so this split is safe.
+	genMu sync.Mutex
+
 	// Read-through cache for the two heavy list reads (lead.export is a
 	// multi-megabyte projection at live scale and one page load used to
 	// trigger it two or three times). TTL is short on purpose: gate
@@ -131,8 +137,13 @@ func (c *domainFactoryClient) callWithClient(ctx context.Context, method string,
 	if c.cfg == nil || !c.cfg.DomainFactory.Enabled {
 		return fmt.Errorf("domain-factory integration is not enabled (add a \"domain-factory\" section to config.json)")
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if httpClient == salesGenerationHTTPClient {
+		c.genMu.Lock()
+		defer c.genMu.Unlock()
+	} else {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+	}
 	endpoint := domainFactoryURL(c.cfg)
 	if params == nil {
 		params = map[string]any{}

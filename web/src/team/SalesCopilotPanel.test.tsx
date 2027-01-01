@@ -233,6 +233,43 @@ test("prefill prefers the sales revision pitch over the legacy suggestion", () =
     assert.equal(salesPrefillPitch(panelLead({ quote: null, analysis: null }) as never), "");
 });
 
+test("mark sent gated when the draft binds an older quote revision", async () => {
+    const { host, root } = await renderPanel();
+    await resolveThread({ canonical_id: "freelancer:100", messages: [], drafts: [{ ...draft(), quote_revision_id: 3 }] });
+    const gated = host.querySelector('[data-testid="sales-mark-sent"]') as HTMLButtonElement;
+    assert.equal(gated.disabled, true, "draft bound to revision 3 while the lead sits on revision 4 must not send");
+    await act(async () => { root.unmount(); });
+    host.remove();
+
+    const bound = await renderPanel();
+    await resolveThread({ canonical_id: "freelancer:100", messages: [], drafts: [{ ...draft(), quote_revision_id: 4 }] });
+    const ok = bound.host.querySelector('[data-testid="sales-mark-sent"]') as HTMLButtonElement;
+    assert.equal(ok.disabled, false, "draft bound to the current revision stays sendable");
+    await act(async () => { bound.root.unmount(); });
+    bound.host.remove();
+});
+
+test("requote and outcome derive currency from the lead quote", async () => {
+    const lead = panelLead({ quote: { amount: 100, currency: "EUR", duration_days: 7, pitch: "P", revision_id: 4 } });
+    const { host, root } = await renderPanel(lead);
+    await resolveThread({ canonical_id: "freelancer:100", messages: [], drafts: [{ ...draft(), requires_requote: true, requote_reason: "budget mismatch" }] });
+    await click(host.querySelector('[data-testid="sales-requote-open"]')!);
+    await act(async () => { setInputValue(host.querySelector('[data-testid="sales-revise-amount"]') as HTMLInputElement, "120"); });
+    await click(host.querySelector('[data-testid="sales-revise-submit"]')!);
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(calls.revise.length, 1);
+    assert.equal((calls.revise[0] as { currency: string }).currency, "EUR");
+    await resolveThread({ canonical_id: "freelancer:100", messages: [], drafts: [draft()] });
+    await click(host.querySelector('[data-testid="sales-outcome-open"]')!);
+    await act(async () => { setInputValue(host.querySelector('[data-testid="sales-outcome-amount"]') as HTMLInputElement, "130"); });
+    await click(host.querySelector('[data-testid="sales-outcome-submit"]')!);
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(calls.outcome.length, 1);
+    assert.equal((calls.outcome[0] as { actual_currency: string }).actual_currency, "EUR");
+    await act(async () => { root.unmount(); });
+    host.remove();
+});
+
 test("learning panel shows calibration and gates rollback on eligible outcomes", async () => {
     const host = document.createElement("div");
     document.body.append(host);

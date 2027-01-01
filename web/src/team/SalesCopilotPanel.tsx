@@ -15,12 +15,20 @@ const capabilities = SALES_CAPABILITIES;
 
 type CopilotLead = {
     canonical_id: string;
-    quote?: { pitch?: string | null; revision_id?: number | null } | null;
+    quote?: { pitch?: string | null; revision_id?: number | null; currency?: string | null } | null;
     analysis?: { quote_suggestion?: { pitch?: string | null } | null } | null;
 };
 
-function draftSendable(d: SalesReplyDraft): boolean {
-    return !d.requires_requote && !d.stale && !d.sent_at;
+function draftSendable(d: SalesReplyDraft, lead: CopilotLead): boolean {
+    if (d.requires_requote || d.stale || d.sent_at) return false;
+    // Mirror the daemon's send guard: a draft generated against an older
+    // quote revision is unsendable until re-drafted on the current one.
+    if (d.quote_revision_id != null && lead.quote?.revision_id != null && d.quote_revision_id !== lead.quote.revision_id) return false;
+    return true;
+}
+
+function leadCurrency(lead: CopilotLead): string {
+    return lead.quote?.currency || "USD";
 }
 
 export default function SalesCopilotPanel({ lead, enabled, onPitchRefined }: { lead: CopilotLead; enabled: boolean; onPitchRefined?: () => void }) {
@@ -120,7 +128,7 @@ export default function SalesCopilotPanel({ lead, enabled, onPitchRefined }: { l
         if (!Number.isInteger(durationDays) || durationDays <= 0) { setError(tl("Duration must be a positive integer")); return; }
         if (!requoteForm.approver.trim()) { setError(tl("Approver name is required")); return; }
         await api.reviseSalesQuote({
-            canonical_id: lead.canonical_id, kind: "commercial", amount, currency: "USD",
+            canonical_id: lead.canonical_id, kind: "commercial", amount, currency: leadCurrency(lead),
             duration_days: durationDays, pitch: lead.quote?.pitch || "", approved_by: requoteForm.approver.trim(),
             base_revision_id: lead.quote?.revision_id ?? 0,
         });
@@ -140,7 +148,7 @@ export default function SalesCopilotPanel({ lead, enabled, onPitchRefined }: { l
             canonical_id: lead.canonical_id, outcome: outcomeForm.outcome,
             occurred_at: new Date().toISOString(),
             actual_amount: outcomeForm.amount.trim() === "" ? undefined : Number(outcomeForm.amount),
-            actual_currency: outcomeForm.amount.trim() === "" ? undefined : "USD",
+            actual_currency: outcomeForm.amount.trim() === "" ? undefined : leadCurrency(lead),
             actual_duration_days: outcomeForm.days.trim() === "" ? undefined : Number(outcomeForm.days),
             source: "operator",
         });
@@ -189,7 +197,7 @@ export default function SalesCopilotPanel({ lead, enabled, onPitchRefined }: { l
                     className="min-h-20 w-full rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900" />
                 <div className="flex flex-wrap gap-2">
                     <Button disabled={busy} onClick={() => void saveEdit(current)} data-testid="sales-edit-save">{tl("保存编辑")}</Button>
-                    <Button disabled={busy || !draftSendable(current)} onClick={() => void markSent(current)} data-testid="sales-mark-sent">{tl("标记已发送")}</Button>
+                    <Button disabled={busy || !draftSendable(current, lead)} onClick={() => void markSent(current)} data-testid="sales-mark-sent">{tl("标记已发送")}</Button>
                 </div>
             </>}
         </div>}

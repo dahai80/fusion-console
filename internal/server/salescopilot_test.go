@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // salesFakeDaemon records sales.* calls and answers with a scripted result.
@@ -47,6 +49,51 @@ func (fake *salesFakeDaemon) calls() (int, string, map[string]any) {
 		return 0, "", nil
 	}
 	return len(fake.methods), fake.methods[len(fake.methods)-1], fake.params[len(fake.params)-1]
+}
+
+// TestSalesCopilotGenerationDoesNotBlockControlPlane reproduces review
+// finding #2: a 120s sales.reply.draft round trip must not hold the shared
+// client mutex, or every other console-to-daemon call queues behind it.
+func TestSalesCopilotGenerationDoesNotBlockControlPlane(t *testing.T) {
+	draftEntered := make(chan struct{})
+	releaseDraft := make(chan struct{})
+	srv := newSalesFakeDaemon(func(method string, params map[string]any) (any, int) {
+		if method == "sales.reply.draft" {
+			close(draftEntered)
+			<-releaseDraft
+			return map[string]any{}, 0
+		}
+		return map[string]any{"canonical_id": params["canonical_id"], "messages": []any{}, "drafts": []any{}}, 0
+	})
+	t.Cleanup(srv.Close)
+	c := testDomainFactoryClient(srv.URL)
+	go func() {
+		var out map[string]any
+		_ = c.salesCall(context.Background(), "sales.reply.draft",
+			map[string]any{"canonical_id": "freelancer:1"}, &out)
+	}()
+	select {
+	case <-draftEntered:
+	case <-time.After(2 * time.Second):
+		close(releaseDraft)
+		t.Fatal("draft request never reached the daemon")
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		var out map[string]any
+		errCh <- c.salesCall(context.Background(), "sales.thread.get",
+			map[string]any{"canonical_id": "freelancer:1"}, &out)
+	}()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("thread.get while generation in flight: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		close(releaseDraft)
+		t.Fatal("thread.get blocked behind an in-flight generation round trip")
+	}
+	close(releaseDraft)
 }
 
 func TestSalesCopilotAuthRequiredNoInvite(t *testing.T) {
