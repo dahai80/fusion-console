@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dahai80/fusion-console/internal/server/freelancerapi"
@@ -819,7 +820,51 @@ func (s *Server) handleTeamBusinessBidQueueRefresh(w http.ResponseWriter, r *htt
 		}
 	}
 	if len(scouted) > 0 {
-		if scriptDir := locateBusinessScriptDir(); scriptDir == "" {
+		if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
+			// Daemon mode: lead.analyze owns the whole analyst leg (scoring,
+			// quote draft, quote_drafted transition). Bounded four-lead worker
+			// group, batch cap 25, deterministic error order; skip verdicts
+			// retire the lead exactly like the legacy phase-2 pass.
+			batch := scouted
+			if len(batch) > 25 {
+				batch = batch[:25]
+				out.Errors = append(out.Errors, fmt.Sprintf("scouted backlog is %d; analyzed the first 25 this pass", len(scouted)))
+			}
+			results := make([]leadAnalyzeResult, len(batch))
+			fails := make([]error, len(batch))
+			sem := make(chan struct{}, 4)
+			var wg sync.WaitGroup
+			for i, id := range batch {
+				wg.Add(1)
+				go func(i int, id string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					results[i], fails[i] = s.analyzeBusinessLeadDaemon(r.Context(), id)
+				}(i, id)
+			}
+			wg.Wait()
+			for i, id := range batch {
+				if fails[i] != nil {
+					out.Errors = append(out.Errors, id+": "+fails[i].Error())
+					continue
+				}
+				if results[i].Recommendation == "skip" {
+					mu := s.businessLeadLock(id)
+					mu.Lock()
+					rejErr := s.autoRejectBusinessLead(id, "system", "analyst recommendation skip (weak fit, no quote suggestion)")
+					mu.Unlock()
+					if rejErr != nil {
+						out.Errors = append(out.Errors, id+": "+rejErr.Error())
+						continue
+					}
+					out.Rejected = append(out.Rejected, rejectedLead{CanonicalID: id, Reason: "analyst recommendation skip (weak fit, no quote suggestion)"})
+					log.Printf("server: business queue refresh daemon skipped lead canonical=%s", id)
+					continue
+				}
+				log.Printf("server: business queue refresh daemon analyzed canonical=%s tier=%s", id, results[i].FitTier)
+			}
+		} else if scriptDir := locateBusinessScriptDir(); scriptDir == "" {
 			out.Errors = append(out.Errors, "analyst script directory unavailable; scouted leads left unanalyzed")
 		} else {
 			batch := scouted

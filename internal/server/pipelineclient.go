@@ -890,6 +890,38 @@ func (c *domainFactoryClient) stagePut(canonicalID, stage string, analysis, quot
 	return c.call("stage.put", params, nil)
 }
 
+// leadAnalyzeResult mirrors the domain-factory lead.analyze result: the
+// daemon scores the raw intake, drafts the quote, and owns the
+// quote_drafted transition. The console consumes the verdict only.
+type leadAnalyzeResult struct {
+	CanonicalID    string `json:"canonical_id"`
+	Stage          string `json:"stage"`
+	Source         string `json:"source"`
+	FitScore       int    `json:"fit_score"`
+	FitTier        string `json:"fit_tier"`
+	Recommendation string `json:"recommendation"`
+}
+
+// leadAnalyze runs the analyst leg for one lead on the daemon. A successful
+// call invalidates the lead-export cache so the next projection read sees
+// the fresh stage state instead of serving a stale snapshot.
+func (c *domainFactoryClient) leadAnalyze(canonicalID string) (leadAnalyzeResult, error) {
+	var res leadAnalyzeResult
+	err := c.call("lead.analyze", map[string]any{"canonical_id": canonicalID}, &res)
+	if err == nil {
+		c.invalidateLeadExport()
+	}
+	return res, err
+}
+
+// invalidateLeadExport drops the cached lead.export snapshot so mutation
+// paths never leave a stale projection behind.
+func (c *domainFactoryClient) invalidateLeadExport() {
+	c.cacheMu.Lock()
+	c.exportCached = false
+	c.cacheMu.Unlock()
+}
+
 // stageGetResult mirrors the domain-factory stage.get result (leadStageState).
 type stageGetResult struct {
 	CanonicalID  string `json:"canonical_id"`

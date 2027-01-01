@@ -1331,6 +1331,57 @@ func (s *Server) handleTeamBusinessAdvance(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
+		if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
+			// Daemon mode: the daemon owns analysis, quote drafting, and the
+			// quote_drafted transition. Route every lead through lead.analyze
+			// with a bounded worker group; results surface in deterministic
+			// input order. The filtered leads' locks are still held by this
+			// request, so the skip auto-reject runs lock-free like the legacy
+			// quote auto-draft below.
+			results := make([]businessAdvanceResult, len(filtered))
+			fails := make([]businessAdvanceResult, len(filtered))
+			sem := make(chan struct{}, 4)
+			var wg sync.WaitGroup
+			for i, id := range filtered {
+				wg.Add(1)
+				go func(i int, id string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					res, err := s.analyzeBusinessLeadDaemon(r.Context(), id)
+					if err != nil {
+						fails[i] = businessAdvanceResult{CanonicalID: id, Status: "analysis_failed", Detail: err.Error()}
+						return
+					}
+					if res.Recommendation == "skip" {
+						reason := "analyst recommendation skip (weak fit, no quote suggestion)"
+						if rejErr := s.autoRejectBusinessLead(id, "system", reason); rejErr != nil {
+							log.Printf("server: business analyst daemon skip reject failed canonical=%s err=%v", id, rejErr)
+							fails[i] = businessAdvanceResult{CanonicalID: id, Status: "error", Detail: rejErr.Error()}
+							return
+						}
+						log.Printf("server: business analyst daemon skipped lead canonical=%s", id)
+						fails[i] = businessAdvanceResult{CanonicalID: id, Status: "rejected", Detail: reason}
+						return
+					}
+					results[i] = businessAdvanceResult{CanonicalID: id, Status: "analyzed", Detail: res.FitTier}
+				}(i, id)
+			}
+			wg.Wait()
+			for _, f := range fails {
+				if f.CanonicalID != "" {
+					resp.Errors = append(resp.Errors, f)
+				}
+			}
+			for _, res := range results {
+				if res.CanonicalID != "" {
+					resp.Results = append(resp.Results, res)
+				}
+			}
+			log.Printf("server: business advance stage=analyst daemon analyzed=%d errors=%d", len(resp.Results), len(resp.Errors))
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
 		args := []string{filepath.Join(scriptDir, "freelancer_analyst.py"), "--data-root", analysisRoot}
 		for _, id := range filtered {
 			args = append(args, "--lead-id", id)
