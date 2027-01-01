@@ -420,6 +420,8 @@ func installDeliveryTestOwnership(t *testing.T, s *Server) {
 	if s == nil {
 		t.Fatal("nil server")
 	}
+	restore := overrideAuditAdapter(s, &fakeAuditAdapter{name: "claude", verdict: "pass"})
+	t.Cleanup(restore)
 	lease, err := s.readBusinessOwnershipRecord("freelancer_account", "freelancer:authenticated-user")
 	if err == nil && lease.ResourceType != "" {
 		return

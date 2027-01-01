@@ -139,11 +139,19 @@ export type BusinessBuilderRunResponse = {
     version: string;
 };
 
+export type BusinessAuditOutcome = {
+    verdict: string;
+    findings?: string[];
+    adapter: string;
+    version?: string;
+};
+
 export type BusinessAcceptorRunResponse = {
     canonical_id: string;
     stage: string;
     status: string;
     checks?: Record<string, unknown>;
+    audit?: BusinessAuditOutcome;
 };
 
 export type BusinessDeliveryBuildResponse = {

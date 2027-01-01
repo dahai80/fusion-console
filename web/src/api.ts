@@ -476,6 +476,8 @@ export const api = {
     req<{ canonical_id: string; stage: string }>("/api/team/business/builder/rework", { method: "POST", body: JSON.stringify(body) }),
   teamBusinessAcceptorRun: (body: { canonical_id: string; light: boolean }) =>
     req<import("./team/business").BusinessAcceptorRunResponse>("/api/team/business/acceptor/run", { method: "POST", body: JSON.stringify(body) }),
+  teamBusinessAuditRun: (body: { canonical_id: string }) =>
+    req<{ canonical_id: string; stage: string; audit: import("./team/business").BusinessAuditOutcome; notice?: string }>("/api/team/business/audit/run", { method: "POST", body: JSON.stringify(body) }),
   teamBusinessDeliveryBuild: (canonical_id: string) =>
     req<import("./team/business").BusinessDeliveryBuildResponse>("/api/team/business/delivery/build", { method: "POST", body: JSON.stringify({ canonical_id }) }),
   teamBusinessDeliveryConfirm: (body: { canonical_id: string; confirmed: true; message: string }) =>

@@ -578,6 +578,8 @@ export const ZH: Record<string, string> = {
   "Acceptor passed": "Acceptor 通过",
   "Acceptor failed": "Acceptor 未通过",
   "Acceptor passed — deliver": "Acceptor 已通过——交付",
+  "Re-run independent audit": "重跑独立审查",
+  "Independent audit": "独立审查",
   "Build package": "构建交付包",
   "Delivery package built": "交付包已构建",
   "Delivery message": "交付留言",

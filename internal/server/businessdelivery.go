@@ -145,6 +145,31 @@ func (s *Server) handleTeamBusinessAcceptorRun(w http.ResponseWriter, r *http.Re
 		})
 		return
 	}
+	// Independent audit leg: the deterministic acceptor alone is no longer
+	// sufficient. A second agent from a different adapter family reviews the
+	// builder output; fail-visible on every failure path.
+	builderVersion, _ := latestVersionDir(dir, "builder")
+	audit, auditErr := s.runAuditLeg(r.Context(), dir, req.CanonicalID, builderVersion)
+	if auditErr != nil {
+		log.Printf("server: business audit leg failed canonical=%s err=%v", req.CanonicalID, auditErr)
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":  auditErr.Error(),
+			"stage":  "builder_done",
+			"status": status,
+			"checks": checks,
+		})
+		return
+	}
+	if audit.Verdict != "pass" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"canonical_id": req.CanonicalID,
+			"stage":        "builder_done",
+			"status":       status,
+			"checks":       checks,
+			"audit":        audit,
+		})
+		return
+	}
 	if err := s.setBusinessProjectStage(req.CanonicalID, dir, "accepted"); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -154,6 +179,7 @@ func (s *Server) handleTeamBusinessAcceptorRun(w http.ResponseWriter, r *http.Re
 		"stage":        "accepted",
 		"status":       status,
 		"checks":       checks,
+		"audit":        audit,
 	})
 }
 
@@ -296,6 +322,11 @@ func (s *Server) handleTeamBusinessDeliveryBuild(w http.ResponseWriter, r *http.
 	stage, err := s.businessLeadStageFor(req.CanonicalID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	// Audit gate first: a failed audit report names the real blocker even
+	// when the audit fail already pulled the stage back to builder_done.
+	if err := s.requireAuditPassed(w, req.CanonicalID); err != nil {
 		return
 	}
 	if stage != "accepted" {
@@ -526,6 +557,9 @@ func (s *Server) handleTeamBusinessDeliveryConfirm(w http.ResponseWriter, r *htt
 	}
 	if stage != "accepted" && stage != "delivery_verification" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "delivery confirm requires accepted, current stage: " + stage})
+		return
+	}
+	if err := s.requireAuditPassed(w, req.CanonicalID); err != nil {
 		return
 	}
 	dir, ok := findBusinessProjectDir(s.cfg.Server.DataDir, req.CanonicalID)

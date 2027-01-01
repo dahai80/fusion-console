@@ -590,7 +590,8 @@ export default function BusinessWorkbench({ team }: { team: string }) {
         setNotice("");
         try {
             const resp = await api.teamBusinessAcceptorRun({ canonical_id: target, light: acceptorLight });
-            setNotice(resp.stage === "accepted" ? tl("Acceptor passed") : tl("Acceptor failed") + `: ${resp.status}`);
+            const auditNote = resp.audit ? ` (${tl("Independent audit")}: ${resp.audit.verdict}${resp.audit.findings?.length ? ` — ${resp.audit.findings[0]}` : ""})` : "";
+            setNotice(resp.stage === "accepted" ? tl("Acceptor passed") + auditNote : tl("Acceptor failed") + `: ${resp.status}${auditNote}`);
             await load();
         } catch (cause) {
             setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
@@ -598,6 +599,24 @@ export default function BusinessWorkbench({ team }: { team: string }) {
             setBusy(false);
         }
     }, [busy, selected, acceptorLight, load]);
+
+    const runAudit = useCallback(async () => {
+        const target = selected?.canonical_id;
+        if (busy || !target) return;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        try {
+            const resp = await api.teamBusinessAuditRun({ canonical_id: target });
+            if (resp.notice) setNotice(resp.notice);
+            else setNotice(tl("Independent audit") + `: ${resp.audit.verdict}${resp.audit.findings?.length ? ` — ${resp.audit.findings[0]}` : ""}`);
+            await load();
+        } catch (cause) {
+            setError(businessErrorText(cause instanceof Error ? cause.message : String(cause)));
+        } finally {
+            setBusy(false);
+        }
+    }, [busy, selected, load]);
 
     const buildPackage = useCallback(async () => {
         const target = selected?.canonical_id;
@@ -927,6 +946,7 @@ export default function BusinessWorkbench({ team }: { team: string }) {
                     {selected.stage === "accepted" && <div className="rounded-xl border border-emerald-200/70 bg-emerald-500/5 p-3 dark:border-emerald-900/50" data-testid="stage-actions">
                         <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">{tl("Acceptor passed — deliver")}</p>
                         <div className="mt-3 grid gap-2 text-xs">
+                            <div><Button variant="outline" onClick={() => void runAudit()} disabled={busy} data-testid="audit-run">{tl("Re-run independent audit")}</Button></div>
                             <div><Button onClick={() => void buildPackage()} disabled={busy} data-testid="delivery-build">{tl("Build package")}</Button></div>
                             <label className="grid gap-1"><span className="text-zinc-400">{tl("Delivery message")}</span>
                                 <textarea value={deliveryMessage} onChange={(e) => setDeliveryMessage(e.target.value)} rows={3} className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900" data-testid="delivery-message" />
