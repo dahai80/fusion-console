@@ -126,6 +126,10 @@ fusion-console 从不开放公网端口。在办公室外使用：
 
 ## 编排详解
 
+**本地执行归属。** 每个 Console 服务实例内，交互轮次、后台派发、构建和审计共用一个进程宿主。相同执行键仍在运行时，宿主拒绝再次启动。取消只是停止请求；宿主等适配器事件流关闭后才释放占用。派发超时或报错时可先返回，宿主继续接收剩余事件；返回不表示进程已退出。每个服务实例最多同时处理四个后台派发，包括准备中、执行中和仍在接收剩余事件的派发。名额用尽时，排队任务到达这项检查就会失败，不会准备工作区或启动引擎。派发仍在接收剩余事件时，本地更新程序不能重启 Console。若适配器报告启动成功却未返回事件流，或事件流一直不关闭，该派发会持续占用名额并阻止更新。人工干预前须先核对原进程。
+
+交互键由会话 ID 和已校验的轮次 ID（客户端关联值，缺失或无效时由服务端生成）组成。派发键使用独立命名空间，有持久化记录时使用其行号。不同请求仍可并行。这不提供持久化请求去重、工作区锁或额外权限。重启或响应丢失后，须先核对原执行再决定是否重试。
+
 v1.6 把编排从 console 移出：对话就是纯粹的模型对话；运行、HITL 审批和团队执行归 [fusion-cowork](../fusion-cowork)；团队和 Worker 状态归 [fusion-agent-studio](../fusion-agent-studio)；预算闸门和权威用量账本归共享的 [fusion-harness](../fusion-harness) 服务；所有推理都走 fusion-gateway :11432。
 
 **对话派工（opt-in）。** `config.json` 里打开 `features.cowork_dispatch` 并显式配置 `cowork.chat_workflow_id`（必须是上游真实模板 id：内置模板或 `~/.fusion-cowork/templates/` 下的 JSON 文件）后，对话轮次通过 cowork web 平面（`cowork.web_url`，默认 `http://127.0.0.1:11461`）派发 cowork 运行。运行状态通过 cowork SSE 流回对话；上游每次重连都会先推一份新快照，断线自动自愈。运行条会显示每个 cowork 运行状态的人话标签（排队中、运行中、等待人工审批、已成功、已成功（有降级）、已失败、已取消、审批超时、已拒绝）。上游守护进程暂未提供工作流运行的审批决定接口：待审批列表返回空，决定调用返回 `502`，等上游补齐后自动可用。cowork 路由全部 fail visible：守护进程挂了就报错，绝不用假数据顶上。
@@ -139,6 +143,12 @@ v1.6 把编排从 console 移出：对话就是纯粹的模型对话；运行、
 | `github` | 绑定仓库地址：首次派工 clone，之后 fetch 并 fast-forward；有未提交改动或本地领先提交时只报告，不覆盖 |
 
 Worker 和仓库绑定：派给不属于它的仓库会被拒绝。每个 Worker 可以指定模型来源和模型（console 从钥匙串取 key 注入环境变量），默认把笔记记在 `NOTES.md`（也可以用 fusion-memory 或关闭）。
+
+**托管本地工作树。** 启用 `features.managed_agent` 后，后台 `worktree` 派发要求 Worker 绑定可信的本地仓库，且 `orchestrator.repos` 白名单不能为空。Console 在任务入队时固定提交，后续分支移动不改变基线。Worker 在独立的分离头工作树中启动，不带入源仓库的暂存、未暂存或未跟踪改动。锁定的工作树保留在 `<Console 配置目录>/managed-worktrees/run-<记录 ID>-<随机值>/checkout`，失败时也不删除。同级 `owner` 文件记录运行 ID 和基线提交。不会自动清理或扩大工件访问权限。
+
+保留目录必须位于源仓库之外。固定修订的 Worker 进程不继承 `GIT_*` 环境变量。直接发起托管后台任务时，若指定或要求仓库，必须匹配已配置的 Worker。直接重试可以使用绑定到所请求仓库的匿名 GitHub 或 standalone Worker，不放宽下述 MCP 规则。
+
+托管 MCP 派发请明确指定 Worker 名称。若只提供 CLI 和仓库，必须精确匹配唯一已启用的本地工作树绑定，不再根据旧路径或远程别名推断。非托管个人任务仍沿用原有的未提交快照行为。关联工作树共享 Git 元数据，只能使用可信的本地 Git 配置，不能代替文件系统沙箱或写集授权。
 
 **托管 CLI 运行（opt-in）。** `features.managed_agent` 打开后，每个派出的 claude 系运行都被门控：console 为每次运行生成一个 `--settings` 文件，其中的兜底 `PreToolUse` 钩子调用 `fusion-console tooladmit`，向 harness 服务发起 `tool_admit`——退出码 0 放行、2 拒绝，其他任何情况一律拒绝（fail-closed）。等待审批会长轮询到 60 秒截止，然后拒绝。绕过类参数（`--dangerously-skip-permissions`、`--yolo`）直接拒收，权限模式钉死为 `default`，子进程是进程组长，取消或超时会整组清杀。
 

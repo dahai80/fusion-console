@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -20,10 +21,14 @@ import (
 	"github.com/dahai80/fusion-console/internal/config"
 	"github.com/dahai80/fusion-console/internal/harness"
 	"github.com/dahai80/fusion-console/internal/store"
+	"github.com/dahai80/fusion-console/internal/worker"
+	"github.com/dahai80/fusion-console/internal/workspace"
 )
 
 // dispatchArgs is the parsed dispatch payload.
 type dispatchArgs struct {
+	runRowID     int64
+	pinned       *workspace.Pin
 	Agent        string `json:"agent"`
 	Task         string `json:"task"`
 	Path         string `json:"path"`
@@ -37,8 +42,9 @@ type dispatchArgs struct {
 	// land under this label so the Dashboard Workers tab (filtered by the
 	// logged-in user) sees the spend; empty falls back to the legacy
 	// "mcp-brain" bucket.
-	User    string `json:"user,omitempty"`
-	fromMCP bool   // sidecar handoffs do not start a second agent-brain turn
+	User         string `json:"user,omitempty"`
+	fromMCP      bool   // sidecar handoffs do not start a second agent-brain turn
+	inferredRepo bool   // recheck unique CLI and repo match at launch
 	// usage, when set, receives the run's final accounting so a background
 	// run can store it on its own dispatch_runs row.
 	usage *dispatchUsage
@@ -171,13 +177,12 @@ func (s *Server) handleDispatchEnqueue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty task"})
 		return
 	}
-	cli, wk := s.resolveWorkerTarget(args.Agent)
-	if wk == nil && strings.TrimSpace(args.Repo) != "" {
-		if byRepo := s.resolveWorkerByRepo(args.Repo); byRepo != nil {
-			wk = byRepo
-			cli = wk.Agent
-		}
+	cli, wk, inferred, err := s.resolveDispatchWorker(args.Agent, args.Repo, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
+	args.inferredRepo = inferred
 	if _, ok := s.agents[cli]; !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown agent " + args.Agent})
 		return
@@ -432,11 +437,136 @@ func validateDispatchRepo(args dispatchArgs, wk *config.WorkerConfig) error {
 	return fmt.Errorf("worker %s is bound to repo %s and cannot work on %s — dispatch the task to the worker that owns that repo", name, wk.Repo, args.Repo)
 }
 
+func (s *Server) managedWorktree(wk *config.WorkerConfig) bool {
+	return s.cfg != nil && s.cfg.Features.ManagedAgent && wk != nil && (wk.Isolation == "worktree" || wk.Isolation == "")
+}
+
+func workerBindingKey(wk *config.WorkerConfig) string {
+	if wk.Name != "" {
+		return wk.Name
+	}
+	return wk.Agent
+}
+
+func (s *Server) resolveDispatchWorker(id, repo string, fromMCP bool) (string, *config.WorkerConfig, bool, error) {
+	workers := s.orchestrationSnapshot().Workers
+	wk := workerConfigFrom(workers, id)
+	cli := id
+	if wk != nil {
+		cli = wk.Agent
+	}
+	if s.cfg.Features.ManagedAgent && repo != "" && (wk == nil || wk.Name == "") {
+		// Direct retries can keep an existing exact non-worktree binding;
+		// MCP handoffs and launch revalidation infer worktree bindings only.
+		var legacyBinding *config.WorkerConfig
+		if !fromMCP && wk != nil && wk.Enabled && wk.Repo == repo && (wk.Isolation == "github" || wk.Isolation == "standalone") {
+			legacyBinding = wk
+		}
+		match, err := s.inferPinnedWorker(workers, cli, repo, legacyBinding)
+		return cli, match, s.managedWorktree(match), err
+	}
+	if fromMCP && wk == nil && strings.TrimSpace(repo) != "" {
+		if match := s.resolveWorkerByRepo(repo); match != nil {
+			return match.Agent, match, false, nil
+		}
+	}
+	return cli, wk, false, nil
+}
+
+func (s *Server) validateManagedIsolation(wk *config.WorkerConfig) error {
+	if s.cfg == nil || !s.cfg.Features.ManagedAgent || wk == nil {
+		return nil
+	}
+	switch wk.Isolation {
+	case "", "worktree", "standalone", "github":
+		return nil
+	default:
+		return errors.New("managed worker isolation must be worktree, standalone or github")
+	}
+}
+
+func (s *Server) inferPinnedWorker(workers []config.WorkerConfig, cli, repo string, legacyBinding *config.WorkerConfig) (*config.WorkerConfig, error) {
+	var match *config.WorkerConfig
+	for i := range workers {
+		candidate := &workers[i]
+		if candidate.Agent != cli || candidate.Repo != repo {
+			continue
+		}
+		if !s.managedWorktree(candidate) {
+			if legacyBinding != nil && s.validateManagedIsolation(candidate) != nil {
+				legacyBinding = nil
+			}
+			continue
+		}
+		legacyBinding = nil
+		if !candidate.Enabled {
+			continue
+		}
+		if match != nil {
+			return nil, errors.New("ambiguous managed repository binding; select a named worker")
+		}
+		match = candidate
+	}
+	if match != nil {
+		return match, nil
+	}
+	if legacyBinding != nil {
+		return legacyBinding, nil
+	}
+	return nil, errors.New("managed repository handoff requires an exact worker binding; select a named worker")
+}
+
+func (s *Server) currentPinnedWorker(workers []config.WorkerConfig, wk *config.WorkerConfig, cli string, inferredRepo bool) (*config.WorkerConfig, error) {
+	if !s.managedWorktree(wk) {
+		return nil, errors.New("managed worktree mode is no longer available")
+	}
+	var current *config.WorkerConfig
+	if inferredRepo {
+		var err error
+		current, err = s.inferPinnedWorker(workers, cli, wk.Repo, nil)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		current = workerConfigFrom(workers, workerBindingKey(wk))
+	}
+	if !s.managedWorktree(current) || !current.Enabled || current.Name != wk.Name || current.Agent != cli ||
+		current.Agent != wk.Agent || current.Isolation != wk.Isolation || current.Repo != wk.Repo {
+		return nil, errors.New("managed worktree worker binding is missing or changed")
+	}
+	return current, nil
+}
+
 // enqueueBackgroundDispatch checks the binding before creating a receipt
 // and starts the run in a goroutine. Execution takes one of the bounded
 // worker slots, so runs queue only when all slots are busy.
 func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispatchArgs, wk *config.WorkerConfig, cli string, settings config.AgentSettings, budget float64) (string, error) {
-	if err := validateDispatchRepo(args, wk); err != nil {
+	args.pinned = nil
+	if err := s.validateManagedIsolation(wk); err != nil {
+		return "", err
+	}
+	if s.cfg != nil && s.cfg.Features.ManagedAgent && wk == nil && (args.RequiresRepo || args.Repo != "") {
+		return "", errors.New("managed repository dispatch requires a bound worker")
+	}
+	if s.managedWorktree(wk) {
+		orch := s.orchestrationSnapshot()
+		bound, err := s.currentPinnedWorker(orch.Workers, wk, cli, args.inferredRepo)
+		if err != nil {
+			return "", err
+		}
+		if args.Agent != workerBindingKey(bound) && args.Agent != cli {
+			return "", errors.New("managed dispatch agent does not match the worker binding")
+		}
+		snapshot := *bound
+		wk = &snapshot
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		pin, err := workspace.ResolvePin(ctx, wk.Repo, orch.Repos, args.Repo)
+		if err != nil {
+			return "", err
+		}
+		args.pinned = &pin
+	} else if err := validateDispatchRepo(args, wk); err != nil {
 		return "", err
 	}
 	// Display name: the resolved named worker, not the raw agent id the brain
@@ -460,6 +590,7 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 	if err := s.persistRun(run); err != nil {
 		return "", err
 	}
+	args.runRowID = run.DBID
 	s.bg.enqueue(run)
 	go func() {
 		defer func() {
@@ -547,11 +678,20 @@ func (s *Server) enqueueBackgroundDispatch(convID int64, user string, args dispa
 	return fmt.Sprintf("dispatched as background run #%d (worker %s). It runs after any current agent subprocess and reports back into this conversation when finished; progress is visible in the dispatch panel and via dispatch_status.", run.ID, workerName), nil
 }
 
+func (s *Server) dispatchPromptSettings(wk *config.WorkerConfig) (memoryMode, caveman string) {
+	s.orchestrationMu.RLock()
+	defer s.orchestrationMu.RUnlock()
+	return s.workerMemoryModeFor(wk), s.cavemanPrompt()
+}
+
 // dispatchTimeout returns the configured per-run cap for dispatched agent
 // subprocesses (foreground and background). Default 48 hours — long coding
 // tasks outlive the old 5-hour cap.
 func (s *Server) dispatchTimeout() time.Duration {
-	if m := s.cfg.Orchestrator.DispatchTimeoutMinutes; m > 0 {
+	s.orchestrationMu.RLock()
+	m := s.cfg.Orchestrator.DispatchTimeoutMinutes
+	s.orchestrationMu.RUnlock()
+	if m > 0 {
 		return time.Duration(m) * time.Minute
 	}
 	return 48 * time.Hour
@@ -642,15 +782,50 @@ func truncateRunes(s string, n int) string {
 // preservation (issue #45 F6c): a failed worktree run is kept in place with a
 // .console-preserved marker, so the work is re-deliverable instead of lost.
 func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, callName string, args dispatchArgs, wk *config.WorkerConfig, cli string, settings config.AgentSettings, budget float64, send func(map[string]any), tc *traceContext) (result string, err error) {
-	if err := validateDispatchRepo(args, wk); err != nil {
+	if err := s.validateManagedIsolation(wk); err != nil {
 		return "", err
 	}
-	workdir := s.cfg.ResolveWorkDir(cli)
-	// Brain code source: keep the configured GitHub repo current before
-	// every dispatch so the brain workspace mirrors upstream. Warnings
-	// surface in the chat tool feed without failing the dispatch.
-	if url := strings.TrimSpace(s.cfg.Orchestrator.BrainRepo); url != "" && isRepoURL(url) {
-		_, warn, err := syncRepo(s.brainBaseDir(), "brain", url, s.cfg.Orchestrator.BrainRepoBranch)
+	orch := s.orchestrationSnapshot()
+	if args.pinned != nil {
+		if _, err := s.currentPinnedWorker(orch.Workers, wk, cli, args.inferredRepo); err != nil {
+			return "", err
+		}
+	} else if s.managedWorktree(wk) {
+		return "", errors.New("managed worktree dispatch has no admitted revision")
+	} else if err := validateDispatchRepo(args, wk); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	for {
+		active := s.dispatchInFlight.Load()
+		if active >= maxConcurrentAgentRuns {
+			return "", errors.New("dispatch capacity exhausted: retry when an active execution ends")
+		}
+		if s.dispatchInFlight.CompareAndSwap(active, active+1) {
+			break
+		}
+	}
+	releaseSlot := true
+	defer func() {
+		if releaseSlot {
+			s.dispatchInFlight.Add(-1)
+		}
+	}()
+	var workdir string
+	if args.pinned != nil {
+		workdir, err = args.pinned.Prepare(ctx, wk.Repo, orch.Repos, s.cfgDir, args.runRowID)
+		if err != nil {
+			return "", err
+		}
+		log.Printf("dispatch: managed workspace prepared and retained for run #%d", args.runRowID)
+	} else {
+		workdir = s.cfg.ResolveWorkDir(cli)
+	}
+	// Updating the brain checkout is unrelated to a pinned local dispatch.
+	if url := strings.TrimSpace(orch.BrainRepo); args.pinned == nil && url != "" && isRepoURL(url) {
+		_, warn, err := syncRepo(s.brainBaseDir(), "brain", url, orch.BrainRepoBranch)
 		if err != nil {
 			return "", fmt.Errorf("brain repo sync: %v", err)
 		}
@@ -659,7 +834,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 				"detail": "brain repo sync warning: " + warn})
 		}
 	}
-	if wk != nil {
+	if args.pinned == nil && wk != nil {
 		switch wk.Isolation {
 		case "github":
 			// Sync the configured repository into the work dir, then run
@@ -701,13 +876,15 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 			}
 		}
 	}
-	if args.RequiresRepo {
-		if err := requireGitWorkspace(ctx, workdir); err != nil {
-			return "", err
+	if args.pinned == nil {
+		if args.RequiresRepo {
+			if err := requireGitWorkspace(ctx, workdir); err != nil {
+				return "", err
+			}
 		}
+		log.Printf("orchestrator: dispatch worker=%s agent=%s isolation=%s workdir=%s budget=%.2f user=%s",
+			args.Agent, cli, isolationOf(wk), workdir, budget, user)
 	}
-	log.Printf("orchestrator: dispatch worker=%s agent=%s isolation=%s workdir=%s budget=%.2f user=%s",
-		args.Agent, cli, isolationOf(wk), workdir, budget, user)
 	pEnv, forcedModel, providerNotice := s.providerEnv(cli, wk)
 	// RFC-012 stage 1b (#176): stamp attribution headers only when the
 	// traffic actually rides a forced provider (gateway / anthropic_compat) —
@@ -728,8 +905,9 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		send(map[string]any{"type": "tool", "tool": callName, "status": "progress",
 			"detail": fmt.Sprintf("%s provider notice: %s", args.Agent, providerNotice)})
 	}
-	taskText := s.prefixWorkerTask(ctx, args.Agent, args.Task, s.workerMemoryModeFor(wk))
-	if brief := s.workerWorkspaceBrief(args.Agent, wk, workdir); brief != "" {
+	memoryMode, caveman := s.dispatchPromptSettings(wk)
+	taskText := s.prefixWorkerTask(ctx, args.Agent, args.Task, memoryMode)
+	if brief := s.workspaceBrief(args.Agent, wk, workdir, args.pinned != nil); brief != "" {
 		taskText = brief + "\n" + taskText
 	}
 	adapter, ok := s.agents[cli]
@@ -744,6 +922,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		MaxBudgetTokens: settings.MaxBudgetTokens,
 		Command:         settings.Command,
 		Env:             pEnv,
+		PinnedWorkspace: args.pinned != nil,
 	}
 	// Fail visible (v1.6 spec 5.3): a managed-gating setup failure must never
 	// silently downgrade the run to unmanaged.
@@ -751,19 +930,46 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	if err != nil {
 		return "", fmt.Errorf("managed gating unavailable: %w", err)
 	}
+	if args.pinned != nil && managed == nil {
+		return "", errors.New("managed gating is no longer enabled for the pinned dispatch")
+	}
 	opts.Managed = managed
 	// Caveman default (issue #30): claude-family CLIs get the activation
 	// ruleset as an appended system prompt; other families ride the task.
 	claudeFamily := agent.ProtocolFor(cli, settings.Protocol) == agent.ProtocolClaudeStreamJSON
-	injectCaveman(s.cavemanPrompt(), claudeFamily, &opts.Task, &opts)
+	injectCaveman(caveman, claudeFamily, &opts.Task, &opts)
 	if note := s.versionChangeNotice(args.Agent, agent.CommandFor(settings.Name, settings.Command)); note != "" && send != nil {
 		send(map[string]any{"type": "tool", "tool": callName, "status": "progress", "detail": note})
 	}
-	evCh, err := adapter.Run(ctx, opts)
+	var key string
+	if args.runRowID != 0 {
+		key = "dispatch:row:" + strconv.FormatInt(args.runRowID, 10)
+	} else {
+		key = "dispatch:ephemeral:" + newTurnID()
+	}
+	// From adapter invocation onward, an unknown outcome holds capacity.
+	releaseSlot = false
+	run, err := s.workerHost.Start(ctx, key, adapter, opts)
 	if err != nil {
+		releaseSlot = !errors.Is(err, worker.ErrNoEventStream)
 		s.tagFailure(convID, user, args.Agent, "fc3_tool", "failed to start: "+err.Error())
 		return "", fmt.Errorf("agent %s failed to start: %v", args.Agent, err)
 	}
+	finish := func() {
+		run.Finish()
+		s.dispatchInFlight.Add(-1)
+	}
+	finishAsync := false
+	defer func() {
+		if finishAsync {
+			// Return the dispatch slot even if the adapter is still draining.
+			// Finish keeps the reservation until the stream actually closes.
+			run.Cancel()
+			go finish()
+			return
+		}
+		finish()
+	}()
 	// Live dashboard state: mark the worker busy and publish progress.
 	s.runs.start(args.Agent, args.Task)
 	defer s.runs.end(args.Agent)
@@ -798,7 +1004,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	running := true
 	for running {
 		select {
-		case ev, ok := <-evCh:
+		case ev, ok := <-run.Events:
 			if !ok {
 				running = false
 				break
@@ -851,6 +1057,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 				}
 			case agent.EventError:
 				s.tagFailure(convID, user, args.Agent, "fc3_tool", "agent error: "+ev.Text)
+				finishAsync = true
 				return "", fmt.Errorf("agent %s error: %s", args.Agent, ev.Text)
 			}
 		case <-heartbeat.C:
@@ -860,6 +1067,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 					"detail": fmt.Sprintf("%s still running (%ds elapsed)", args.Agent, int(time.Since(start).Seconds()))})
 			}
 		case <-ctx.Done():
+			finishAsync = true
 			return "", fmt.Errorf("agent %s canceled: %v", args.Agent, ctx.Err())
 		}
 	}
@@ -879,11 +1087,15 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	// Publish audit: a worker that only fixed things locally must not read as
 	// "solved". Prepend the note so it survives result truncation in the
 	// dispatch summary (2000 runes) and the auto-continue wake message (1200).
-	if note := auditPublishState(workdir); note != "" {
+	if args.pinned != nil {
+		if strings.TrimSpace(final) != "" {
+			final = "[dispatch audit] Publication is not verified by the retained managed checkout.\n\n" + final
+		}
+	} else if note := auditPublishState(workdir); note != "" {
 		log.Printf("orchestrator: publish audit worker=%s workdir=%s: local-only work detected", args.Agent, workdir)
 		final = note + "\n\n" + final
 	}
-	if s.workerMemoryModeFor(wk) == "fusion-memory" && final != "" {
+	if memoryMode == "fusion-memory" && final != "" {
 		s.commitWorkerMemory(ctx, args.Agent, args.Task, final)
 	}
 	if strings.TrimSpace(final) == "" {

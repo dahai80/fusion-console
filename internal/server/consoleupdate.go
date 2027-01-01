@@ -70,7 +70,9 @@ func (s *Server) drainForUpdate(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if busy {
+	// Sample after the queue so a dispatch that already left it still blocks
+	// restart while its adapter stream drains.
+	if busy || s.dispatchInFlight.Load() > 0 {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}

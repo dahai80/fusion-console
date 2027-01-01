@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dahai80/fusion-console/internal/agent"
@@ -19,12 +20,16 @@ import (
 	"github.com/dahai80/fusion-console/internal/guard"
 	"github.com/dahai80/fusion-console/internal/harness"
 	"github.com/dahai80/fusion-console/internal/store"
+	"github.com/dahai80/fusion-console/internal/worker"
 )
 
 // Server holds shared dependencies for all handlers.
 type Server struct {
+	workerHost             worker.Host
+	dispatchInFlight       atomic.Int32
 	updates                consoleUpdateGate
 	cfg                    *config.Config
+	orchestrationMu        sync.RWMutex // guards orchestration publication and dispatch snapshots
 	cfgDir                 string
 	auth                   *auth.Manager
 	store                  *store.Store

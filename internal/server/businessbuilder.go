@@ -267,7 +267,7 @@ func (s *Server) runBuilderAdapter(ctx context.Context, adapter agent.Adapter, o
 		_ = s.setBusinessProjectStage(canonicalID, dir, "awarded")
 		return builderRunOutcome{Status: err.Error(), Stage: "awarded"}
 	}
-	events, err := adapter.Run(ctx, opts)
+	run, err := s.workerHost.Start(ctx, "business:builder:"+vdir, adapter, opts)
 	if err != nil {
 		fmt.Fprintf(logFile, "adapter error: %v\n", err)
 		log.Printf("server: business builder adapter error canonical=%s err=%v", canonicalID, err)
@@ -275,8 +275,9 @@ func (s *Server) runBuilderAdapter(ctx context.Context, adapter agent.Adapter, o
 		_ = s.setBusinessProjectStage(canonicalID, dir, "awarded")
 		return builderRunOutcome{Status: "builder_failed", Stage: "awarded"}
 	}
+	defer run.Finish()
 	fatal := false
-	for ev := range events {
+	for ev := range run.Events {
 		switch ev.Type {
 		case agent.EventText:
 			fmt.Fprintf(logFile, "%s\n", ev.Text)
