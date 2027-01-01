@@ -81,6 +81,20 @@ func TestAcceptorPassChainsIndependentAudit(t *testing.T) {
 	if !slices.Equal(audit.lastOpts.ExtraArgs, want) {
 		t.Fatalf("ExtraArgs=%v, want %v", audit.lastOpts.ExtraArgs, want)
 	}
+	// The audit run is headless too: it must be able to write audit.json
+	// and audit.md into its own version dir without a human approval.
+	if audit.lastOpts.PermissionMode != "acceptEdits" {
+		t.Fatalf("PermissionMode=%q, want acceptEdits", audit.lastOpts.PermissionMode)
+	}
+	allow := map[string]bool{}
+	for _, rule := range audit.lastOpts.PermissionsAllow {
+		allow[rule] = true
+	}
+	for _, rule := range []string{"Write", "Edit", "Bash"} {
+		if !allow[rule] {
+			t.Fatalf("PermissionsAllow missing %q (got %v)", rule, audit.lastOpts.PermissionsAllow)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(dir, "auditor", "v001", "audit.json")); err != nil {
 		t.Fatalf("audit report missing: %v", err)
 	}

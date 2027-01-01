@@ -125,6 +125,11 @@ func (s *Server) runAuditLeg(ctx context.Context, dir, canonicalID, builderVersi
 		Workdir: vdir,
 		Timeout: s.businessBuilderTimeout(),
 		Env:     s.auditProviderEnv(adapter.Name()),
+		// Headless run like the builder: the audit verdict files must be
+		// writable without a human approval, and the auditor needs to run
+		// verification commands. Never bypass.
+		PermissionMode:   "acceptEdits",
+		PermissionsAllow: []string{"Read", "Edit", "Write", "Glob", "Grep", "Bash"},
 		// The auditor must read the builder output it reviews, but the
 		// claude-family harness denies file access outside the session's
 		// working directories. Grant the builder version dir read/write via
