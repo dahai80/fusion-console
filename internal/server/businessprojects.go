@@ -258,6 +258,18 @@ func (s *Server) setBusinessProjectStage(canonicalID, dir, stage string) error {
 	if err := writeBusinessProjectStateAtomicForTest(pj, st); err != nil {
 		return err
 	}
+	// Daemon mode: the lead_stage_state table is the stage authority, and
+	// the builder/acceptor stage guards read it daemon-first. Mirror the
+	// builder-side advances or every real run stalls on a stale stage
+	// (quote_drafted/rejected already mirror at their call sites).
+	if s.domainFactory != nil && s.domainFactory.cfg.DomainFactory.Enabled {
+		switch stage {
+		case "building", "builder_done", "accepted":
+			if err := s.domainFactory.stagePut(canonicalID, stage, nil, nil, nil); err != nil {
+				return fmt.Errorf("daemon stage mirror: %w", err)
+			}
+		}
+	}
 	return s.appendBusinessEvent(dir, "stage", map[string]any{
 		"canonical_id": canonicalID,
 		"from":         from,
