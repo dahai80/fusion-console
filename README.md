@@ -972,6 +972,8 @@ routes chat/team execution to fusion-cowork (needs explicit
 
 ## Adding models to fusion-gateway by hand
 
+`scripts/gateway-config.yaml` enables `fusion-mlx` without starting it. Load `glm-5` separately or change the supply and alias to match your local model. Check `/health` for `model_loaded: true` and the expected model in `loaded_models`, then `/readyz` for `mode: full`. HTTP 200 alone can mean degraded service.
+
 The wizard and the Gateway page cover the common case. For anything else,
 edit the gateway's `config.yaml` (next to the gateway binary) and restart it.
 
