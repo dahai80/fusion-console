@@ -486,15 +486,25 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "worker " + req.Agent + " is disabled in settings"})
 		return
 	}
+	if req.Background && strings.TrimSpace(req.Task) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty task"})
+		return
+	}
+	user := s.auth.User(r)
+	if s.store == nil {
+		log.Printf("server: agent run conversation store unavailable")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "conversation store unavailable"})
+		return
+	}
+	if _, err := s.store.Conversation(user, req.ConversationID); err != nil {
+		log.Printf("server: agent run conversation lookup rejected conv=%d error_type=%T", req.ConversationID, err)
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "conversation not found"})
+		return
+	}
 	// Direct background dispatch: same pipeline as a brain-dispatched run
 	// (workdir/isolation/brief/caveman inside finishDispatch) without a brain
 	// turn in front — the @-mention path for single-shot tasks.
 	if req.Background {
-		if strings.TrimSpace(req.Task) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty task"})
-			return
-		}
-		user := s.auth.User(r)
 		// Persist the user task on the direct background path: the brain turn
 		// records its own message, but the @-mention single-shot path had no
 		// transcript of what was asked (parity with the interactive run path).
@@ -559,7 +569,8 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	turn, err := s.turns.begin(req.ConversationID, s.auth.User(r), req.TurnID, "agent", req.Task)
+	strictResult := cli == "fusion-code" && agent.ProtocolFor(cli, settings.Protocol) == agent.ProtocolClaudeStreamJSON
+	turn, err := s.turns.beginWithReceiptUsage(req.ConversationID, user, req.TurnID, "agent", req.Task, strictResult)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
@@ -580,7 +591,6 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := s.turnContext(r)
 	defer cancel()
 
-	user := s.auth.User(r)
 	log.Printf("server: agent=%s conv=%d workdir=%s user=%s", req.Agent, req.ConversationID, workdir, user)
 
 	// Version fingerprint: a silent CLI upgrade is the most common drift
@@ -633,7 +643,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	s.runs.start(req.Agent, req.Task)
 	defer s.runs.end(req.Agent)
 	full, result := "", ""
-	var runFailed bool
+	var runFailed, verifiedResult bool
 	var usage agent.Event
 	for ev := range run.Events {
 		switch ev.Type {
@@ -646,12 +656,17 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 			s.runs.progress(req.Agent, ev.ToolDetail)
 			send(map[string]any{"type": "tool", "tool": ev.ToolName, "detail": ev.ToolDetail})
 		case agent.EventResult:
+			verifiedResult = strictResult
 			result = ev.Text
 			send(map[string]any{"type": "result", "text": ev.Text})
 		case agent.EventUsage:
 			usage = ev
-			send(map[string]any{"type": "usage", "cost_usd": ev.CostUSD, "tokens_in": ev.TokensIn, "tokens_out": ev.TokensOut,
-				"tokens_cache_read": ev.TokensCacheRead, "tokens_cache_write": ev.TokensCacheWrite})
+			event := map[string]any{"type": "usage", "cost_usd": ev.CostUSD, "tokens_in": ev.TokensIn, "tokens_out": ev.TokensOut,
+				"tokens_cache_read": ev.TokensCacheRead, "tokens_cache_write": ev.TokensCacheWrite}
+			if strictResult && ev.SessionID != "" {
+				event["session_id"] = ev.SessionID
+			}
+			send(event)
 		case agent.EventNotice:
 			send(map[string]any{"type": "notice", "text": ev.Text})
 		case agent.EventError:
@@ -664,7 +679,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	final := result
-	if final == "" {
+	if !verifiedResult && final == "" {
 		final = full
 	}
 	var blocked *dispatchBlocked
@@ -673,21 +688,30 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if blocked != nil {
 		final = "**blocked:** " + blocked.Reason
-		send(map[string]any{"type": "blocked", "text": final, "reason": blocked.Reason})
 	}
-	if final != "" {
-		meta, _ := json.Marshal(map[string]any{
+	persistReceipt := verifiedResult && !runFailed
+	if final != "" || persistReceipt {
+		meta, err := json.Marshal(map[string]any{
 			"agent": req.Agent, "workdir": workdir, "session_id": usage.SessionID,
 			"cost_usd": usage.CostUSD, "tokens_in": usage.TokensIn, "tokens_out": usage.TokensOut,
 			"tokens_cache_read": usage.TokensCacheRead, "tokens_cache_write": usage.TokensCacheWrite,
 		})
-		_, _ = s.store.AppendMessage(req.ConversationID, "assistant", final, string(meta))
+		if err == nil || !persistReceipt {
+			_, err = s.store.AppendMessage(req.ConversationID, "assistant", final, string(meta))
+		}
+		if persistReceipt && err != nil {
+			log.Printf("server: could not save agent receipt conv=%d turn=%s error_type=%T", req.ConversationID, turn.ID, err)
+			send(map[string]any{"type": "error", "text": "could not save agent receipt"})
+			return
+		}
 		// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
-		if blocked == nil && s.workerMemoryMode() == "fusion-memory" {
+		if !runFailed && blocked == nil && (!strictResult || strings.TrimSpace(final) != "") && s.workerMemoryMode() == "fusion-memory" {
 			s.commitWorkerMemory(ctx, req.Agent, req.Task, final)
 		}
 	}
-	if blocked == nil {
+	if blocked != nil {
+		send(map[string]any{"type": "blocked", "text": final, "reason": blocked.Reason})
+	} else {
 		send(map[string]any{"type": "done"})
 	}
 }
@@ -1244,6 +1268,15 @@ func (s *Server) handleWorkersStatus(w http.ResponseWriter, r *http.Request) {
 			"isolation": w.Isolation, "work_dir": s.cfg.ResolveWorkerDir(w),
 			"repo": w.Repo, "provider_id": w.ProviderID, "max_budget_usd": w.MaxBudgetUSD,
 			"calls": 0, "cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "last_run": "",
+		}
+		if w.Agent == "fusion-code" {
+			// Detect checks command availability, not the installed version's
+			// flags or whether a particular run is authorized to resume.
+			protocol := agent.ProtocolFor(w.Agent, s.agentSettings(w.Agent).Protocol)
+			row["adapter_capabilities"] = map[string]bool{
+				"cli_resume_supported":       detected && protocol == agent.ProtocolClaudeStreamJSON,
+				"acp_session_load_supported": false,
+			}
 		}
 		for k, v := range s.runs.snapshot(id) {
 			row[k] = v

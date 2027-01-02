@@ -287,6 +287,29 @@ members or change assignment, inbox, run-history or budget identity. `POST
 `team_session` workflow — delivery always stands, even if the execution
 dispatch fails (the error is surfaced in the response).
 
+**Agent runs.** Both interactive and background requests to `POST /api/agent/run`
+require a conversation owned by the signed-in user. A missing conversation or
+one owned by another user returns `404` before work starts.
+
+**Fusion Code results.** With `claude-stream-json`, partial assistant text and
+exit code 0 are not enough. Console requires one `result` event with
+`subtype: "success"`, `is_error: false` and a string `result` (possibly empty),
+then a clean process exit. Missing, malformed or duplicate results fail the
+run. A blank final result is valid on the wire, but dispatch marks it
+`blocked` instead of treating progress text as the deliverable. Partial
+replies from failed runs can remain visible but must not enter worker memory.
+Attempt receipts retain usage observed before failure; they do not replace
+Gateway accounting. For interactive runs, the usage event includes the CLI
+session ID when supplied. The reconnect snapshot retains terminal usage even
+when earlier progress is truncated. After a restart, the conversation owner can read
+that ID and observed usage from the saved assistant message metadata even
+when the verified reply is empty. Reading history does not resume a session.
+
+On `GET /api/workers/status`, Fusion Code's `adapter_capabilities`
+distinguishes CLI `--resume` from unsupported ACP `session/load`. The CLI
+flag describes the adapter for a detected command, not a probe of installed
+flags, a recoverable session or authorization to resume.
+
 **Accounting.** Planner/chat turns are booked as `chat:<provider>`,
 dispatched runs as `agent:<name>` in the harness ledger. Failures are
 tagged with the MAST taxonomy (`fc1_brief`, `fc2_handoff`, `fc3_tool`) and

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -41,6 +42,9 @@ type chatTurn struct {
 	Events    []map[string]any `json:"events"`
 	Truncated bool             `json:"truncated,omitempty"`
 	user      string
+
+	retainReceiptUsage bool
+	receiptUsageIndex  int // one-based; zero means no usage has been recorded
 }
 
 // chatTurnRegistry keeps the latest turn per conversation, in memory: a
@@ -54,6 +58,10 @@ type chatTurnRegistry struct {
 // begin registers a new running turn; a conversation answers one message at
 // a time. An invalid or empty id gets a server-generated one.
 func (g *chatTurnRegistry) begin(conv int64, user, id, kind, request string) (*chatTurn, error) {
+	return g.beginWithReceiptUsage(conv, user, id, kind, request, false)
+}
+
+func (g *chatTurnRegistry) beginWithReceiptUsage(conv int64, user, id, kind, request string, retainReceiptUsage bool) (*chatTurn, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.byConv == nil {
@@ -74,7 +82,7 @@ func (g *chatTurnRegistry) begin(conv int64, user, id, kind, request string) (*c
 	if r := []rune(request); len(r) > 200 {
 		request = string(r[:200])
 	}
-	t := &chatTurn{ID: id, Kind: kind, Request: request, Running: true, Started: now, user: user}
+	t := &chatTurn{ID: id, Kind: kind, Request: request, Running: true, Started: now, user: user, retainReceiptUsage: retainReceiptUsage}
 	g.byConv[conv] = t
 	return t, nil
 }
@@ -86,6 +94,24 @@ func (g *chatTurnRegistry) record(t *chatTurn, ev map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	typ, _ := ev["type"].(string)
+	if t.retainReceiptUsage && typ == "usage" {
+		if i := t.receiptUsageIndex - 1; i >= 0 {
+			// Keep only the latest receipt and give it its actual arrival position.
+			t.Events = slices.Delete(t.Events, i, i+1)
+			t.Truncated = true
+		} else if len(t.Events) >= turnMaxEvents {
+			t.Truncated = true
+			for i := len(t.Events) - 1; i >= 0; i-- {
+				if !terminalTurnEvent(t.Events[i]["type"]) {
+					t.Events = slices.Delete(t.Events, i, i+1)
+					break
+				}
+			}
+		}
+		t.Events = append(t.Events, ev)
+		t.receiptUsageIndex = len(t.Events)
+		return
+	}
 	text, isText := ev["text"].(string)
 	if n := len(t.Events); n > 0 && isText && len(ev) == 2 && (typ == "delta" || typ == "text") {
 		last := t.Events[n-1]
@@ -94,15 +120,20 @@ func (g *chatTurnRegistry) record(t *chatTurn, ev map[string]any) {
 			return
 		}
 	}
-	if len(t.Events) >= turnMaxEvents {
-		switch typ {
-		case "error", "result", "blocked", "done":
-		default:
-			t.Truncated = true
-			return
-		}
+	if len(t.Events) >= turnMaxEvents && !terminalTurnEvent(typ) {
+		t.Truncated = true
+		return
 	}
 	t.Events = append(t.Events, ev)
+}
+
+func terminalTurnEvent(typ any) bool {
+	switch typ {
+	case "error", "result", "blocked", "done":
+		return true
+	default:
+		return false
+	}
 }
 
 func (g *chatTurnRegistry) finish(t *chatTurn) {

@@ -15,6 +15,7 @@ import (
 type ClaudeCompatAdapter struct {
 	AgentName string // agent name from settings (claude, fusion-code, atlascode, ...)
 	Command   string // resolved executable (CommandFor)
+	protocol  string
 }
 
 // Name implements Adapter.
@@ -41,6 +42,7 @@ func (a ClaudeCompatAdapter) Run(ctx context.Context, opts RunOpts) (<-chan Even
 		cleanupOnContext(ctx, cleanup)
 	}
 	args = append(args, opts.ExtraArgs...)
+	opts.strictFusionCodeResult = a.Name() == "fusion-code" && ProtocolFor(a.Name(), a.protocol) == ProtocolClaudeStreamJSON
 	_, stream, err := launch(ctx, opts, command, args, false, parseClaudeJSON)
 	return stream, err
 }
@@ -123,31 +125,32 @@ func parseClaudeJSON(raw map[string]any, st *parseState) []Event {
 		}
 		return events
 	case "result":
+		if terminal := st.fusionCodeResult; terminal != nil {
+			if terminal.seen {
+				terminal.problem = "duplicate terminal result"
+				return nil
+			}
+			terminal.seen = true
+			subtype, hasSubtype := raw["subtype"].(string)
+			isError, hasErrorFlag := raw["is_error"].(bool)
+			text, hasText := raw["result"].(string)
+			switch {
+			case !hasSubtype || subtype == "" || !hasErrorFlag:
+				terminal.problem = "malformed terminal result"
+			case subtype != "success" || isError:
+				terminal.problem = "terminal result reported failure"
+			case !hasText:
+				terminal.problem = "malformed terminal result: expected string result text"
+			default:
+				terminal.text = text
+			}
+			return []Event{claudeResultUsage(raw, st)}
+		}
 		events := []Event{}
 		if res := str(raw["result"]); res != "" {
 			events = append(events, Event{Type: EventResult, Text: res})
 		}
-		usage, _ := raw["usage"].(map[string]any)
-		tokensIn, tokensOut := intNum(usage["input_tokens"]), intNum(usage["output_tokens"])
-		cacheRead, cacheWrite := intNum(usage["cache_read_input_tokens"]), intNum(usage["cache_creation_input_tokens"])
-		// Fallback: CLIs whose result event lacks usage (atlascode <0.1.120)
-		// get the assistant-message accumulation instead.
-		if tokensIn == 0 && tokensOut == 0 {
-			tokensIn, tokensOut = st.tokensIn, st.tokensOut
-		}
-		if cacheRead == 0 && cacheWrite == 0 {
-			cacheRead, cacheWrite = st.cacheRead, st.cacheWrite
-		}
-		cost := num(raw["total_cost_usd"])
-		events = append(events, Event{
-			Type:             EventUsage,
-			CostUSD:          cost,
-			TokensIn:         tokensIn,
-			TokensOut:        tokensOut,
-			TokensCacheRead:  cacheRead,
-			TokensCacheWrite: cacheWrite,
-			SessionID:        str(raw["session_id"]),
-		})
+		events = append(events, claudeResultUsage(raw, st))
 		if isErr, _ := raw["is_error"].(bool); isErr {
 			events = append(events, Event{Type: EventError, Text: orDefaultStr(str(raw["result"]), "agent run reported is_error")})
 		}
@@ -170,6 +173,28 @@ func parseClaudeJSON(raw map[string]any, st *parseState) []Event {
 	default:
 		log.Printf("agent: claude-family: ignoring event type=%s", typ)
 		return nil
+	}
+}
+
+func claudeResultUsage(raw map[string]any, st *parseState) Event {
+	usage, _ := raw["usage"].(map[string]any)
+	tokensIn, tokensOut := intNum(usage["input_tokens"]), intNum(usage["output_tokens"])
+	cacheRead, cacheWrite := intNum(usage["cache_read_input_tokens"]), intNum(usage["cache_creation_input_tokens"])
+	// Legacy CLIs that omit result usage use the assistant-message totals.
+	if tokensIn == 0 && tokensOut == 0 {
+		tokensIn, tokensOut = st.tokensIn, st.tokensOut
+	}
+	if cacheRead == 0 && cacheWrite == 0 {
+		cacheRead, cacheWrite = st.cacheRead, st.cacheWrite
+	}
+	return Event{
+		Type:             EventUsage,
+		CostUSD:          num(raw["total_cost_usd"]),
+		TokensIn:         tokensIn,
+		TokensOut:        tokensOut,
+		TokensCacheRead:  cacheRead,
+		TokensCacheWrite: cacheWrite,
+		SessionID:        str(raw["session_id"]),
 	}
 }
 
