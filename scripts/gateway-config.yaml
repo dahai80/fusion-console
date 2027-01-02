@@ -40,7 +40,8 @@ backends:
     # gateway, not the gateway->mlx key (#412). Set api_key: or
     # api_key_env: <NAME> here to use an explicit source instead.
     fusion-mlx:
-        type: openai
+        type: fusion-mlx
+        enabled: true
         base_url: http://127.0.0.1:11434
     # Cloud example: base_url + timeout come from the vendor table.
     deepseek:

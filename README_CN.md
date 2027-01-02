@@ -610,6 +610,8 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 
 ## 手动给 fusion-gateway 加模型
 
+`scripts/gateway-config.yaml` 启用 `fusion-mlx`，但不会启动它。请单独加载 `glm-5`，或将供给列表和别名改为本机模型。检查 `/health` 的 `model_loaded: true` 和 `loaded_models` 中的模型名，再确认 `/readyz` 返回 `mode: full`。HTTP 200 也可能表示服务已降级。
+
 向导和 Gateway 页覆盖了常见情况。其他情况编辑网关的 `config.yaml`（在网关二进制旁边），然后重启网关。
 
 ```yaml

@@ -60,11 +60,13 @@ print((d.get("auth") or {}).get("api_key") or "", end="")
 fi
 
 # Pick a chat model the local engine actually has loaded (embedders excluded);
-# fall back to glm-5 when fusion-mlx is unreachable (live turn skipped anyway).
-E2E_MODEL="$(curl -sf -m 2 -H "Authorization: Bearer ${MLX_KEY}" http://127.0.0.1:11434/v1/models 2>/dev/null | python3 -c '
+# /v1/models lists the whole cache, so resolve the loaded set from /health —
+# a cached-but-unloaded pick 502s with model_too_large or cold-load latency.
+# Fall back to glm-5 when fusion-mlx is unreachable (live turn skipped anyway).
+E2E_MODEL="$(curl -sf -m 2 -H "Authorization: Bearer ${MLX_KEY}" http://127.0.0.1:11434/health 2>/dev/null | python3 -c '
 import json, sys
 try:
-    ids = [m["id"] for m in json.load(sys.stdin)["data"]]
+    ids = [m for m in json.load(sys.stdin)["loaded_models"]]
 except Exception:
     ids = []
 chat = [i for i in ids if not any(t in i.lower() for t in ("bge", "embed", "rerank", "tts", "whisper"))]
@@ -185,7 +187,7 @@ echo "== assert live gateway logs untouched"
 # moment, so growth cannot be attributed to this harness — warn only. With no
 # live gateway, ANY growth would be ours and must fail.
 LIVE_GW_RUNNING=false
-curl -sf -m 1 http://127.0.0.1:11432/health >/dev/null 2>&1 && LIVE_GW_RUNNING=true
+curl -sf -m 3 http://127.0.0.1:11432/health >/dev/null 2>&1 && LIVE_GW_RUNNING=true
 if [[ -d "$LIVE_LOGS" && -n "$LOG_BEFORE" ]]; then
     LOG_AFTER="$(ls -t "$LIVE_LOGS" 2>/dev/null | head -1 | xargs -I{} stat -f '%m %N' "$LIVE_LOGS/{}" 2>/dev/null || true)"
     if [[ "$LOG_BEFORE" != "$LOG_AFTER" ]]; then
