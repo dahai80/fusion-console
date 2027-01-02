@@ -144,6 +144,8 @@ type RunOpts struct {
 	// (the business builder) need workdir tooling allowed up front; bypass
 	// flags stay rejected regardless.
 	PermissionsAllow []string
+
+	strictFusionCodeResult bool
 }
 
 // Adapter is one coding-agent CLI integration.
@@ -176,7 +178,8 @@ func detect(command string) bool {
 // NewFor builds the adapter for one agent settings entry. Protocol decides
 // the parser family; name/command decide branding and the executable.
 func NewFor(name, protocol, command string) Adapter {
-	switch ProtocolFor(name, protocol) {
+	protocol = ProtocolFor(name, protocol)
+	switch protocol {
 	case ProtocolCodexJSONL:
 		return CodexCompatAdapter{AgentName: name, Command: CommandFor(name, command)}
 	case ProtocolOpencodeJSONL:
@@ -184,6 +187,6 @@ func NewFor(name, protocol, command string) Adapter {
 	case ProtocolAgyStreamJSON:
 		return AgyAdapter{AgentName: name, Command: CommandFor(name, command)}
 	default:
-		return ClaudeCompatAdapter{AgentName: name, Command: CommandFor(name, command)}
+		return ClaudeCompatAdapter{AgentName: name, Command: CommandFor(name, command), protocol: protocol}
 	}
 }

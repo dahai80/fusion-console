@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,7 +69,12 @@ func TestCreateAgentConversationWorkdir(t *testing.T) {
 	s := New(cfg, t.TempDir(), st)
 	cookie := loginCookie(t, s)
 	t.Run("manual run checks the expanded directory before launch", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/agent/run", bytes.NewBufferString(`{"agent":"codex","workdir":"~/missing"}`))
+		id, err := st.CreateConversation("admin", "manual workdir", "agent", "codex", explicit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"conversation_id":%d,"agent":"codex","workdir":"~/missing"}`, id)
+		req := httptest.NewRequest(http.MethodPost, "/api/agent/run", bytes.NewBufferString(body))
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()
 		s.mux.ServeHTTP(rec, req)

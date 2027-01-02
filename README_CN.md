@@ -160,6 +160,12 @@ Worker 和仓库绑定：派给不属于它的仓库会被拒绝。每个 Worker
 
 **团队。** 团队定义、任务看板、运行历史和 Token 账本都在 fusion-agent-studio；console 既不存储也不回收。`GET /api/team/operations` 是只读聚合接口：提供任务进度、运行活动、来自 `teams.spend` 的成员累计消耗，以及单独展示的最新一次运行用量（绝不累加进累计消耗）；部分上游读取失败会明确显示。成员可通过 `GET/PUT /api/team/display-names` 设置仅属于 console 的显示别名，键为不可变的 `(team, member)` ID 对；写入前校验当前团队名单，空别名删除覆盖值。别名不会重命名上游成员，也不改变任务分派、信箱、运行历史或预算使用的内部身份。`POST /api/team/send` 把消息投进团队信箱，并在 `cowork.team_session_workflow_id` 已配置时把执行派给 cowork 的 `team_session` 工作流——投递永远成立，即使执行派发失败（错误在响应体里可见）。
 
+**Agent 运行。** `POST /api/agent/run` 的交互请求和后台请求都必须使用当前登录用户自己的对话。对话不存在或不属于当前用户时，服务端在启动作业前返回 `404`。
+
+**Fusion Code 运行结果。** 使用 `claude-stream-json` 时，仅有部分回复和退出码 0 不算成功。Console 要求恰好一个 `result` 事件，且 `subtype` 为 `success`、`is_error` 为 `false`、`result` 为字符串（允许空串），随后进程正常退出。结果缺失、格式错误或重复均判为失败。协议允许空白结果，但派发时会标记为 `blocked`，不会把进度文本当成交付内容。失败时仍可显示部分回复，但不能将其写入 Worker 记忆。尝试记录保留失败前已收到的用量，不替代 Gateway 计费。交互运行时，如果 CLI 提供会话 ID，用量事件会携带该 ID。即使进度事件被截断，重连快照也会保留最终用量。即使已验证的回复为空，重启后对话所有者仍可从已保存的助手消息元数据读取会话 ID 和已收到的用量。读取历史不会恢复运行。
+
+`GET /api/workers/status` 在 Fusion Code 的 `adapter_capabilities` 中区分 CLI `--resume` 与不支持的 ACP `session/load`。CLI 标志仅表示已检测到命令且适配器支持该参数，不代表已验证本机版本支持、会话可恢复或已获恢复授权。
+
 **记账。** 对话轮次记为 `chat:<来源>`，派出的任务记为 `agent:<名字>`，都记在 harness 账本。失败按 MAST 分类打标（`fc1_brief`、`fc2_handoff`、`fc3_tool`），可在 Dashboard → Failures 导出 JSONL。
 
 **工作项归因（RFC-012 stage 1b）。** 同一对话+Worker+任务的重试共享一个工作项 id（`WI-<n>`，一件一账；resolved 只计一次）。后台任务及其自动续跑轮次在走强制的 gateway/anthropic 通道时，console 会给每一条模型请求打上 `X-Fusion-Work-Item` / `X-Fusion-Attempt-Id` / `X-Fusion-Correlation-Id` 头（区分 `brain` / `worker` 角色；claude 读 `ANTHROPIC_CUSTOM_HEADERS`，fusion-code 读 `FUSION_CUSTOM_HEADERS`）。任务账单里的父任务总量按网关**唯一请求**求和——从不叠加 console 侧的聚合值——并按角色拆分、按尝试列出。网关侧要求：`correlation.enabled: true`，且把 console 使用的 key 列入 `correlation.trusted_task_keys`（不可信 key 的任务头会被忽略，对应用量保持未归因）。关联存储关闭或不可达时，账单会注明，console 侧数字单独成立；无法关联的用量不做估值补齐。

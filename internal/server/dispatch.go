@@ -937,6 +937,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	// Caveman default (issue #30): claude-family CLIs get the activation
 	// ruleset as an appended system prompt; other families ride the task.
 	claudeFamily := agent.ProtocolFor(cli, settings.Protocol) == agent.ProtocolClaudeStreamJSON
+	strictResult := cli == "fusion-code" && claudeFamily
 	injectCaveman(caveman, claudeFamily, &opts.Task, &opts)
 	if note := s.versionChangeNotice(args.Agent, agent.CommandFor(settings.Name, settings.Command)); note != "" && send != nil {
 		send(map[string]any{"type": "tool", "tool": callName, "status": "progress", "detail": note})
@@ -974,6 +975,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	s.runs.start(args.Agent, args.Task)
 	defer s.runs.end(args.Agent)
 	full, result := "", ""
+	var verifiedResult bool
 	// issue #100 N2 (Paseo terminal watermarks): a runaway agent stream must
 	// not grow the console's copy without bound. 4MiB is the soft watermark
 	// (log once), 8MiB the hard high-watermark — further text is dropped.
@@ -985,7 +987,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 	capStream := func(s string) string {
 		if len(full)+len(s) > streamSoftWatermark && !softLogged {
 			softLogged = true
-			log.Printf("orchestrator: agent=%s stream past 4MiB soft watermark (worker=%s)", args.Agent, wk.Name)
+			log.Printf("orchestrator: agent=%s stream past 4MiB soft watermark (worker=%s)", cli, args.Agent)
 		}
 		if len(full) >= streamHighWatermark {
 			return ""
@@ -996,6 +998,11 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		return s
 	}
 	var usage agent.Event
+	if args.usage != nil {
+		defer func() {
+			*args.usage = dispatchUsage{CostUSD: usage.CostUSD, TokensIn: usage.TokensIn, TokensOut: usage.TokensOut}
+		}()
+	}
 	// Live progress: forward the agent's own tool activity plus a periodic
 	// heartbeat, so the chat shows the worker is actually running.
 	start := time.Now()
@@ -1022,7 +1029,14 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 						"detail": fmt.Sprintf("%s: %s", args.Agent, ev.ToolDetail)})
 				}
 			case agent.EventResult:
-				result = capStream(ev.Text)
+				if strictResult {
+					// The adapter bounds and verifies this result independently
+					// of the partial text already accumulated for display.
+					verifiedResult = true
+					result = ev.Text
+				} else {
+					result = capStream(ev.Text)
+				}
 			case agent.EventUsage:
 				usage = ev
 			case agent.EventStopEvidence:
@@ -1072,13 +1086,14 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		}
 	}
 	final := result
-	if final == "" {
+	if !verifiedResult && final == "" {
 		final = full
 	}
 	// v1.6: cost accounting owned by harness via gateway post_llm — no console-side LogCost.
 	log.Printf("orchestrator: agent=%s finished cost=%.4f tokens_in=%d tokens_out=%d", args.Agent, usage.CostUSD, usage.TokensIn, usage.TokensOut)
-	if args.usage != nil {
-		*args.usage = dispatchUsage{CostUSD: usage.CostUSD, TokensIn: usage.TokensIn, TokensOut: usage.TokensOut}
+	missingResult := &dispatchBlocked{Status: "blocked", Reason: "Worker exited without a result. Check the workspace and run details before retrying."}
+	if verifiedResult && strings.TrimSpace(final) == "" {
+		return "", missingResult
 	}
 	if b := blockedResult(final); b != nil {
 		b.Partial = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(full), strings.TrimSpace(final)))
@@ -1099,7 +1114,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		s.commitWorkerMemory(ctx, args.Agent, args.Task, final)
 	}
 	if strings.TrimSpace(final) == "" {
-		return "", &dispatchBlocked{Status: "blocked", Reason: "Worker exited without a result. Check the workspace and run details before retrying."}
+		return "", missingResult
 	}
 	return final, nil
 }

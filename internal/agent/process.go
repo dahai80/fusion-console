@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const defaultTimeout = 30 * time.Minute
@@ -35,6 +36,14 @@ type parseState struct {
 	// step closes) and tool steps report ACTIVE then DONE (emit once).
 	agyText  strings.Builder
 	agyTools map[int]bool
+
+	fusionCodeResult *fusionCodeResult
+}
+
+type fusionCodeResult struct {
+	seen    bool
+	text    string
+	problem string
 }
 
 // addUsage accumulates one assistant-message usage report into the run tally.
@@ -93,10 +102,19 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 	setProcessGroup(cmd)
 	out := make(chan Event, 128)
 	h := &processHandle{cmd: cmd, cancel: cancel, budget: opts.MaxBudgetUSD, tokenBudget: opts.MaxBudgetTokens, parser: parser}
+	if opts.strictFusionCodeResult {
+		h.state.fusionCodeResult = &fusionCodeResult{}
+	}
 	// CommandContext's default Cancel kills only the direct child; route the
 	// timeout/cancel path through the group kill so spawned shells die too
 	// (spec 5.3). WaitDelay bounds the wait when an orphan holds the pipes.
 	cmd.Cancel = func() error {
+		h.mu.Lock()
+		killed := h.killed
+		h.mu.Unlock()
+		if killed {
+			return nil // A forced stop already signaled this group; keep WaitDelay armed.
+		}
 		// Contract 03 ST-04: a context cancel or timeout is a stop request —
 		// record it with the group-kill receipt before the tree dies.
 		h.recordStop("cancel_or_timeout", "process_group_kill")
@@ -147,8 +165,14 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 		defer close(out)
 		sc := bufio.NewScanner(stdoutPipe)
 		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		terminal := h.state.fusionCodeResult
 		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
+			line := sc.Text()
+			if terminal != nil {
+				line = strings.Trim(line, " \t\r\n")
+			} else {
+				line = strings.TrimSpace(line)
+			}
 			if line == "" {
 				continue
 			}
@@ -156,8 +180,16 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 				out <- ev
 			}
 		}
-		if err := sc.Err(); err != nil {
-			out <- Event{Type: EventError, Text: fmt.Sprintf("stdout read failed: %v", err)}
+		stdoutErr := sc.Err()
+		strictReadFailed := stdoutErr != nil && terminal != nil
+		if strictReadFailed {
+			// No scanner remains to drain the pipe. Stop the owned group before
+			// Wait, arm WaitDelay, and unblock writers that still hold the pipe.
+			h.stopGroup("stdout_read_failed")
+			cancel()
+			_ = stdoutPipe.Close()
+		} else if stdoutErr != nil {
+			out <- Event{Type: EventError, Text: fmt.Sprintf("stdout read failed: %v", stdoutErr)}
 		}
 		err := cmd.Wait()
 		h.mu.Lock()
@@ -179,16 +211,33 @@ func launch(ctx context.Context, opts RunOpts, command string, args []string, fe
 			stop.FinalCost = lastCost
 			out <- Event{Type: EventStopEvidence, Stop: stop}
 		}
-		if err != nil && !killed {
-			detail := strings.TrimSpace(stderrText)
-			if detail == "" {
-				detail = err.Error()
+		if strictReadFailed {
+			out <- fusionCodeResultError("stdout read failed before terminal result could be verified")
+		} else if err != nil && !killed {
+			if terminal != nil {
+				out <- fusionCodeResultError("subprocess exited unsuccessfully: " + err.Error())
+			} else {
+				detail := strings.TrimSpace(stderrText)
+				if detail == "" {
+					detail = err.Error()
+				}
+				out <- Event{Type: EventError, Text: truncateString(fmt.Sprintf("%s exited: %s", command, detail), 2000)}
 			}
-			out <- Event{Type: EventError, Text: truncateString(fmt.Sprintf("%s exited: %s", command, detail), 2000)}
 		}
-		// Protocol-drift sentinels: a clean exit with nothing parseable, or a
-		// stream without usage accounting, must be visible — never silent.
-		if err == nil && !killed {
+		// Only a verified, natural completion may publish Fusion Code's result.
+		// Usage has already streamed so budgeting and stop evidence still work.
+		if err == nil && !killed && terminal != nil && stop == nil {
+			switch {
+			case terminal.problem != "":
+				out <- fusionCodeResultError(terminal.problem)
+			case !terminal.seen:
+				out <- fusionCodeResultError("missing terminal result after clean exit")
+			default:
+				out <- Event{Type: EventResult, Text: terminal.text}
+			}
+		}
+		// Legacy protocol-drift sentinels are unchanged for other adapters.
+		if err == nil && !killed && terminal == nil {
 			switch {
 			case h.state.meaningful == 0:
 				out <- Event{Type: EventError, Text: fmt.Sprintf("%s exited cleanly but produced 0 parseable stream events — suspected protocol drift, check CLI version/output format", command)}
@@ -244,6 +293,10 @@ func (h *processHandle) handleLine(line string) []Event {
 }
 
 func (h *processHandle) kill() {
+	h.stopGroup("budget_cap")
+}
+
+func (h *processHandle) stopGroup(reason string) {
 	h.mu.Lock()
 	h.killed = true
 	started := h.cmd != nil && h.cmd.Process != nil
@@ -252,8 +305,7 @@ func (h *processHandle) kill() {
 		pid = h.cmd.Process.Pid
 	}
 	h.mu.Unlock()
-	// Contract 03 ST-04: budget-cap kill is a stop request with a receipt.
-	h.recordStop("budget_cap", "process_group_kill")
+	h.recordStop(reason, "process_group_kill")
 	if !started {
 		return
 	}
@@ -261,19 +313,65 @@ func (h *processHandle) kill() {
 	killTree(h.cmd)
 }
 
-// parseLine decodes one stdout line: plain text falls through as a text
-// delta, JSON goes through the adapter parser, unparsable JSON fails visible.
+// parseLine decodes one stdout line. Only legacy streams fall back to plain text.
 func (h *processHandle) parseLine(line string) []Event {
-	if !strings.HasPrefix(line, "{") {
+	terminal := h.state.fusionCodeResult
+	if terminal == nil && !strings.HasPrefix(line, "{") {
 		return []Event{{Type: EventText, Text: ansiRe.ReplaceAllString(line, "") + "\n"}}
 	}
 	var raw map[string]any
 	dec := json.NewDecoder(strings.NewReader(line))
 	dec.UseNumber()
-	if err := dec.Decode(&raw); err != nil {
+	if terminal != nil {
+		// encoding/json otherwise replaces invalid UTF-8 inside strings.
+		if utf8.ValidString(line) {
+			raw = decodeFusionCodeObject(dec)
+		}
+		if raw == nil {
+			terminal.problem = "malformed stream JSON; terminal result not verified"
+			return nil
+		}
+	} else if err := dec.Decode(&raw); err != nil {
 		return []Event{{Type: EventError, Text: fmt.Sprintf("unparsable agent output line: %v: %.200s", err, line)}}
 	}
 	return h.parser(raw, &h.state)
+}
+
+func decodeFusionCodeObject(dec *json.Decoder) map[string]any {
+	// The normal map decoder would silently accept duplicate keys or another
+	// value after the object. Neither can establish an unambiguous result.
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	raw := make(map[string]any)
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok {
+			return nil
+		}
+		if _, duplicate := raw[key]; duplicate {
+			return nil
+		}
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return nil
+		}
+		raw[key] = value
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil
+	}
+	return raw
+}
+
+func fusionCodeResultError(reason string) Event {
+	text := "fusion-code: " + reason
+	log.Printf("agent: %s", text)
+	return Event{Type: EventError, Text: text}
 }
 
 func truncateString(s string, n int) string {
