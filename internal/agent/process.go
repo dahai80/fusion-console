@@ -276,10 +276,14 @@ func (h *processHandle) handleLine(line string) []Event {
 		}
 		if h.budget > 0 && ev.CostUSD > h.budget {
 			h.kill()
-			return []Event{{
+			budgetError := Event{
 				Type: EventError,
 				Text: fmt.Sprintf("budget cap $%.2f exceeded (spend $%.2f), process killed", h.budget, ev.CostUSD),
-			}}
+			}
+			if h.state.fusionCodeResult != nil && ev.Type == EventUsage {
+				return []Event{ev, budgetError}
+			}
+			return []Event{budgetError}
 		}
 	}
 	if h.tokenBudget > 0 && !h.state.costSeen && h.state.tokensIn+h.state.tokensOut > h.tokenBudget {

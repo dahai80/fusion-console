@@ -65,7 +65,8 @@ export function applyAgentEvent(v: TurnView, ev: TurnEvent): TurnView {
     case "text":
       return { ...v, content: v.content + text, streamed: v.streamed + text };
     case "result":
-      return text.trim() === v.streamed.trim() ? v : { ...v, content: v.content + text };
+        if (ev.authoritative === true && typeof ev.text === "string") return { ...v, content: text, streamed: text };
+        return text.trim() === v.streamed.trim() ? v : { ...v, content: v.content + text };
     case "tool":
       return { ...v, content: v.content + `\n\n> 🔧 \`${ev.tool}\` ${ev.detail ?? ""}\n` };
     case "blocked":
