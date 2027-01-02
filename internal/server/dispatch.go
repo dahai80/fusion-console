@@ -960,13 +960,28 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		run.Finish()
 		s.dispatchInFlight.Add(-1)
 	}
+	// The live loop or the asynchronous drain owns the stream, never both.
+	forwardedStop := false
+	forwardStop := func(stop *agent.StopEvidence) {
+		if stop != nil && !forwardedStop {
+			forwardedStop = true
+			s.reportDispatchStop(convID, stop)
+		}
+	}
 	finishAsync := false
 	defer func() {
 		if finishAsync {
-			// Return the dispatch slot even if the adapter is still draining.
-			// Finish keeps the reservation until the stream actually closes.
+			// Return to the caller immediately, but retain capacity and the host
+			// reservation until the worker's stream actually closes.
 			run.Cancel()
-			go finish()
+			go func() {
+				defer finish()
+				for event := range run.Events {
+					if event.Type == agent.EventStopEvidence {
+						forwardStop(event.Stop)
+					}
+				}
+			}()
 			return
 		}
 		finish()
@@ -1040,28 +1055,7 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 			case agent.EventUsage:
 				usage = ev
 			case agent.EventStopEvidence:
-				// Contract 03 ST-04: the four-item stop record is evidence
-				// for frozen-run budget release. P3 cutover: forward to the
-				// harness authority (stop_evidence.report) in addition to
-				// the log line; a forwarding failure never fails the run —
-				// the log line stays the local record.
-				if ev.Stop != nil {
-					log.Printf("orchestrator: stop evidence agent=%s request=%s@%s receipt=%s terminal=%s final_cost=%.4f",
-						args.Agent, ev.Stop.Request.Reason, ev.Stop.Request.RequestedAt.Format(time.RFC3339),
-						ev.Stop.Receipt, ev.Stop.Terminal, ev.Stop.FinalCost)
-					if rep, err := s.harness.ReportStopEvidence(ctx, harness.StopEvidenceReport{
-						Reason:      ev.Stop.Request.Reason,
-						Receipt:     ev.Stop.Receipt,
-						Terminal:    ev.Stop.Terminal,
-						FinalCost:   ev.Stop.FinalCost,
-						SessionID:   fmt.Sprintf("%d", convID),
-						RequestedAt: ev.Stop.Request.RequestedAt,
-					}); err != nil {
-						log.Printf("orchestrator: stop evidence forward to harness failed (local log keeps the record): %v", err)
-					} else if !rep.Emitted {
-						log.Printf("orchestrator: harness did not journal stop evidence (natural completion or validation declined)")
-					}
-				}
+				forwardStop(ev.Stop)
 			case agent.EventNotice:
 				// Non-fatal visibility signal (drift/version hints): pass
 				// through to the chat stream without failing the dispatch.
@@ -1117,6 +1111,31 @@ func (s *Server) finishDispatch(ctx context.Context, convID int64, user string, 
 		return "", missingResult
 	}
 	return final, nil
+}
+
+func (s *Server) reportDispatchStop(convID int64, stop *agent.StopEvidence) {
+	log.Printf("orchestrator: stop evidence conv=%d request=%q@%s receipt=%q terminal=%q final_cost=%.4f",
+		convID, stop.Request.Reason, stop.Request.RequestedAt.Format(time.RFC3339), stop.Receipt, stop.Terminal, stop.FinalCost)
+	if s.harness == nil {
+		log.Printf("orchestrator: stop evidence not forwarded conv=%d: harness unavailable", convID)
+		return
+	}
+	// A canceled worker must still be able to report how the stop completed.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rep, err := s.harness.ReportStopEvidence(ctx, harness.StopEvidenceReport{
+		Reason:      stop.Request.Reason,
+		Receipt:     stop.Receipt,
+		Terminal:    stop.Terminal,
+		FinalCost:   stop.FinalCost,
+		SessionID:   strconv.FormatInt(convID, 10),
+		RequestedAt: stop.Request.RequestedAt,
+	})
+	if err != nil {
+		log.Printf("orchestrator: stop evidence forward failed conv=%d error_type=%T", convID, err)
+	} else if !rep.Emitted {
+		log.Printf("orchestrator: harness did not journal stop evidence conv=%d", convID)
+	}
 }
 
 // handleDispatches lists background dispatch runs, newest first. Optional

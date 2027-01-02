@@ -658,7 +658,11 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		case agent.EventResult:
 			verifiedResult = strictResult
 			result = ev.Text
-			send(map[string]any{"type": "result", "text": ev.Text})
+			event := map[string]any{"type": "result", "text": ev.Text}
+			if verifiedResult {
+				event["authoritative"] = true
+			}
+			send(event)
 		case agent.EventUsage:
 			usage = ev
 			event := map[string]any{"type": "usage", "cost_usd": ev.CostUSD, "tokens_in": ev.TokensIn, "tokens_out": ev.TokensOut,
